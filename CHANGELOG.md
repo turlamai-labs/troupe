@@ -9,3 +9,10 @@ Project skeleton: the design contract and interactive prototype for the
 core screens, the Racket Core with its operation table (`status`,
 `members.list`, `members.get`), the `troupe-cli` adapter, the Glaze desktop
 shell over the shared web UI, and the signed release pipeline.
+
+Mobile decision: the phone is a client only (no Racket on the phone), it
+talks to the server over Rivet's device channel, and the two pieces Rivet
+does not provide yet (the server side of that channel in Racket, and
+reach plus push outside the local network) are Troupe's to build. The
+first verification pass and what is still unverified are recorded in
+`docs/ARCHITECTURE.md`.
