@@ -1,0 +1,209 @@
+#lang racket/base
+
+;; Online update check — the family pattern (patchbay, canal), notify-and-
+;; open edition. The backend fetches and verifies the Ed25519-signed update
+;; manifest published as a release asset, and the frontend reports the
+;; verdict. Nothing is ever downloaded or installed: what this module
+;; provides is the trust chain (a signature the app can actually verify,
+;; from a key whose private half never ships).
+;;
+;;   - glaze/update provides the signed-manifest schema and JSON
+;;     validation. The wrapper format is the family feed
+;;     ({schema, payload, signature{ed25519, key_id, value}}) whose
+;;     signature covers the exact payload bytes.
+;;   - the `crypto` package (pinned to the libcrypto factory) provides
+;;     Ed25519 through the libcrypto library inside the Racket distribution
+;;     (Windows/macOS) or the host system (Linux).
+
+(require crypto
+         (only-in crypto/libcrypto libcrypto-factory)
+         glaze/update
+         net/base64
+         net/url
+         racket/port
+         racket/string)
+
+;; Factory set pinned to libcrypto at module load: factory FFIs load at
+;; import time and the gmp factory kills packaged runtimes on hosts
+;; without libgmp.
+(crypto-factories (list libcrypto-factory))
+
+(provide app-identifier
+         update-key-id
+         update-public-key-b64
+         release-page-base
+         manifest-url
+         embedded-public-key
+         ed25519-verify-message
+         verify-manifest-signature
+         check-update-signed)
+
+;; ---------- release identity ----------
+
+;; application_id inside the signed manifest (glaze build derives the same
+;; io.glaze.<Name> identifier from --name Troupe).
+(define app-identifier "io.glaze.Troupe")
+
+;; YYYY-MM of the key's introduction; the signing script rejects a key
+;; that does not match the public key embedded here.
+(define update-key-id "troupe-2026-12")
+
+;; SubjectPublicKeyInfo DER, base64 — generated once by
+;; scripts/update-keys.sh (private half: the secrets vault [Troupe]
+;; section + the CI secret UPDATE_ED25519_PRIVATE_KEY_B64; it never ships).
+;; Rotate by shipping a build that trusts the next key before signing
+;; releases exclusively with it.
+(define update-public-key-b64 "MCowBQYDK2VwAyEAgcijOcyDtEz9SONBvgDvVO9thTSw4q7Sa9xSj96m3vg=")
+
+(define release-page-base
+  "https://github.com/turlamai/troupe/releases")
+
+;; The release pipeline pins artifact URLs to the concrete tag; the
+;; manifest itself lives at the moving "latest" location.
+;; Troupe_UPDATE_MANIFEST overrides the base for tests and local
+;; end-to-end runs. An empty value counts as unset.
+;;
+;; dl.jrtx.site is a Cloudflare worker in front of the GitHub release: the
+;; same signed manifest, served from a node that is reachable from mainland
+;; China. The edge is tried first and GitHub remains the fallback; nothing
+;; about trust changes, because the manifest signature and the artifact
+;; SHA-256 are verified whichever host delivered the bytes.
+(define edge-release-base "https://dl.jrtx.site/turlamai/troupe/releases")
+(define github-release-base "https://github.com/turlamai/troupe/releases")
+
+(define (manifest-override)
+  (define override (getenv "Troupe_UPDATE_MANIFEST"))
+  (and (string? override)
+       (non-empty-string? (string-trim override))
+       override))
+
+(define (manifest-url)
+  (string-trim
+   (or (manifest-override)
+       (string-append edge-release-base "/latest/download"))
+   "/" #:right? #t))
+
+;; ---------- crypto primitives (libcrypto FFI, no CLI) ----------
+
+(define (base64-string->bytes value)
+  (base64-decode (string->bytes/utf-8 value)))
+
+(define (embedded-public-key)
+  (datum->pk-key (base64-string->bytes update-public-key-b64)
+                 'SubjectPublicKeyInfo))
+
+;; Pure Ed25519 over the exact message bytes — the same signature the
+;; family signing script produces.
+(define (ed25519-verify-message message signature-b64
+                                #:public-key [public-key (embedded-public-key)])
+  (define signature
+    (with-handlers ([exn:fail? (lambda (_) #f)])
+      (base64-string->bytes (string-trim signature-b64))))
+  (and signature
+       (= (bytes-length signature) 64)
+       (pk-verify public-key message signature)))
+
+;; Parse a signed wrapper (glaze/update JSON validation included), then
+;; verify the payload signature against the embedded release key.
+;; #:public-key lets tests inject a fixture key.
+(define (verify-manifest-signature input
+                                   #:key-id [expected-key-id update-key-id]
+                                   #:public-key [public-key (embedded-public-key)])
+  (define-values (manifest payload key-id signature)
+    (read-signed-update-manifest input))
+  (when (and expected-key-id (not (string=? expected-key-id key-id)))
+    (raise-arguments-error 'verify-manifest-signature
+                           "manifest was signed by an unexpected key"
+                           "expected" expected-key-id
+                           "actual" key-id))
+  (unless (ed25519-verify-message payload signature #:public-key public-key)
+    (error 'verify-manifest-signature
+           "Ed25519 manifest signature verification failed"))
+  manifest)
+
+;; ---------- check ----------
+
+;; Fetches the signed manifest at URL over HTTPS only and verifies it.
+;; Raises on a network or verification failure.
+(define (fetch-verified-manifest url)
+  ;; The trust path starts at the URL: a config override pointing at
+  ;; http:// would downgrade the whole chain silently.
+  (unless (string-prefix? url "https://")
+    (error 'check-update-signed "update manifest URL must use HTTPS"))
+  (define in (get-pure-port (string->url url)
+                            '("User-Agent: Troupe-Updater/1")
+                            #:redirections 10))
+  (dynamic-wind
+    void
+    (lambda ()
+      ;; Bound the read: a hostile server must not stream unbounded
+      ;; bytes into memory before the cap ever runs.
+      (define cap (* 4 1024 1024))
+      (define payload
+        (let loop ([acc (open-output-bytes)] [total 0])
+          (define buffer (make-bytes 65536))
+          (define count (read-bytes-avail! buffer in))
+          (cond
+            [(eof-object? count) (get-output-bytes acc)]
+            [else
+             (define next (+ total count))
+             (when (> next cap)
+               (error 'check-update-signed "update manifest exceeds 4 MiB"))
+             (write-bytes buffer acc 0 count)
+             (loop acc next)])))
+      (verify-manifest-signature (open-input-bytes payload)))
+    (lambda () (close-input-port in))))
+
+;; The verified manifest: the edge first, GitHub when the edge cannot be
+;; reached or answers something that does not verify. A configured override
+;; (tests, local end-to-end runs) gets one attempt.
+(define (fetch-manifest)
+  (if (manifest-override)
+      (fetch-verified-manifest (string-append (manifest-url) "/update-manifest.json"))
+      (with-handlers
+          ([exn:fail?
+            (lambda (_)
+              (fetch-verified-manifest
+               (string-append github-release-base "/latest/download/update-manifest.json")))])
+        (fetch-verified-manifest (string-append (manifest-url) "/update-manifest.json")))))
+
+;; Fetches and verifies the signed manifest, selects this platform's
+;; artifact, and answers {version, url} for the update-check route.
+;; #f means "no update" (up-to-date, unreachable feed or a verification
+;; failure — a failed check degrades to no news, never to a
+;; less-verified one). Never raises.
+(define (check-update-signed current-version #:channel [channel 'stable])
+  (unless (memq channel '(stable beta))
+    (raise-arguments-error 'check-update-signed "unknown update channel" "channel" channel))
+  (define (platform-symbol)
+    (case (system-type 'os)
+      [(macosx) 'macos]
+      [(windows) 'windows]
+      [else 'linux]))
+  (define (architecture-symbol)
+    (case (system-type 'arch)
+      [(aarch64 arm64) 'arm64]
+      [else 'x64]))
+  (with-handlers ([exn:fail? (lambda (_) #f)])
+    (define manifest (fetch-manifest))
+    (define config
+      (updater-config app-identifier
+                      current-version
+                      channel
+                      (platform-symbol)
+                      (architecture-symbol)
+                      (embedded-public-key)
+                      update-key-id
+                      0
+                      (* 800 1024 1024)))
+    (define candidate (select-update config manifest))
+    (and candidate
+         (hasheq 'version
+                 (update-manifest-version (update-candidate-manifest candidate))
+                 'url
+                 (string-append release-page-base
+                                "/tag/v"
+                                (update-manifest-version
+                                 (update-candidate-manifest candidate)))
+                 ;; the signed feed carries no prose
+                 'notes #f))))

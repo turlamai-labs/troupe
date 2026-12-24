@@ -1,0 +1,14 @@
+# Racket
+compiled/
+*.zo
+*.dep
+*~
+\#*
+.\#*
+
+# Prototype screenshots (regenerate with capture.rkt)
+design/prototype/shots/
+
+# OS
+.DS_Store
+Thumbs.db

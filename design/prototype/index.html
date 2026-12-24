@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Troupe · 原型</title>
+<link rel="stylesheet" href="shared.css">
+</head>
+<body>
+<!-- Lucide outline icons (24 box, 1.6 stroke), local sprite. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7M12 19V5"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6M12 19h8"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M16 13H8M16 17H8M10 9H8"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></symbol>
+  <symbol id="i-handoff" viewBox="0 0 24 24"><path d="m16 3 4 4-4 4M20 7H4M8 21l-4-4 4-4M4 17h16"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol>
+  <symbol id="i-wifi-off" viewBox="0 0 24 24"><path d="m2 2 20 20M8.5 16.5a5 5 0 0 1 7 0M5 12.86a10 10 0 0 1 2.17-1.61M2 8.82a15 15 0 0 1 4.17-2.65M22 8.82a15 15 0 0 1 3 2.13M11.5 8.05A15 15 0 0 1 22 8.82M12 20h.01"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="i-retry" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M12 18h.01"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></symbol>
+  <symbol id="i-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/></symbol>
+</svg>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"></svg>
+
+<div class="layout">
+  <nav class="sidebar" id="sidebar" aria-label="主导航">
+    <button type="button" class="new-chat" id="newChat"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg><span data-zh="新对话" data-en="New conversation"></span></button>
+    <button type="button" class="nav-item" data-view="chat" aria-current="page"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chat"/></svg><span class="grow" data-zh="对话" data-en="Conversations"></span><span class="count" id="nActive">2</span></button>
+    <button type="button" class="nav-item" data-view="members"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-users"/></svg><span class="grow" data-zh="成员" data-en="Members"></span><span class="count">4</span></button>
+    <button type="button" class="nav-item" data-view="watch"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-bell"/></svg><span class="grow" data-zh="值班" data-en="Watch"></span><span class="badge" id="nNeeds">1</span></button>
+    <button type="button" class="nav-item" data-view="ledger"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-book"/></svg><span class="grow" data-zh="账本" data-en="Ledger"></span></button>
+    <div class="section-label" data-zh="最近" data-en="Recent"></div>
+    <div class="recent" id="recent" role="list"></div>
+    <div class="sidebar-foot">
+      <button type="button" class="nav-item" data-view="settings" style="width:auto;padding:0 8px" aria-label="设置"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-settings"/></svg></button>
+      <span class="grow"></span>
+      <button type="button" class="quiet icon-btn theme-toggle" id="themeToggle" aria-label="切换浅色/深色外观">
+        <svg id="iconMoon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-moon"/></svg>
+        <svg id="iconSun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="display:none"><use href="#i-sun"/></svg>
+      </button>
+      <button type="button" class="quiet icon-btn" id="langToggle" style="width:auto;padding:0 8px" data-zh="EN" data-en="中文" title="Language"></button>
+      <span class="avatar accent" title="吉人">吉</span>
+    </div>
+  </nav>
+
+  <div class="main" id="main">
+    <!-- ===================== 对话 ===================== -->
+    <section class="view" id="viewChat">
+      <div class="banner" id="offline" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-wifi-off"/></svg><span data-zh="与服务器的连接断开了，正在重连。你发出的消息会在恢复后送达。" data-en="Connection to the server lost, reconnecting. Messages you send are delivered once it is back."></span></div>
+      <div class="chat" id="chat">
+        <div class="chat-main">
+          <div class="chat-head">
+            <button type="button" class="quiet icon-btn back" id="backBtn" aria-label="返回"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-back"/></svg></button>
+            <span class="avatar accent lg" id="chatAvatar">S</span>
+            <div class="who">
+              <div class="name" id="chatName">Stagehand</div>
+              <div class="meta"><span id="chatEngine">Claude Code · Opus</span><span aria-hidden="true">·</span><span class="mono" id="chatDir" style="font-family:var(--mono);font-size:12px">~/work/troupe</span></div>
+            </div>
+            <span class="grow"></span>
+            <span class="state" id="chatState"><span class="dot"></span><span id="chatStateText">空闲</span></span>
+            <button type="button" class="quiet icon-btn" id="chatMore" aria-label="更多操作"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-more"/></svg></button>
+          </div>
+          <div class="transcript" id="transcript" tabindex="0" aria-label="对话记录"><div class="thread" id="thread"></div></div>
+          <div class="queue-note" id="queueNote" hidden></div>
+          <div class="composer-wrap">
+            <div class="composer" id="composer">
+              <textarea id="input" rows="1" data-zh-placeholder="给 Stagehand 发消息" aria-label="消息"></textarea>
+              <div class="row">
+                <span class="to"><span class="avatar accent">S</span><span id="toName">Stagehand</span></span>
+                <span class="hint" id="composerHint"></span>
+                <button type="button" class="stop" id="stopBtn" hidden><svg fill="currentColor" stroke="none"><use href="#i-stop"/></svg><span data-zh="停止" data-en="Stop"></span></button>
+                <button type="button" class="primary send" id="sendBtn" aria-label="发送"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-send"/></svg></button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <aside class="detail" id="detail" hidden aria-label="产出物预览">
+          <div class="detail-head">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px;color:var(--muted)"><use href="#i-file"/></svg>
+            <span class="n" id="detailName">notes/日报-12-24.md</span>
+            <button type="button" class="quiet icon-btn" id="detailClose" aria-label="关闭预览"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-x"/></svg></button>
+          </div>
+          <div class="detail-body" id="detailBody"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ===================== 成员 ===================== -->
+    <section class="view" id="viewMembers" hidden>
+      <div class="split" id="membersSplit">
+        <div class="list-pane">
+          <div class="list-head"><h1 data-zh="成员" data-en="Members"></h1><button type="button" class="sm" id="addMember"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg><span data-zh="新建成员" data-en="New member"></span></button></div>
+          <div class="rows" id="memberList"></div>
+        </div>
+        <div class="main">
+          <div class="page-head">
+            <span class="avatar accent lg" id="mAvatar">S</span>
+            <h1 id="mName">Stagehand</h1>
+            <span class="pill idle" id="mPill">空闲</span><span class="grow"></span>
+            <button type="button" class="quiet sm" id="mTalk"><span data-zh="发消息" data-en="Message"></span><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chevron"/></svg></button>
+          </div>
+          <div class="page-body"><div class="page-body-inner narrow" style="max-width:44rem">
+            <div class="section">
+              <div class="section-head"><h2 data-zh="职责" data-en="Instructions"></h2><span class="sub" id="mEngineSub">引擎：Claude Code · 模型 Opus</span></div>
+              <div class="card" style="padding:var(--space-4)"><p id="mInstructions" style="margin:0;line-height:1.65;user-select:text;-webkit-user-select:text"></p></div>
+            </div>
+            <div class="section">
+              <div class="section-head"><h2 data-zh="可以做" data-en="Capabilities"></h2><span class="sub" data-zh="关掉的能力，agent 调用时会被拒绝。" data-en="A capability switched off is refused when the agent calls it."></span></div>
+              <div class="card" id="mCaps" style="padding:0 var(--space-4)"></div>
+            </div>
+            <div class="section">
+              <div class="section-head"><h2 data-zh="技能与连接" data-en="Skills and connectors"></h2></div>
+              <div class="card" style="padding:var(--space-4);display:flex;flex-direction:column;gap:var(--space-3)">
+                <div class="field"><label data-zh="技能" data-en="Skills"></label><div id="mSkills" style="display:flex;gap:6px;flex-wrap:wrap"></div></div>
+                <div class="field"><label data-zh="连接" data-en="Connectors"></label><div id="mConns" style="display:flex;gap:6px;flex-wrap:wrap"></div></div>
+                <div class="field"><label data-zh="记忆目录" data-en="Memory"></label><span class="mono" id="mMemory" style="font-family:var(--mono);font-size:12.5px"></span></div>
+              </div>
+            </div>
+          </div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== 值班 ===================== -->
+    <section class="view" id="viewWatch" hidden>
+      <div class="page-head"><h1 data-zh="值班" data-en="Watch"></h1><span class="sub" data-zh="成员在你不在时要做的事，以及需要你决定的事。" data-en="What members run while you are away, and what waits for you."></span></div>
+      <div class="page-body"><div class="page-body-inner narrow" style="max-width:52rem">
+        <div class="section">
+          <div class="section-head"><h2 data-zh="需要你" data-en="Needs you"></h2><span class="sub" id="needsSub"></span></div>
+          <div id="needsList"></div>
+        </div>
+        <div class="section">
+          <div class="section-head"><h2 data-zh="日程" data-en="Schedules"></h2><span class="sub" data-zh="到点自动开始一轮对话。" data-en="Starts a conversation turn when the time comes."></span><button type="button" class="sm" id="addSchedule"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-calendar"/></svg><span data-zh="新建日程" data-en="New schedule"></span></button></div>
+          <div class="card" style="overflow:hidden"><div class="table-scroll"><table class="data" id="scheduleTable">
+            <thead><tr><th data-zh="日程" data-en="Schedule"></th><th data-zh="成员" data-en="Member"></th><th data-zh="时间" data-en="When"></th><th class="mono" data-zh="下次" data-en="Next"></th><th data-zh="上次" data-en="Last run"></th></tr></thead>
+            <tbody></tbody></table></div></div>
+        </div>
+        <div class="section">
+          <div class="section-head"><h2 data-zh="后台任务" data-en="Background tasks"></h2><span class="sub" data-zh="关掉浏览器也会继续跑，完成后结果回到对话里。" data-en="Keep running without a browser; the result lands in the conversation."></span></div>
+          <div class="card" style="overflow:hidden"><div class="table-scroll"><table class="data" id="bgTable">
+            <thead><tr><th data-zh="任务" data-en="Task"></th><th data-zh="成员" data-en="Member"></th><th data-zh="开始" data-en="Started"></th><th data-zh="状态" data-en="State"></th></tr></thead>
+            <tbody></tbody></table></div></div>
+        </div>
+      </div></div>
+    </section>
+
+    <!-- ===================== 账本 ===================== -->
+    <section class="view" id="viewLedger" hidden>
+      <div class="page-head">
+        <h1 data-zh="账本" data-en="Ledger"></h1><span class="grow"></span>
+        <div class="seg" role="tablist" id="ledgerSeg"><button type="button" role="tab" aria-selected="true" data-k="active" data-zh="进行中" data-en="Active"></button><button type="button" role="tab" aria-selected="false" data-k="all" data-zh="全部" data-en="All"></button></div>
+      </div>
+      <div class="table-scroll"><table class="data" id="ledgerTable">
+        <thead><tr><th class="mono" data-zh="时间" data-en="Time"></th><th data-zh="成员" data-en="Member"></th><th data-zh="对话" data-en="Conversation"></th><th data-zh="在做什么" data-en="Doing"></th><th data-zh="涉及的文件" data-en="Files"></th><th data-zh="状态" data-en="State"></th></tr></thead>
+        <tbody></tbody></table></div>
+      <div class="empty" id="ledgerEmpty" hidden><h3 data-zh="现在没有成员在工作。" data-en="No member is working right now."></h3><p data-zh="开始一个对话或等日程到点，这里会出现成员正在改的文件，方便你和其他成员避开它们。" data-en="Start a conversation or wait for a schedule; the files a member is changing show up here so others can stay clear of them."></p></div>
+    </section>
+
+    <!-- ===================== 设置 ===================== -->
+    <section class="view" id="viewSettings" hidden>
+      <div class="page-head"><h1 data-zh="设置" data-en="Settings"></h1></div>
+      <div class="settings">
+        <div class="settings-nav" id="settingsNav">
+          <button type="button" class="nav-item" data-s="engines" aria-current="page"><span data-zh="引擎" data-en="Engines"></span></button>
+          <button type="button" class="nav-item" data-s="connectors"><span data-zh="连接" data-en="Connectors"></span></button>
+          <button type="button" class="nav-item" data-s="notify"><span data-zh="通知" data-en="Notifications"></span></button>
+          <button type="button" class="nav-item" data-s="access"><span data-zh="访问" data-en="Access"></span></button>
+          <button type="button" class="nav-item" data-s="account"><span data-zh="账户与外观" data-en="Account and appearance"></span></button>
+        </div>
+        <div class="settings-body"><div class="inner" id="settingsBody"></div></div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<footer class="status"><span id="statusBar">就绪</span><span id="protoNote" style="float:right;opacity:.7"></span></footer>
+
+<script src="app.js"></script>
+</body>
+</html>

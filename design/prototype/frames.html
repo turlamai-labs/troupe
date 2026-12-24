@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>Troupe · 手机宽度评审</title>
+<style>
+  /* Review page: shows the prototype at phone widths side by side. Each
+     frame is its own viewport, so the prototype's narrow-screen layout is
+     the same one a phone browser or the desktop shell at that width gets. */
+  :root { color-scheme: light dark; --bg: light-dark(#f7f6f3, #131314); --muted: light-dark(#6b685f, #a4a39b); }
+  body { margin: 0; padding: 24px; background: var(--bg); font: 13px/1.5 system-ui, sans-serif; color: var(--muted); }
+  h1 { font-size: 16px; font-weight: 600; color: light-dark(#1f1e1b, #ecebe8); margin: 0 0 16px; }
+  .row { display: flex; gap: 24px; align-items: flex-start; }
+  figure { margin: 0; }
+  figcaption { margin-bottom: 8px; }
+  iframe { width: 390px; height: 844px; border: 1px solid light-dark(#dedbd4, #34343a); border-radius: 12px; background: light-dark(#fff, #1c1c1f); }
+</style>
+</head>
+<body>
+<h1>手机宽度（390 × 844）</h1>
+<div class="row">
+  <figure><figcaption>对话：等你确认</figcaption><iframe src="index.html?lang=zh&theme=light&view=chat" title="对话"></iframe></figure>
+  <figure><figcaption>值班</figcaption><iframe src="index.html?lang=zh&theme=light&view=watch" title="值班"></iframe></figure>
+  <figure><figcaption>对话（深色）</figcaption><iframe src="index.html?lang=zh&theme=dark&view=chat&chat=build" title="对话深色"></iframe></figure>
+</div>
+</body>
+</html>

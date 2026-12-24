@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  core:
+    # The Core, its CLI adapter and the updater run headless on every
+    # declared platform, so a platform-specific regression cannot land on
+    # main. The shell itself (main.rkt, verify.rkt) only has to compile.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: Bogdanp/setup-racket@v1.15
+        with:
+          version: stable
+          distribution: full
+
+      # Family pins: the glaze and keel commits this slice was built
+      # against (the release legs use the same pins).
+      - name: Install glaze and keel
+        run: |
+          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai/glaze.git#efa18d4e1a5620060a500abaa89dfb12d86c44f2
+          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404
+
+      # the updater verifies manifests through the crypto package (libcrypto
+      # FFI bundled with the Racket distribution)
+      - name: Install crypto
+        run: raco pkg install --auto --no-docs --skip-installed crypto
+
+      - name: Version consistency
+        run: bash scripts/check-release-version.sh
+
+      - name: Core, CLI and updater tests
+        run: raco test troupe/core/ shared/engine/ app/cli.rkt
+
+      - name: Entry modules compile
+        run: raco make main.rkt verify.rkt
+
+      - name: Schema check (zero breaking)
+        run: raco glaze schema check --json
+
+  design-sync:
+    # public/shared.css is a verbatim copy of the token truth source
+    # (design/prototype/shared.css). The design-sync gate keeps the copy
+    # from drifting from the truth.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Token copy in sync
+        run: diff design/prototype/shared.css public/shared.css
