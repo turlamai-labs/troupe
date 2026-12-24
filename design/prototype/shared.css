@@ -450,7 +450,7 @@ label { font-size: 13px; }
 .artifact .n .kind { font-size: 12px; color: var(--muted); }
 .artifact .open { color: var(--muted); font-size: 13px; }
 
-/* Hand-off: the agent asked another member. */
+/* Hand-off: the agent asked another agent. */
 .handoff {
   display: flex;
   align-items: center;
@@ -662,7 +662,7 @@ td.files { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
 .empty p { margin: 0; }
 .empty .actions { display: flex; gap: var(--space-2); margin-top: var(--space-2); }
 
-/* ---- apps: tools a member built, opened inside their own frame --------
+/* ---- apps: tools an agent built, opened inside their own frame --------
    The frame is a separate origin in the product; the prototype draws a
    plain page in it so the boundary is visible. */
 .app-tile {
@@ -727,7 +727,7 @@ td.files { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
   background: var(--surface-1);
   overflow: auto;
 }
-/* The page inside the frame: plain HTML a member would write. */
+/* The page inside the frame: plain HTML an agent would write. */
 .web { padding: 28px 32px; max-width: 60rem; margin: 0 auto; font-size: 14px; line-height: 1.6; color: light-dark(#222222, #e6e6e6); user-select: text; -webkit-user-select: text; }
 .web h1 { font-size: 20px; font-weight: 600; margin: 0 0 2px; }
 .web .when { font-size: 13px; color: light-dark(#767676, #9a9a9a); margin: 0 0 20px; }

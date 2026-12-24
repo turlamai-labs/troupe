@@ -51,12 +51,12 @@
                        act-for-user))
 (define (capability? value) (and (memq value capabilities) #t))
 
-;; The members a fresh install starts with. Stagehand is the built-in
+;; The members a fresh install starts with. Assistant is the built-in
 ;; operations member; the others are examples the owner can rename or
 ;; delete.
 (define (default-members)
   (list
-   (member "stagehand" "Stagehand" "claude-code" "opus" 'needs
+   (member "assistant" "Assistant" "claude-code" "opus" 'needs
            '(background-tasks schedules ask-members ask-user artifacts write-skills))
    (member "reviewer" "Reviewer" "claude-code" "sonnet" 'working
            '(background-tasks artifacts))

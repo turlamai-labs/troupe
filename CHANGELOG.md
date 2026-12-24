@@ -17,7 +17,13 @@ reach plus push outside the local network) are Troupe's to build. The
 first verification pass and what is still unverified are recorded in
 `docs/ARCHITECTURE.md`.
 
-Design: an Apps screen joins the prototype and the design contract. A member
+Design: an Apps screen joins the prototype and the design contract. An agent
 builds a small tool for the user, it opens inside Troupe in its own frame, the
-user asks the owning member for changes, and every change is a version that
+user asks the owning agent for changes, and every change is a version that
 can be restored.
+
+Naming: the screens use plain names. Conversations, Needs you (what waits
+for your answer), Agents, Schedules (now its own screen, with background
+tasks), Files, Apps and Settings. The built-in agent is Assistant.
+
+Core: the built-in agent's id is ssistant (was stagehand).

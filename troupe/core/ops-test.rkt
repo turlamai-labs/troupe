@@ -23,7 +23,7 @@
   (check-true (exact-integer? (hash-ref status "needs-owner"))))
 
 (let ([members (ok-value "members.list")])
-  (check-equal? (hash-ref (car members) "id") "stagehand")
+  (check-equal? (hash-ref (car members) "id") "assistant")
   (for ([m (in-list members)])
     (check-true (and (member (hash-ref m "state") '("idle" "working" "needs" "offline")) #t))))
 

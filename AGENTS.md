@@ -6,7 +6,7 @@
 
 ## What this is
 
-Troupe is a self-hosted team of long-lived AI members (agents) that keep working while the owner is away: they run on schedules and background tasks, hand work to each other, and come to the owner only when a decision is needed. Delivered as a self-hosted service reached through a browser and as a Glaze desktop app that runs the same Core.
+Troupe is a self-hosted team of long-lived AI agents that keep working while the owner is away: they run on schedules and background tasks, hand work to each other, and come to the owner only when a decision is needed. Delivered as a self-hosted service reached through a browser and as a Glaze desktop app that runs the same Core.
 
 ## Platforms and entry points
 

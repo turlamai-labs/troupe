@@ -1,16 +1,16 @@
 'use strict';
 
 // Troupe prototype shell — fixture-driven and offline. It demonstrates the
-// interaction contract for the core screens (conversation, members, watch,
-// ledger, apps, settings) on desktop and phone widths. Nothing here talks to a
-// network. Review entry: ?view=chat|members|watch|ledger|apps|settings,
+// interaction contract for the core screens (conversation, to do, agents,
+// Files, apps, settings) on desktop and phone widths. Nothing here talks to a
+// network. Review entry: ?view=chat|todo|agents|schedules|files|apps|settings,
 // ?lang=en, ?theme=dark|light, ?chat=<id>, ?app=board|deps|standup|new,
 // ?demo=working|error|offline, ?panel=1. Tokens live in shared.css only.
 
 var lang = 'zh';
 var $ = function (id) { return document.getElementById(id); };
 function L(zh, en) { return lang === 'zh' ? zh : en; }
-function S(pair) { return pair ? (lang === 'zh' ? pair.zh : pair.en) : ''; }
+function S(pair) { if (!pair) return ''; return typeof pair === 'string' ? pair : (lang === 'zh' ? pair.zh : pair.en); }
 function h(tag, cls, text) {
   var e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -34,17 +34,17 @@ function setStatus(text) { $('statusBar').textContent = text; }
 // ---- fixtures ----------------------------------------------------------------
 var CAPS = {
   bg: { zh: '后台任务', en: 'Background tasks' }, schedule: { zh: '定时运行', en: 'Schedules' },
-  'ask-agent': { zh: '请其他成员帮忙', en: 'Ask other members' }, 'ask-you': { zh: '向你提问', en: 'Ask you' },
+  'ask-agent': { zh: '请其他智能体帮忙', en: 'Ask other agents' }, 'ask-you': { zh: '向你提问', en: 'Ask you' },
   artifacts: { zh: '产出文件', en: 'Artifacts' }, apps: { zh: '做网页应用', en: 'Build apps' },
-  skills: { zh: '自己写技能', en: 'Write its own skills' }, 'make-agent': { zh: '新建成员', en: 'Create members' },
+  skills: { zh: '自己写技能', en: 'Write its own skills' }, 'make-agent': { zh: '新建智能体', en: 'Create agents' },
   act: { zh: '代你操作', en: 'Act for you' }
 };
 var agents = [
-  { id: 'stagehand', name: 'Stagehand', initial: 'S', builtIn: true, engine: 'Claude Code', model: 'Opus', state: 'needs',
+  { id: 'assistant', name: { zh: '助理', en: 'Assistant' }, initial: '助', builtIn: true, engine: 'Claude Code', model: 'Opus', state: 'needs',
     role: { zh: '运营：日程、日报、发布', en: 'Operations: schedules, digests, releases' },
     instructions: { zh: '你负责日常运转：每个工作日早上整理前一天的进展；发布前检查测试结果，切换流量前必须等用户确认。文件统一放在 notes/ 目录。', en: 'You keep things running: every weekday morning compile the previous day\'s progress; before a release check the test results and always wait for the user to confirm before switching traffic. Files go under notes/.' },
     caps: { bg: true, schedule: true, 'ask-agent': true, 'ask-you': true, artifacts: true, apps: true, skills: true, 'make-agent': false, act: false },
-    skills: ['gh', 'git', 'daily-digest'], conns: ['GitHub', '飞书'], memory: '~/.local/share/troupe/stagehand/memory' },
+    skills: ['gh', 'git', 'daily-digest'], conns: ['GitHub', '飞书'], memory: '~/.local/share/troupe/assistant/memory' },
   { id: 'reviewer', name: 'Reviewer', initial: 'R', engine: 'Claude Code', model: 'Sonnet', state: 'working',
     role: { zh: '代码评审与测试', en: 'Code review and tests' },
     instructions: { zh: '收到评审请求后只读代码并运行测试，不修改文件；结论写成通过、不通过或需要人决定，并说明依据。', en: 'On a review request read the code and run the tests without changing files; conclude with pass, fail or needs a human, and say why.' },
@@ -63,17 +63,17 @@ var agents = [
 ];
 function agentById(id) { return agents.filter(function (a) { return a.id === id; })[0]; }
 
-// Apps: static pages a member built for the user. One member owns an app
-// (recorded in the ledger); every change request becomes a new version.
+// Apps: static pages an agent built for the user. One Agent owns an app
+// (recorded in the Files); every change request becomes a new version.
 var apps = [
-  { id: 'board', name: { zh: '合并周报看板', en: 'Merge dashboard' }, glyph: { zh: '合', en: 'MD' }, owner: 'stagehand', state: 'ready', v: 3, when: '14:10',
+  { id: 'board', name: { zh: '合并周报看板', en: 'Merge dashboard' }, glyph: { zh: '合', en: 'MD' }, owner: 'assistant', state: 'ready', v: 3, when: '14:10',
     desc: { zh: '每周合并了多少 PR、哪些没过测试，一页看完。', en: 'How many PRs merged each week and which failed their tests, on one page.' },
     history: [
       { v: 3, when: { zh: '今天 14:10', en: 'today 14:10' }, note: { zh: '按周统计，加上失败数', en: 'Count by week and add failures' } },
       { v: 2, when: { zh: '今天 11:32', en: 'today 11:32' }, note: { zh: '从列表换成表格', en: 'Changed the list into a table' } },
       { v: 1, when: { zh: '昨天', en: 'yesterday' }, note: { zh: '第一版', en: 'First version' } }
     ] },
-  { id: 'deps', name: { zh: '依赖体检', en: 'Dependency check' }, glyph: { zh: '依', en: 'DC' }, owner: 'stagehand', state: 'building', v: 2, when: '',
+  { id: 'deps', name: { zh: '依赖体检', en: 'Dependency check' }, glyph: { zh: '依', en: 'DC' }, owner: 'assistant', state: 'building', v: 2, when: '',
     desc: { zh: '哪些依赖落后了、升级风险有多大。', en: 'Which dependencies are behind and how risky an upgrade is.' },
     history: [{ v: 1, when: { zh: '今天 09:40', en: 'today 09:40' }, note: { zh: '第一版', en: 'First version' } }] },
   { id: 'standup', name: { zh: '站会抽签', en: 'Standup picker' }, glyph: { zh: '站', en: 'SP' }, owner: 'writer', state: 'failed', v: 1, when: '',
@@ -85,10 +85,10 @@ var apps = [
 function appById(id) { return apps.filter(function (a) { return a.id === id; })[0]; }
 
 var convs = [
-  { id: 'digest', agent: 'stagehand', title: { zh: '整理昨天的 PR 日报', en: 'Digest of yesterday\'s PRs' }, time: '14:03', state: 'needs' },
+  { id: 'digest', agent: 'assistant', title: { zh: '整理昨天的 PR 日报', en: 'Digest of yesterday\'s PRs' }, time: '14:03', state: 'needs' },
   { id: 'build', agent: 'reviewer', title: { zh: '修复构建', en: 'Fix the build' }, time: '13:58', state: 'failed' },
   { id: 'deps', agent: 'scout', title: { zh: '依赖周报', en: 'Weekly dependency report' }, time: '昨天', state: 'idle' },
-  { id: 'release', agent: 'stagehand', title: { zh: '发布 0.3.0 到预发', en: 'Release 0.3.0 to staging' }, time: '昨天', state: 'idle' }
+  { id: 'release', agent: 'assistant', title: { zh: '发布 0.3.0 到预发', en: 'Release 0.3.0 to staging' }, time: '昨天', state: 'idle' }
 ];
 
 var threads = {
@@ -124,17 +124,17 @@ var threads = {
 };
 
 var schedules = [
-  { name: { zh: '早报', en: 'Morning digest' }, agent: 'stagehand', when: { zh: '每个工作日 09:00', en: 'Weekdays at 09:00' }, next: '明天 09:00', last: { state: 'ok', text: { zh: '今天 · 已完成', en: 'Today · done' } } },
-  { name: { zh: '检查依赖更新', en: 'Check dependency updates' }, agent: 'scout', when: { zh: '每周一 08:00', en: 'Mondays at 08:00' }, next: '周一 08:00', last: { state: 'failed', text: { zh: '12-22 · 失败：GitHub 限流', en: 'Dec 22 · failed: GitHub rate limit' } } },
-  { name: { zh: '备份校验', en: 'Backup check' }, agent: 'stagehand', when: { zh: '每天 02:00', en: 'Every day at 02:00' }, next: '今晚 02:00', last: { state: 'ok', text: { zh: '今天 · 已完成', en: 'Today · done' } } }
+  { name: { zh: '早报', en: 'Morning digest' }, agent: 'assistant', when: { zh: '每个工作日 09:00', en: 'Weekdays at 09:00' }, next: { zh: '明天 09:00', en: 'Tomorrow 09:00' }, last: { state: 'ok', text: { zh: '今天 · 已完成', en: 'Today · done' } } },
+  { name: { zh: '检查依赖更新', en: 'Check dependency updates' }, agent: 'scout', when: { zh: '每周一 08:00', en: 'Mondays at 08:00' }, next: { zh: '周一 08:00', en: 'Monday 08:00' }, last: { state: 'failed', text: { zh: '12-22 · 失败：GitHub 限流', en: 'Dec 22 · failed: GitHub rate limit' } } },
+  { name: { zh: '备份校验', en: 'Backup check' }, agent: 'assistant', when: { zh: '每天 02:00', en: 'Every day at 02:00' }, next: { zh: '今晚 02:00', en: 'Tonight 02:00' }, last: { state: 'ok', text: { zh: '今天 · 已完成', en: 'Today · done' } } }
 ];
 var bgTasks = [
   { name: { zh: '跑完整测试套件', en: 'Run the full test suite' }, agent: 'reviewer', started: '14:02', state: 'working', note: { zh: '约 6 分钟', en: 'about 6 min' } },
-  { name: { zh: '重建文档站', en: 'Rebuild the docs site' }, agent: 'stagehand', started: '13:40', state: 'done' }
+  { name: { zh: '重建文档站', en: 'Rebuild the docs site' }, agent: 'assistant', started: '13:40', state: 'done' }
 ];
-var ledger = [
+var Files = [
   { t: '14:03:12', agent: 'reviewer', conv: 'digest', doing: { zh: '运行 raco test', en: 'running raco test' }, files: ['shared/engine/updater-test.rkt', 'shared/engine/ops.rkt'], state: 'working' },
-  { t: '14:01:40', agent: 'stagehand', conv: 'digest', doing: { zh: '写日报', en: 'writing the digest' }, files: ['notes/digest-2026-12-24.md'], state: 'working' },
+  { t: '14:01:40', agent: 'assistant', conv: 'digest', doing: { zh: '写日报', en: 'writing the digest' }, files: ['notes/digest-2026-12-24.md'], state: 'working' },
   { t: '13:52:08', agent: 'scout', conv: 'deps', doing: { zh: '读取依赖清单', en: 'reading the dependency list' }, files: ['VERSION'], state: 'done' }
 ];
 
@@ -147,7 +147,7 @@ function applyLang() {
   $('themeToggle').setAttribute('aria-label', L('切换浅色/深色外观', 'Switch light/dark appearance'));
   $('protoNote').textContent = L('原型 · 固定样例数据', 'Prototype · fixture data');
   document.title = 'Troupe';
-  renderRecent(); renderChatHead(); renderThread(); renderMembers(); renderWatch(); renderLedger(); renderApps(); renderSettings();
+  renderRecent(); renderChatHead(); renderThread(); renderAgents(); renderNeeds(); renderSchedules(); renderFiles(); renderApps(); renderSettings();
   setStatus(L('就绪', 'Ready'));
 }
 var darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
@@ -175,7 +175,7 @@ function syncThemeIcons() {
 })();
 
 // ---- navigation -----------------------------------------------------------------
-var VIEWS = ['chat', 'members', 'watch', 'ledger', 'apps', 'settings'];
+var VIEWS = ['chat', 'todo', 'agents', 'schedules', 'files', 'apps', 'settings'];
 var current = { view: 'chat', chat: 'digest', app: null, narrow: window.matchMedia('(max-width: 720px)').matches, open: false };
 function show(view, opts) {
   if (VIEWS.indexOf(view) < 0) view = 'chat';
@@ -209,7 +209,7 @@ document.querySelectorAll('.nav-item[data-view]').forEach(function (b) {
 });
 $('backBtn').addEventListener('click', function () { current.open = false; syncLayout(); });
 // Phone back buttons on the other pages.
-[['viewMembers', 'mName'], ['viewWatch', 'h1'], ['viewLedger', 'h1'], ['viewApps', 'h1'], ['viewSettings', 'h1']].forEach(function (p) {
+[['viewAgents', 'mName'], ['viewTodo', 'h1'], ['viewSchedules', 'h1'], ['viewFiles', 'h1'], ['viewApps', 'h1'], ['viewSettings', 'h1']].forEach(function (p) {
   var head = $(p[0]).querySelector('.page-head');
   if (!head) return;
   var b = h('button', 'quiet icon-btn back'); b.setAttribute('aria-label', 'Back'); b.appendChild(icon('back'));
@@ -257,13 +257,13 @@ function convById(id) { return convs.filter(function (c) { return c.id === id; }
 function renderChatHead() {
   var c = convById(current.chat), a = agentById(c.agent);
   $('chatAvatar').textContent = a.initial; $('chatAvatar').className = 'avatar lg' + (a.builtIn ? ' accent' : '');
-  $('chatName').textContent = a.name;
+  $('chatName').textContent = S(a.name);
   $('chatEngine').textContent = a.engine + (a.model && a.model !== '—' ? ' · ' + a.model : '');
-  $('toName').textContent = a.name;
+  $('toName').textContent = S(a.name);
   var toAv = $('composer').querySelector('.to .avatar'); toAv.textContent = a.initial; toAv.className = 'avatar' + (a.builtIn ? ' accent' : '');
-  var input = $('input'); input.setAttribute('aria-label', L('给 ' + a.name + ' 发消息', 'Message ' + a.name));
-  input.setAttribute('data-zh-placeholder', '给 ' + a.name + ' 发消息'); input.setAttribute('data-en-placeholder', 'Message ' + a.name);
-  input.placeholder = L('给 ' + a.name + ' 发消息', 'Message ' + a.name);
+  var input = $('input'); input.setAttribute('aria-label', L('给 ' + S(a.name) + ' 发消息', 'Message ' + S(a.name)));
+  input.setAttribute('data-zh-placeholder', '给 ' + S(a.name) + ' 发消息'); input.setAttribute('data-en-placeholder', 'Message ' + S(a.name));
+  input.placeholder = L('给 ' + S(a.name) + ' 发消息', 'Message ' + S(a.name));
   var st = convState[c.id] || (c.state === 'failed' ? 'failed' : 'idle');
   var pending = threads[c.id].some(function (it) { return it.type === 'decision' && !it.answered; });
   var text = st === 'working' ? L('工作中', 'Working') : st === 'offline' ? L('离线', 'Offline') : pending ? L('等你回答', 'Waiting for you') : L('空闲', 'Idle');
@@ -309,7 +309,7 @@ function elArtifact(it) {
 function elDecision(it) {
   var d = h('div', 'decision ' + (it.kind === 'confirm' ? 'confirm ' : '') + (it.answered ? 'answered' : ''));
   var kind = h('span', 'kind'); kind.appendChild(icon(it.kind === 'confirm' ? 'alert' : 'chat'));
-  kind.appendChild(document.createTextNode(it.kind === 'confirm' ? L('需要你确认', 'Confirm') : L('成员问你', 'Asked you')));
+  kind.appendChild(document.createTextNode(it.kind === 'confirm' ? L('需要你确认', 'Confirm') : L('智能体问你', 'Asked you')));
   d.appendChild(kind);
   var q = h('div', 'q'); q.textContent = S(it.q);
   if (it.detail) q.appendChild(h('div', 'detail', S(it.detail)));
@@ -346,7 +346,7 @@ function answer(node, it, label) {
   var fresh = elDecision(it); node.replaceWith(fresh);
   var c = convById(current.chat); c.state = 'idle';
   setStatus(L('已回答：', 'Answered: ') + label);
-  renderRecent(); renderChatHead(); renderWatch();
+  renderRecent(); renderChatHead(); renderNeeds(); renderSchedules();
 }
 function renderThread() {
   var box = $('thread'); box.textContent = '';
@@ -427,7 +427,7 @@ $('input').addEventListener('input', autosize);
 $('stopBtn').addEventListener('click', stop);
 $('newChat').addEventListener('click', function () {
   var id = 'new-' + Date.now();
-  convs.unshift({ id: id, agent: 'stagehand', title: { zh: '新对话', en: 'New conversation' }, time: '', state: 'idle' });
+  convs.unshift({ id: id, agent: 'assistant', title: { zh: '新对话', en: 'New conversation' }, time: '', state: 'idle' });
   threads[id] = [];
   show('chat', { chat: id }); setTimeout(function () { $('input').focus(); }, 50);
 });
@@ -459,25 +459,25 @@ $('detailClose').addEventListener('click', closeDetail);
 document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && detailOpen) { closeDetail(); setStatus(L('已关闭预览', 'Preview closed')); } });
 document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && appHistoryOpen) { appHistoryOpen = false; if (current.view === 'apps') renderApps(); } });
 
-// ---- members ------------------------------------------------------------------------
-var selectedMember = 'stagehand';
-function renderMembers() {
+// ---- Agents ------------------------------------------------------------------------
+var selectedMember = 'assistant';
+function renderAgents() {
   var box = $('memberList'); box.textContent = '';
   agents.forEach(function (a) {
     var b = h('button', 'row-item'); b.setAttribute('aria-current', a.id === selectedMember ? 'true' : 'false');
     b.appendChild(h('span', 'avatar lg' + (a.builtIn ? ' accent' : ''), a.initial));
-    var t = h('span', 't'); var l1 = h('span', 'l1'); l1.appendChild(h('span', 'name', a.name)); if (a.builtIn) l1.appendChild(tag(L('内置', 'built-in')));
+    var t = h('span', 't'); var l1 = h('span', 'l1'); l1.appendChild(h('span', 'name', S(a.name))); if (a.builtIn) l1.appendChild(tag(L('内置', 'built-in')));
     t.appendChild(l1); t.appendChild(h('span', 'l2', S(a.role) + ' · ' + a.engine));
     b.appendChild(t);
     var side = h('span', 'side');
     side.appendChild(pill(a.state === 'needs' ? 'needs' : a.state === 'working' ? 'working' : a.state === 'offline' ? 'offline' : 'idle', agentLabel(a)));
     b.appendChild(side);
-    b.addEventListener('click', function () { selectedMember = a.id; renderMembers(); });
+    b.addEventListener('click', function () { selectedMember = a.id; renderAgents(); });
     box.appendChild(b);
   });
   var a = agentById(selectedMember);
   $('mAvatar').textContent = a.initial; $('mAvatar').className = 'avatar lg' + (a.builtIn ? ' accent' : '');
-  $('mName').textContent = a.name;
+  $('mName').textContent = S(a.name);
   var p = $('mPill'); p.className = 'pill ' + (a.state === 'needs' ? 'needs' : a.state === 'working' ? 'working' : a.state === 'offline' ? 'offline' : 'idle'); p.textContent = agentLabel(a);
   $('mEngineSub').textContent = L('引擎：', 'Engine: ') + a.engine + (a.model !== '—' ? ' · ' + L('模型 ', 'model ') + a.model : '') + (a.state === 'offline' ? ' · ' + L('未登录', 'not signed in') : '');
   $('mInstructions').textContent = S(a.instructions);
@@ -485,11 +485,11 @@ function renderMembers() {
   Object.keys(CAPS).forEach(function (k) {
     var row = h('div', 'setting');
     var txt = h('span', 'txt'); txt.appendChild(h('div', 'l', CAPS[k][lang === 'zh' ? 'zh' : 'en']));
-    var d = { act: L('允许它在界面里替你操作（登录和密钥除外）。建议只给长期信任的成员打开。', 'Lets it act in the app on your behalf (sign-in and secrets excepted). Only for members you trust.'), apps: L('成员可以为你制作网页应用，做好后直接在 Troupe 里打开。', 'The member can build web apps for you that open right inside Troupe.'), 'make-agent': L('成员可以自己新建成员。', 'The member can create further members.') }[k];
+    var d = { act: L('允许它在界面里替你操作（登录和密钥除外）。建议只给长期信任的智能体打开。', 'Lets it act in the app on your behalf (sign-in and secrets excepted). Only for Agents you trust.'), apps: L('智能体可以为你制作网页应用，做好后直接在 Troupe 里打开。', 'The agent can build web apps for you that open right inside Troupe.'), 'make-agent': L('智能体可以自己新建智能体。', 'The agent can create further Agents.') }[k];
     if (d) txt.appendChild(h('div', 'd', d));
     row.appendChild(txt);
     var sw = h('label', 'switch'); var inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = a.caps[k]; inp.setAttribute('aria-label', CAPS[k].en);
-    inp.addEventListener('change', function () { a.caps[k] = inp.checked; setStatus(L(a.name + ' 的「' + CAPS[k].zh + '」已' + (inp.checked ? '打开' : '关闭'), a.name + ': ' + CAPS[k].en + (inp.checked ? ' on' : ' off'))); });
+    inp.addEventListener('change', function () { a.caps[k] = inp.checked; setStatus(L(S(a.name) + ' 的「' + CAPS[k].zh + '」已' + (inp.checked ? '打开' : '关闭'), S(a.name) + ': ' + CAPS[k].en + (inp.checked ? ' on' : ' off'))); });
     sw.appendChild(inp); sw.appendChild(h('span', null, inp.checked ? L('开', 'On') : L('关', 'Off')));
     row.appendChild(sw); caps.appendChild(row);
   });
@@ -502,11 +502,11 @@ function renderMembers() {
   $('mMemory').textContent = a.memory;
 }
 function agentLabel(a) { return a.state === 'working' ? L('工作中', 'Working') : a.state === 'needs' ? L('等你回答', 'Needs you') : a.state === 'offline' ? L('引擎未登录', 'Not signed in') : L('空闲', 'Idle'); }
-$('addMember').addEventListener('click', function () { setStatus(L('新建成员：原型里不创建', 'New member: not created in the prototype')); });
-$('mTalk').addEventListener('click', function () { setStatus(L('打开与 ' + agentById(selectedMember).name + ' 的对话', 'Opening a conversation with ' + agentById(selectedMember).name)); });
+$('addMember').addEventListener('click', function () { setStatus(L('新建智能体：原型里不创建', 'New Agent: not created in the prototype')); });
+$('mTalk').addEventListener('click', function () { setStatus(L('打开与 ' + S(agentById(selectedMember).name) + ' 的对话', 'Opening a conversation with ' + S(agentById(selectedMember).name))); });
 
-// ---- watch ------------------------------------------------------------------------------
-function renderWatch() {
+// ---- Needs you ------------------------------------------------------------------------------
+function renderNeeds() {
   var list = $('needsList'); list.textContent = '';
   var pending = [];
   convs.forEach(function (c) { threads[c.id].forEach(function (it) { if (it.type === 'decision' && !it.answered) pending.push({ conv: c, it: it }); }); });
@@ -514,28 +514,30 @@ function renderWatch() {
   if (!pending.length) {
     var e = h('div', 'card'); var inner = h('div', 'empty'); inner.style.padding = '24px 32px';
     inner.appendChild(h('h3', null, L('现在没有等你决定的事。', 'Nothing waits for you right now.')));
-    inner.appendChild(h('p', null, L('成员遇到需要你拍板的事，会出现在这里，并发到你的手机应用上。', 'When a member needs a decision it shows up here and is sent to your phone app.')));
+    inner.appendChild(h('p', null, L('智能体遇到需要你拍板的事，会出现在这里，并发到你的手机应用上。', 'When an agent needs a decision it shows up here and is sent to your phone app.')));
     e.appendChild(inner); list.appendChild(e);
   }
   pending.forEach(function (p) {
     var card = h('div', 'card'); var row = h('div', 'row-item');
     var a = agentById(p.conv.agent);
     row.appendChild(h('span', 'avatar lg' + (a.builtIn ? ' accent' : ''), a.initial));
-    var t = h('span', 't'); var l1 = h('span', 'l1'); l1.appendChild(h('span', 'name', a.name)); l1.appendChild(h('span', 'pill ' + (p.it.kind === 'confirm' ? 'needs' : ''), p.it.kind === 'confirm' ? L('确认', 'Confirm') : L('提问', 'Question')));
+    var t = h('span', 't'); var l1 = h('span', 'l1'); l1.appendChild(h('span', 'name', S(a.name))); l1.appendChild(h('span', 'pill ' + (p.it.kind === 'confirm' ? 'needs' : ''), p.it.kind === 'confirm' ? L('确认', 'Confirm') : L('提问', 'Question')));
     t.appendChild(l1); t.appendChild(h('span', 'l2', S(p.it.q)));
     row.appendChild(t);
     var side = h('span', 'side'); side.appendChild(h('span', null, L('已等 12 分钟', 'waiting 12 min'))).style.cssText = 'font-size:12px;color:var(--muted);white-space:nowrap';
     var go = h('button', 'sm primary', L('去回答', 'Answer')); go.addEventListener('click', function () { show('chat', { chat: p.conv.id }); });
     side.appendChild(go); row.appendChild(side); card.appendChild(row); list.appendChild(card);
   });
+}
+function renderSchedules() {
   var sb = $('scheduleTable').querySelector('tbody'); sb.textContent = '';
   schedules.forEach(function (s) {
     var a = agentById(s.agent), tr = document.createElement('tr');
     function td(label, cls, node) { var td = document.createElement('td'); td.className = cls || ''; td.setAttribute('data-label', label); if (node) td.appendChild(node); else td.textContent = ''; return td; }
     tr.appendChild(td('', '', h('span', null, S(s.name))));
-    var tdA = td(L('成员', 'Member')); tdA.textContent = a.name; tr.appendChild(tdA);
+    var tdA = td(L('智能体', 'Agent')); tdA.textContent = S(a.name); tr.appendChild(tdA);
     var tdW = td(L('时间', 'When')); tdW.textContent = S(s.when); tr.appendChild(tdW);
-    var tdN = td(L('下次', 'Next'), 'mono'); tdN.textContent = s.next; tr.appendChild(tdN);
+    var tdN = td(L('下次', 'Next'), 'mono'); tdN.textContent = S(s.next); tr.appendChild(tdN);
     var tdL = td(L('上次', 'Last run')); var lp = pill(s.last.state === 'ok' ? 'idle' : 'failed', ''); lp.textContent = S(s.last.text); lp.style.paddingLeft = '8px';
     tdL.appendChild(lp); tr.appendChild(tdL);
     sb.appendChild(tr);
@@ -545,7 +547,7 @@ function renderWatch() {
     var a = agentById(t.agent), tr = document.createElement('tr');
     function tdB(label, node) { var td = document.createElement('td'); td.setAttribute('data-label', label); if (node) td.appendChild(node); else td.textContent = ''; return td; }
     tr.appendChild(tdB('', h('span', null, S(t.name))));
-    var bA = tdB(L('成员', 'Member')); bA.textContent = a.name; tr.appendChild(bA);
+    var bA = tdB(L('智能体', 'Agent')); bA.textContent = S(a.name); tr.appendChild(bA);
     var bS = tdB(L('开始', 'Started')); bS.className = 'mono'; bS.textContent = t.started; tr.appendChild(bS);
     tr.appendChild(tdB(L('状态', 'State'), pill(t.state === 'working' ? 'working' : 'idle', t.state === 'working' ? L('进行中 · ', 'Running · ') + S(t.note) : L('已完成', 'Done'))));
     bb.appendChild(tr);
@@ -553,15 +555,15 @@ function renderWatch() {
 }
 $('addSchedule').addEventListener('click', function () { setStatus(L('新建日程：原型里不创建', 'New schedule: not created in the prototype')); });
 
-// ---- ledger ---------------------------------------------------------------------------
+// ---- Files ---------------------------------------------------------------------------
 var ledgerFilter = 'active';
-function renderLedger() {
+function renderFiles() {
   var tb = $('ledgerTable').querySelector('tbody'); tb.textContent = '';
-  var rows = ledger.filter(function (r) { return ledgerFilter === 'all' || r.state === 'working'; });
+  var rows = Files.filter(function (r) { return ledgerFilter === 'all' || r.state === 'working'; });
   rows.forEach(function (r) {
     var a = agentById(r.agent), tr = document.createElement('tr');
     tr.appendChild(h('td', 'mono', r.t));
-    var tdA = document.createElement('td'); tdA.appendChild(h('span', null, a.name)); tr.appendChild(tdA);
+    var tdA = document.createElement('td'); tdA.appendChild(h('span', null, S(a.name))); tr.appendChild(tdA);
     tr.appendChild(h('td', null, S(convById(r.conv).title)));
     tr.appendChild(h('td', null, S(r.doing)));
     var tdF = document.createElement('td'); tdF.className = 'files'; r.files.forEach(function (f) { tdF.appendChild(tag(f, true)); }); tr.appendChild(tdF);
@@ -574,14 +576,14 @@ $('ledgerSeg').querySelectorAll('button').forEach(function (b) {
   b.addEventListener('click', function () {
     ledgerFilter = b.getAttribute('data-k');
     $('ledgerSeg').querySelectorAll('button').forEach(function (x) { x.setAttribute('aria-selected', x === b ? 'true' : 'false'); });
-    renderLedger();
+    renderFiles();
   });
 });
 
 // ---- apps -------------------------------------------------------------------------------
-// An app is a static page a member built. Its frame is a separate origin in
+// An app is a static page an agent built. Its frame is a separate origin in
 // the product: the page gets no bridge to the Core. Every change request is a
-// new version of the owning member's build conversation; older versions can
+// new version of the owning Agent's build conversation; older versions can
 // be restored.
 var appDraft = false, appHistoryOpen = false, appTimers = [];
 function appPill(a) {
@@ -604,10 +606,10 @@ function renderAppsList() {
   if (appDraft) {
     var sel = $('draftOwner'); sel.textContent = '';
     agents.filter(function (a) { return a.caps.apps; }).forEach(function (a) {
-      var o = document.createElement('option'); o.value = a.id; o.textContent = a.name; sel.appendChild(o);
+      var o = document.createElement('option'); o.value = a.id; o.textContent = S(a.name); sel.appendChild(o);
     });
-    if (!sel.value) sel.appendChild(new Option(L('没有能做应用的成员', 'No member can build apps'), ''));
-    sel.querySelector('option[value="stagehand"]').selected = true;
+    if (!sel.value) sel.appendChild(new Option(L('没有能做应用的智能体', 'No agent can build apps'), ''));
+    sel.querySelector('option[value="assistant"]').selected = true;
   }
   apps.forEach(function (a) {
     var o = appOwner(a);
@@ -621,7 +623,7 @@ function renderAppsList() {
     if (a.state === 'failed') t.appendChild(h('span', 'l2 err', S(a.error)));
     b.appendChild(t);
     var side = h('span', 'side');
-    var ow = h('span', 'owner'); ow.title = L('负责的成员', 'Owning member');
+    var ow = h('span', 'owner'); ow.title = L('负责的智能体', 'Owning agent');
     ow.appendChild(h('span', 'avatar' + (o.builtIn ? ' accent' : ''), o.initial)); side.appendChild(ow);
     if (a.state === 'building') side.appendChild(h('span', 'when', L('正在做第 ', 'making v') + a.v + L(' 版', '')));
     else side.appendChild(h('span', 'when', (a.state === 'ready' ? 'v' + a.v + ' · ' : '') + (a.when || L('昨天', 'yesterday'))));
@@ -634,10 +636,10 @@ $('addApp').addEventListener('click', function () { appDraft = !appDraft; render
 $('draftCancel').addEventListener('click', function () { appDraft = false; renderAppsList(); });
 $('draftStart').addEventListener('click', function () {
   var text = $('draftText').value.trim(); if (!text) { $('draftText').focus(); return; }
-  var owner = $('draftOwner').value || 'stagehand'; var o = agentById(owner);
+  var owner = $('draftOwner').value || 'assistant'; var o = agentById(owner);
   var a = { id: 'app-' + Date.now(), name: { zh: text.length > 12 ? text.slice(0, 12) + '…' : text, en: text.length > 12 ? text.slice(0, 12) + '…' : text }, glyph: { zh: text.charAt(0), en: text.charAt(0) }, owner: owner, state: 'building', v: 1, when: '', desc: { zh: text, en: text }, history: [] };
   apps.unshift(a); appDraft = false; $('draftText').value = '';
-  setStatus(L('已交给 ', 'Given to ') + o.name + L(' 制作', ' to build'));
+  setStatus(L('已交给 ', 'Given to ') + S(o.name) + L(' 制作', ' to build'));
   current.app = a.id; renderApps();
   appTimers.push(setTimeout(function () { finishApp(a, { zh: '第一版', en: 'First version' }); }, 2600));
 });
@@ -663,7 +665,7 @@ function renderAppOpen(a) {
   head.appendChild(h('span', 'app-tile lg', S(a.glyph)));
   head.appendChild(h('span', 'name', S(a.name)));
   head.appendChild(appPill(a));
-  head.appendChild(h('span', 'owner', L('负责：', 'Built by ') + o.name));
+  head.appendChild(h('span', 'owner', L('负责：', 'Built by ') + S(o.name)));
   head.appendChild(h('span', 'grow'));
   var hist = h('button', 'quiet sm'); hist.appendChild(icon('history'));
   hist.appendChild(h('span', 'history-label', a.history.length ? L('历史 · ', 'History · ') + a.history.length + L(' 版', ' versions') : L('历史', 'History')));
@@ -691,7 +693,7 @@ function renderAppOpen(a) {
   var frame = $('appFrame'); frame.textContent = '';
   if (a.state === 'building') {
     var b = h('div', 'app-building');
-    b.appendChild(h('div', 't', o.name + L(' 正在做第 ', ' is making v') + a.v + L(' 版', '')));
+    b.appendChild(h('div', 't', S(o.name) + L(' 正在做第 ', ' is making v') + a.v + L(' 版', '')));
     [62, 88, 74, 50, 80].forEach(function (p) { var s = h('div', 'skel'); s.style.width = p + '%'; b.appendChild(s); });
     frame.appendChild(b);
   } else if (a.state === 'failed') {
@@ -701,11 +703,11 @@ function renderAppOpen(a) {
     rb.addEventListener('click', function () { requestAppChange(a, L('重试', 'Retry'), true); }); acts.appendChild(rb); e.appendChild(acts);
     frame.appendChild(e);
   } else frame.appendChild(elWeb(a));
-  // Composer: change requests go to the owning member as a new version.
-  $('appTo').textContent = o.name; $('appToAvatar').textContent = o.initial; $('appToAvatar').className = 'avatar' + (o.builtIn ? ' accent' : '');
-  var input = $('appInput'); var ph = L('告诉 ' + o.name + ' 怎么改', 'Tell ' + o.name + ' what to change');
+  // Composer: change requests go to the owning Agent as a new version.
+  $('appTo').textContent = S(o.name); $('appToAvatar').textContent = o.initial; $('appToAvatar').className = 'avatar' + (o.builtIn ? ' accent' : '');
+  var input = $('appInput'); var ph = L('告诉 ' + S(o.name) + ' 怎么改', 'Tell ' + S(o.name) + ' what to change');
   input.setAttribute('aria-label', ph); input.placeholder = ph;
-  input.setAttribute('data-zh-placeholder', '告诉 ' + o.name + ' 怎么改'); input.setAttribute('data-en-placeholder', 'Tell ' + o.name + ' what to change');
+  input.setAttribute('data-zh-placeholder', '告诉 ' + S(o.name) + ' 怎么改'); input.setAttribute('data-en-placeholder', 'Tell ' + S(o.name) + ' what to change');
   input.disabled = a.state === 'building'; $('appSend').disabled = a.state === 'building';
   $('appHint').textContent = a.state === 'building' ? L('正在制作，做完后可以继续提要求', 'Building; you can ask for changes once it is done') : a.state === 'ready' ? L('每次修改都会存成一个新版本', 'Each change is saved as a new version') : '';
 }
@@ -713,7 +715,7 @@ function requestAppChange(a, text, silent) {
   var o = appOwner(a); var next = a.v + 1;
   a.state = 'building'; a.v = next; delete a.error;
   if (silent) { a.history.unshift({ v: next, when: { zh: '刚刚', en: 'just now' }, note: { zh: '重试', en: 'Retried' } }); }
-  setStatus(L('已告诉 ', 'Told ') + o.name + L('：', ': ') + text);
+  setStatus(L('已告诉 ', 'Told ') + S(o.name) + L('：', ': ') + text);
   if (current.view === 'apps') renderApps();
   appTimers.push(setTimeout(function () {
     a.v = Math.max(a.v, next);
@@ -744,8 +746,8 @@ var engines = [
   { id: 'builtin', name: { zh: '内置引擎', en: 'Built-in engine' }, model: L('自带你的 API key', 'bring your own API key'), on: true, path: 'DeepSeek · key 已设置' }
 ];
 var connectors = [
-  { name: 'GitHub', d: { zh: '3 个成员在用', en: 'Used by 3 members' }, on: true },
-  { name: { zh: '飞书', en: 'Lark' }, d: { zh: 'Stagehand 在用', en: 'Used by Stagehand' }, on: true },
+  { name: 'GitHub', d: { zh: '3 个智能体在用', en: 'Used by 3 agents' }, on: true },
+  { name: { zh: '飞书', en: 'Lark' }, d: { zh: '助理在用', en: 'Used by the Assistant' }, on: true },
   { name: 'Gmail', d: { zh: '未连接', en: 'Not connected' }, on: false },
   { name: 'MCP 服务器', d: { zh: '按地址添加任意 MCP 服务器', en: 'Add any MCP server by address' }, on: null }
 ];
@@ -756,7 +758,7 @@ function renderSettings() {
   function setting(label, desc, control) { var r = h('div', 'setting'); var t = h('span', 'txt'); t.appendChild(h('div', 'l', label)); if (desc) t.appendChild(h('div', 'd', desc)); r.appendChild(t); if (control) r.appendChild(control); return r; }
   function toggle(on, onChange) { var l = h('label', 'switch'); var i = document.createElement('input'); i.type = 'checkbox'; i.checked = !!on; i.addEventListener('change', function () { onChange(i.checked); }); l.appendChild(i); return l; }
   if (settingsTab === 'engines') {
-    var s = section(L('引擎', 'Engines'), L('成员思考用的工具。登录一次，所有成员共用；也可以用内置引擎和你自己的 API key。', 'The tools members think with. Sign in once and every member shares it, or use the built-in engine with your own API key.'));
+    var s = section(L('引擎', 'Engines'), L('智能体思考用的工具。登录一次，所有智能体共用；也可以用内置引擎和你自己的 API key。', 'The tools agents think with. Sign in once and every Agent shares it, or use the built-in engine with your own API key.'));
     var card = h('div', 'card'); card.style.padding = '0 16px';
     engines.forEach(function (e) {
       var control;
@@ -767,7 +769,7 @@ function renderSettings() {
     });
     s.appendChild(card); body.appendChild(s);
   } else if (settingsTab === 'connectors') {
-    var s2 = section(L('连接', 'Connectors'), L('成员可以使用的服务。每个成员只能用你分配给它的连接。', 'Services members may use. A member only reaches the connectors you give it.'));
+    var s2 = section(L('连接', 'Connectors'), L('智能体可以使用的服务。每个智能体只能用你分配给它的连接。', 'Services agents may use. An agent only reaches the connectors you give it.'));
     var c2 = h('div', 'card'); c2.style.padding = '0 16px';
     connectors.forEach(function (c) {
       var control;
@@ -777,7 +779,7 @@ function renderSettings() {
     });
     s2.appendChild(c2); body.appendChild(s2);
   } else if (settingsTab === 'notify') {
-    var s3 = section(L('通知', 'Notifications'), L('只在成员问你或等你确认时通知，其他时候不打扰。', 'Only when a member asks or waits for you. Nothing else.'));
+    var s3 = section(L('通知', 'Notifications'), L('只在智能体问你或等你确认时通知，其他时候不打扰。', 'Only when an agent asks or waits for you. Nothing else.'));
     var c3 = h('div', 'card'); c3.style.padding = '0 16px';
     c3.appendChild(setting(L('这部设备', 'This device'), L('你正在使用的浏览器或桌面应用。', 'The browser or desktop app you are using now.'), toggle(true, null)));
     c3.appendChild(setting('iPhone 与 iPad', L('原生应用，随移动端提供。通知里可以直接确认或拒绝。', 'Native app, delivered with the mobile phase. Confirm or decline right in the notification.'), toggle(false, null)));
@@ -789,9 +791,9 @@ function renderSettings() {
     var c4 = h('div', 'card'); c4.style.padding = '0 16px';
     c4.appendChild(setting(L('局域网地址', 'Local address'), null, h('span', 'mono', 'http://192.168.1.10:8080')));
     c4.appendChild(setting(L('公网访问', 'Public address'), L('一个命令生成带 HTTPS 的公网地址，随时可以关掉。', 'One command gives an HTTPS address you can turn off at any time.'), toggle(true, function (v) { setStatus(v ? L('公网地址：https://ren.troupe.site', 'Public address: https://ren.troupe.site') : L('公网访问已关闭', 'Public access turned off')); })));
-    c4.appendChild(setting(L('外部渠道', 'Outside channels'), L('Claude、Gemini 或任何 MCP 客户端可以和你指定的成员对话。', 'Claude, Gemini or any MCP client can talk to the members you choose.'), h('button', 'sm', L('管理', 'Manage'))));
+    c4.appendChild(setting(L('外部渠道', 'Outside channels'), L('Claude、Gemini 或任何 MCP 客户端可以和你指定的智能体对话。', 'Claude, Gemini or any MCP client can talk to the Agents you choose.'), h('button', 'sm', L('管理', 'Manage'))));
     s4.appendChild(c4);
-    var s5 = section(L('手机应用', 'Phone apps'), L('iPhone、iPad 和 Android 的原生应用是手机上唯一的入口；通知只带一句「有成员在等你」，内容回到这台服务器上取。', 'Native apps on iPhone, iPad and Android are the only phone entry. A notification carries just "a member needs you"; the content is fetched from this server.'));
+    var s5 = section(L('手机应用', 'Phone apps'), L('iPhone、iPad 和 Android 的原生应用是手机上唯一的入口；通知只带一句「有智能体在等你」，内容回到这台服务器上取。', 'Native apps on iPhone, iPad and Android are the only phone entry. A notification carries just "an agent needs you"; the content is fetched from this server.'));
     body.appendChild(s4); body.appendChild(s5);
   } else {
     var s6 = section(L('账户', 'Account'));

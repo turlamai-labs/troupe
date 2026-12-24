@@ -48,9 +48,10 @@
   <nav class="sidebar" id="sidebar" aria-label="主导航">
     <button type="button" class="new-chat" id="newChat"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg><span data-zh="新对话" data-en="New conversation"></span></button>
     <button type="button" class="nav-item" data-view="chat" aria-current="page"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chat"/></svg><span class="grow" data-zh="对话" data-en="Conversations"></span><span class="count" id="nActive">2</span></button>
-    <button type="button" class="nav-item" data-view="members"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-users"/></svg><span class="grow" data-zh="成员" data-en="Members"></span><span class="count">4</span></button>
-    <button type="button" class="nav-item" data-view="watch"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-bell"/></svg><span class="grow" data-zh="值班" data-en="Watch"></span><span class="badge" id="nNeeds">1</span></button>
-    <button type="button" class="nav-item" data-view="ledger"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-book"/></svg><span class="grow" data-zh="账本" data-en="Ledger"></span></button>
+    <button type="button" class="nav-item" data-view="todo"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-bell"/></svg><span class="grow" data-zh="待处理" data-en="Needs you"></span><span class="badge" id="nNeeds">1</span></button>
+    <button type="button" class="nav-item" data-view="agents"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-users"/></svg><span class="grow" data-zh="智能体" data-en="Agents"></span><span class="count">4</span></button>
+    <button type="button" class="nav-item" data-view="schedules"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-calendar"/></svg><span class="grow" data-zh="日程" data-en="Schedules"></span></button>
+    <button type="button" class="nav-item" data-view="files"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-book"/></svg><span class="grow" data-zh="文件" data-en="Files"></span></button>
     <button type="button" class="nav-item" data-view="apps"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-app"/></svg><span class="grow" data-zh="应用" data-en="Apps"></span><span class="count" id="nApps">3</span></button>
     <div class="section-label" data-zh="最近" data-en="Recent"></div>
     <div class="recent" id="recent" role="list"></div>
@@ -76,7 +77,7 @@
             <button type="button" class="quiet icon-btn back" id="backBtn" aria-label="返回"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-back"/></svg></button>
             <span class="avatar accent lg" id="chatAvatar">S</span>
             <div class="who">
-              <div class="name" id="chatName">Stagehand</div>
+              <div class="name" id="chatName">助理</div>
               <div class="meta"><span id="chatEngine">Claude Code · Opus</span><span aria-hidden="true">·</span><span class="mono" id="chatDir" style="font-family:var(--mono);font-size:12px">~/work/troupe</span></div>
             </div>
             <span class="grow"></span>
@@ -87,9 +88,9 @@
           <div class="queue-note" id="queueNote" hidden></div>
           <div class="composer-wrap">
             <div class="composer" id="composer">
-              <textarea id="input" rows="1" data-zh-placeholder="给 Stagehand 发消息" aria-label="消息"></textarea>
+              <textarea id="input" rows="1" data-zh-placeholder="给 助理 发消息" aria-label="消息"></textarea>
               <div class="row">
-                <span class="to"><span class="avatar accent">S</span><span id="toName">Stagehand</span></span>
+                <span class="to"><span class="avatar accent">S</span><span id="toName">助理</span></span>
                 <span class="hint" id="composerHint"></span>
                 <button type="button" class="stop" id="stopBtn" hidden><svg fill="currentColor" stroke="none"><use href="#i-stop"/></svg><span data-zh="停止" data-en="Stop"></span></button>
                 <button type="button" class="primary send" id="sendBtn" aria-label="发送"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-send"/></svg></button>
@@ -108,17 +109,17 @@
       </div>
     </section>
 
-    <!-- ===================== 成员 ===================== -->
-    <section class="view" id="viewMembers" hidden>
+    <!-- ===================== 智能体 ===================== -->
+    <section class="view" id="viewAgents" hidden>
       <div class="split" id="membersSplit">
         <div class="list-pane">
-          <div class="list-head"><h1 data-zh="成员" data-en="Members"></h1><button type="button" class="sm" id="addMember"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg><span data-zh="新建成员" data-en="New member"></span></button></div>
+          <div class="list-head"><h1 data-zh="智能体" data-en="Agents"></h1><button type="button" class="sm" id="addMember"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg><span data-zh="新建智能体" data-en="New Agent"></span></button></div>
           <div class="rows" id="memberList"></div>
         </div>
         <div class="main">
           <div class="page-head">
             <span class="avatar accent lg" id="mAvatar">S</span>
-            <h1 id="mName">Stagehand</h1>
+            <h1 id="mName">助理</h1>
             <span class="pill idle" id="mPill">空闲</span><span class="grow"></span>
             <button type="button" class="quiet sm" id="mTalk"><span data-zh="发消息" data-en="Message"></span><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chevron"/></svg></button>
           </div>
@@ -144,59 +145,66 @@
       </div>
     </section>
 
-    <!-- ===================== 值班 ===================== -->
-    <section class="view" id="viewWatch" hidden>
-      <div class="page-head"><h1 data-zh="值班" data-en="Watch"></h1><span class="sub" data-zh="成员在你不在时要做的事，以及需要你决定的事。" data-en="What members run while you are away, and what waits for you."></span></div>
+    <!-- ===================== 待处理 ===================== -->
+    <section class="view" id="viewTodo" hidden>
+      <div class="page-head"><h1 data-zh="待处理" data-en="Needs you"></h1><span class="sub" data-zh="智能体等你回答或确认的事，都在这里。" data-en="Everything an agent is waiting for you to answer or confirm."></span></div>
       <div class="page-body"><div class="page-body-inner narrow" style="max-width:52rem">
         <div class="section">
           <div class="section-head"><h2 data-zh="需要你" data-en="Needs you"></h2><span class="sub" id="needsSub"></span></div>
           <div id="needsList"></div>
         </div>
+      </div></div>
+    </section>
+
+    <!-- ===================== 日程 ===================== -->
+    <section class="view" id="viewSchedules" hidden>
+      <div class="page-head"><h1 data-zh="日程" data-en="Schedules"></h1><span class="sub" data-zh="到点自动开始一轮对话；关掉浏览器也会继续跑，做完的结果回到对话里。" data-en="Starts a conversation turn at the set time; keeps running without a browser and the result lands in the conversation."></span></div>
+      <div class="page-body"><div class="page-body-inner narrow" style="max-width:52rem">
         <div class="section">
-          <div class="section-head"><h2 data-zh="日程" data-en="Schedules"></h2><span class="sub" data-zh="到点自动开始一轮对话。" data-en="Starts a conversation turn when the time comes."></span><button type="button" class="sm" id="addSchedule"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-calendar"/></svg><span data-zh="新建日程" data-en="New schedule"></span></button></div>
+          <div class="section-head"><h2 data-zh="定时运行" data-en="Scheduled runs"></h2><span class="sub" data-zh="到点自动开始一轮对话。" data-en="Starts a conversation turn when the time comes."></span><button type="button" class="sm" id="addSchedule"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-calendar"/></svg><span data-zh="新建日程" data-en="New schedule"></span></button></div>
           <div class="card" style="overflow:hidden"><div class="table-scroll"><table class="data" id="scheduleTable">
-            <thead><tr><th data-zh="日程" data-en="Schedule"></th><th data-zh="成员" data-en="Member"></th><th data-zh="时间" data-en="When"></th><th class="mono" data-zh="下次" data-en="Next"></th><th data-zh="上次" data-en="Last run"></th></tr></thead>
+            <thead><tr><th data-zh="日程" data-en="Schedule"></th><th data-zh="智能体" data-en="Agent"></th><th data-zh="时间" data-en="When"></th><th class="mono" data-zh="下次" data-en="Next"></th><th data-zh="上次" data-en="Last run"></th></tr></thead>
             <tbody></tbody></table></div></div>
         </div>
         <div class="section">
           <div class="section-head"><h2 data-zh="后台任务" data-en="Background tasks"></h2><span class="sub" data-zh="关掉浏览器也会继续跑，完成后结果回到对话里。" data-en="Keep running without a browser; the result lands in the conversation."></span></div>
           <div class="card" style="overflow:hidden"><div class="table-scroll"><table class="data" id="bgTable">
-            <thead><tr><th data-zh="任务" data-en="Task"></th><th data-zh="成员" data-en="Member"></th><th data-zh="开始" data-en="Started"></th><th data-zh="状态" data-en="State"></th></tr></thead>
+            <thead><tr><th data-zh="任务" data-en="Task"></th><th data-zh="智能体" data-en="Agent"></th><th data-zh="开始" data-en="Started"></th><th data-zh="状态" data-en="State"></th></tr></thead>
             <tbody></tbody></table></div></div>
         </div>
       </div></div>
     </section>
 
-    <!-- ===================== 账本 ===================== -->
-    <section class="view" id="viewLedger" hidden>
+    <!-- ===================== 文件 ===================== -->
+    <section class="view" id="viewFiles" hidden>
       <div class="page-head">
-        <h1 data-zh="账本" data-en="Ledger"></h1><span class="grow"></span>
+        <h1 data-zh="文件" data-en="Files"></h1><span class="sub" data-zh="智能体正在改哪些文件，避免互相覆盖。" data-en="Which files agents are changing, so they do not overwrite each other."></span>
         <div class="seg" role="tablist" id="ledgerSeg"><button type="button" role="tab" aria-selected="true" data-k="active" data-zh="进行中" data-en="Active"></button><button type="button" role="tab" aria-selected="false" data-k="all" data-zh="全部" data-en="All"></button></div>
       </div>
       <div class="table-scroll"><table class="data" id="ledgerTable">
-        <thead><tr><th class="mono" data-zh="时间" data-en="Time"></th><th data-zh="成员" data-en="Member"></th><th data-zh="对话" data-en="Conversation"></th><th data-zh="在做什么" data-en="Doing"></th><th data-zh="涉及的文件" data-en="Files"></th><th data-zh="状态" data-en="State"></th></tr></thead>
+        <thead><tr><th class="mono" data-zh="时间" data-en="Time"></th><th data-zh="智能体" data-en="Agent"></th><th data-zh="对话" data-en="Conversation"></th><th data-zh="在做什么" data-en="Doing"></th><th data-zh="涉及的文件" data-en="Files"></th><th data-zh="状态" data-en="State"></th></tr></thead>
         <tbody></tbody></table></div>
-      <div class="empty" id="ledgerEmpty" hidden><h3 data-zh="现在没有成员在工作。" data-en="No member is working right now."></h3><p data-zh="开始一个对话或等日程到点，这里会出现成员正在改的文件，方便你和其他成员避开它们。" data-en="Start a conversation or wait for a schedule; the files a member is changing show up here so others can stay clear of them."></p></div>
+      <div class="empty" id="ledgerEmpty" hidden><h3 data-zh="现在没有智能体在工作。" data-en="No agent is working right now."></h3><p data-zh="开始一个对话或等日程到点，这里会出现智能体正在改的文件，方便你和其他智能体避开它们。" data-en="Start a conversation or wait for a schedule; the files an agent is changing show up here so others can stay clear of them."></p></div>
     </section>
 
     <!-- ===================== 应用 ===================== -->
     <section class="view" id="viewApps" hidden>
       <div class="apps-list" id="appsListPane">
-        <div class="page-head"><h1 data-zh="应用" data-en="Apps"></h1><span class="sub" data-zh="成员为你做的小工具，做好就能直接打开。" data-en="Small tools members build for you, ready to open."></span><button type="button" class="sm" id="addApp"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg><span data-zh="新应用" data-en="New app"></span></button></div>
+        <div class="page-head"><h1 data-zh="应用" data-en="Apps"></h1><span class="sub" data-zh="智能体为你做的小工具，做好就能直接打开。" data-en="Small tools Agents build for you, ready to open."></span><button type="button" class="sm" id="addApp"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg><span data-zh="新应用" data-en="New app"></span></button></div>
         <div class="page-body"><div class="page-body-inner" style="max-width:52rem">
           <div class="card" style="padding:var(--space-2)" id="appsList">
             <div class="app-draft" id="appDraft" hidden>
               <textarea id="draftText" rows="2" data-zh-placeholder="描述你想要的应用，比如：把最近 30 天的合并情况做成一页看板" data-en-placeholder="Describe the app you want, for example: a one-page dashboard of the last 30 days of merges" aria-label="新应用"></textarea>
               <div class="row">
                 <label for="draftOwner" data-zh="交给" data-en="Built by"></label>
-                <select id="draftOwner" aria-label="负责的成员"></select>
+                <select id="draftOwner" aria-label="负责的智能体"></select>
                 <span class="grow"></span>
                 <button type="button" class="quiet sm" id="draftCancel" data-zh="取消" data-en="Cancel"></button>
                 <button type="button" class="primary sm" id="draftStart" data-zh="开始制作" data-en="Start"></button>
               </div>
             </div>
           </div>
-          <p class="app-help" data-zh="每个应用由一个成员负责。想改就直接告诉它，每次修改都会留一个版本，可以回到之前的任何一版。" data-en="One member owns each app. Tell it what to change and every change is kept as a version you can return to."></p>
+          <p class="app-help" data-zh="每个应用由一个智能体负责。想改就直接告诉它，每次修改都会留一个版本，可以回到之前的任何一版。" data-en="One Agent owns each app. Tell it what to change and every change is kept as a version you can return to."></p>
         </div></div>
       </div>
       <div class="apps-open" id="appsOpenPane" hidden>
@@ -208,7 +216,7 @@
         <div class="composer-wrap"><div class="composer" id="appComposer">
           <textarea id="appInput" rows="1" aria-label="修改要求"></textarea>
           <div class="row">
-            <span class="to"><span class="avatar accent" id="appToAvatar">S</span><span id="appTo">Stagehand</span></span>
+            <span class="to"><span class="avatar accent" id="appToAvatar">S</span><span id="appTo">助理</span></span>
             <span class="hint" id="appHint"></span>
             <button type="button" class="primary send" id="appSend" aria-label="发送"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-send"/></svg></button>
           </div>

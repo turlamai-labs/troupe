@@ -67,7 +67,7 @@
                  [(< (current-inexact-milliseconds) deadline) (sleep 0.2) (loop)]))
              (set! members-ok?
                    (and (pair? (troupe-members))
-                        (equal? (hash-ref (car (troupe-members)) "id") "stagehand")))
+                        (equal? (hash-ref (car (troupe-members)) "id") "assistant")))
              (define shot (webview-capture! wv))
              (when shot (printf "[verify] capture = ~a\n" shot))
              (webview-close wv))))
