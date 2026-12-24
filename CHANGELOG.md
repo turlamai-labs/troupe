@@ -47,6 +47,15 @@ Core: the built-in agent's id is now `assistant` (was `stagehand`).
 
 Engines: Gemini CLI is out. It stopped serving individual accounts on 2026-06-18 and sends them to Antigravity CLI, so the first version covers Claude Code, Codex, Antigravity CLI, ZCode and Doubao CLI.
 
+Chat: the first real turn. Inside the desktop shell, a message goes to the
+Core (`troupe/core/chat.rkt`), which runs the member's engine over ACP and
+streams the reply back to the page (`POST /api/chat`, server-sent events
+`chunk` / `done` / `error`; `POST /api/chat/cancel` stops a turn). The
+engine process and session stay alive per conversation. The Assistant
+member now runs on Doubao CLI, the engine verified on this machine; the
+other engines are listed in `troupe/engines/registry.rkt` with their
+launch command marked unverified until `scripts/acp-smoke.rkt` passes. The
+file:// preview without the shell keeps the fixture turn.
 Engines: the adapter layer speaks ACP (JSON-RPC over the engine's stdio).
 One client, `troupe/engines/acp.rkt`, serves every engine that speaks it, so
 an engine is a launch command. It is tested against a stand-in engine

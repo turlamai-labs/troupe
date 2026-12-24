@@ -56,7 +56,7 @@
 ;; delete.
 (define (default-members)
   (list
-   (member "assistant" "Assistant" "claude-code" "opus" 'needs
+   (member "assistant" "Assistant" "doubao" "doubao" 'needs
            '(background-tasks schedules ask-members ask-user artifacts write-skills))
    (member "reviewer" "Reviewer" "claude-code" "sonnet" 'working
            '(background-tasks artifacts))

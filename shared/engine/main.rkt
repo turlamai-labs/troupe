@@ -10,6 +10,7 @@
          glaze/types
          (prefix-in core: "../../troupe/core/version.rkt")
          (prefix-in members: "../../troupe/core/members.rkt")
+         (only-in "../../troupe/core/chat.rkt" chat-turn! chat-cancel!)
          "../../troupe/core/ops.rkt"
          "updater.rkt")
 
@@ -24,6 +25,13 @@
 (define app-version core:app-version)
 
 (define (troupe-members) (map members:member->app-value (current-members)))
+
+;; The engine a member thinks with; unknown ids fall back to the first member.
+(define (member-engine-id id)
+  (define all (current-members))
+  (define m (or (for/first ([m (in-list all)] #:when (equal? (members:member-id m) id)) m)
+                (car all)))
+  (members:member-engine m))
 
 ;; ---------- shell appearance ------------------------------------------
 ;; The page's theme choice reaches the native title bar through this
@@ -72,4 +80,19 @@
          (hasheq 'ok #t 'update-available #t
                  'version (hash-ref candidate 'version)
                  'url (hash-ref candidate 'url))
-         (hasheq 'ok #t 'update-available #f)))])
+         (hasheq 'ok #t 'update-available #f)))]
+
+  ;; One turn, streamed: "chunk" carries a piece of the reply as it
+  ;; arrives, "done" ends the turn, "error" ends it without a reply.
+  [(POST "api/chat" #:returns GValue)
+   (chat [agent GString] [conversation GString] [text GString])
+   (event-stream-response
+    (lambda (send)
+      (with-handlers ([exn:fail? (lambda (e) (send 'error (hasheq 'message (exn-message e))))])
+        (define result (chat-turn! (member-engine-id agent) conversation text
+                                   (lambda (piece) (send 'chunk (hasheq 'text piece)))))
+        (send 'done (hasheq 'stopReason (hash-ref result 'stopReason "end_turn"))))))]
+
+  [(POST "api/chat/cancel" #:returns GValue)
+   (chat-cancel [conversation GString])
+   (hasheq 'ok #t 'cancelled (and (chat-cancel! conversation) #t))])

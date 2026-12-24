@@ -33,7 +33,7 @@ function setStatus(text) { $('statusBar').textContent = text; }
 
 // ---- fixtures ----------------------------------------------------------------
 var agents = [
-  { id: 'assistant', name: { zh: '助理', en: 'Assistant' }, initial: '助', builtIn: true, engine: 'Claude Code', model: 'Opus', state: 'needs',
+  { id: 'assistant', name: { zh: '助理', en: 'Assistant' }, initial: '助', builtIn: true, engine: 'Doubao CLI', model: 'Doubao', state: 'needs',
     role: { zh: '运营：日程、日报、发布', en: 'Operations: schedules, digests, releases' },
     instructions: { zh: '你负责日常运转：每个工作日早上整理前一天的进展；发布前检查测试结果，切换流量前必须等用户确认。文件统一放在 notes/ 目录。', en: 'You keep things running: every weekday morning compile the previous day\'s progress; before a release check the test results and always wait for the user to confirm before switching traffic. Files go under notes/.' },
     
@@ -410,9 +410,60 @@ function retry() {
   setTimeout(function () { convState[c.id] = 'idle'; c.state = 'idle'; renderChatHead(); renderRecent(); }, 1500);
 }
 
-// Send: fixture turn — working → one tool call → reply.
+// Live engine: inside the desktop shell a turn goes to the Core, which
+// runs the member's engine and streams the reply back (POST /api/chat,
+// server-sent events: chunk / done / error). The file:// preview has no
+// shell and keeps the fixture turn below.
+var live = typeof window.glaze !== 'undefined';
+var liveAbort = null;
+if (live) $('protoNote').textContent = L('Troupe · 真实引擎', 'Troupe · live engine');
+function sendLive(text) {
+  var c = convById(current.chat), a = chatAgent();
+  threads[c.id].push({ type: 'user', text: { zh: text, en: text } });
+  convState[c.id] = 'working'; c.state = 'working';
+  $('input').value = ''; autosize();
+  var reply = { type: 'agent', text: { zh: '', en: '' } };
+  threads[c.id].push(reply);
+  var buf = '', controller = new AbortController(); liveAbort = controller;
+  function fail(message) {
+    threads[c.id] = threads[c.id].filter(function (it) { return it !== reply; });
+    threads[c.id].push({ type: 'error', title: { zh: '引擎没有回答', en: 'The engine did not answer' }, text: { zh: message, en: message } });
+    finishTurn(c);
+  }
+  fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ agent: a.id, conversation: c.id, text: text }), signal: controller.signal })
+  .then(function (r) {
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    var reader = r.body.getReader(), dec = new TextDecoder(), pending = '';
+    function frame(block) {
+      var name = (block.match(/^event: (.*)$/m) || [])[1], data = (block.match(/^data: (.*)$/m) || [])[1];
+      if (!name || !data) return;
+      var j = JSON.parse(data);
+      if (name === 'chunk') { buf += j.text; reply.text = { zh: buf, en: buf }; renderThread(); }
+      else if (name === 'done') finishTurn(c);
+      else if (name === 'error') fail(j.message || 'engine error');
+    }
+    function pump() {
+      return reader.read().then(function (res) {
+        if (res.done) { finishTurn(c); return; }
+        pending += dec.decode(res.value, { stream: true });
+        var parts = pending.split('\n\n'); pending = parts.pop();
+        parts.forEach(frame); renderThread(); return pump();
+      });
+    }
+    return pump();
+  })
+  .catch(function (e) { if (e.name !== 'AbortError') fail(e.message); });
+  renderThread(); renderChatHead(); renderRecent();
+}
+function finishTurn(c) {
+  liveAbort = null;
+  convState[c.id] = 'idle'; c.state = 'idle';
+  renderThread(); renderChatHead(); renderRecent();
+}
 var timers = [];
 function send(text) {
+  if (live) return sendLive(text);
   var c = convById(current.chat);
   threads[c.id].push({ type: 'user', text: { zh: text, en: text } });
   convState[c.id] = 'working'; c.state = 'working';
@@ -431,6 +482,12 @@ function send(text) {
   }, 1900));
 }
 function stop() {
+  if (live && liveAbort) {
+    var lc = convById(current.chat);
+    liveAbort.abort(); liveAbort = null;
+    fetch('/api/chat/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversation: lc.id }) });
+    setStatus(L('已停止这一轮', 'Turn stopped')); finishTurn(lc); return;
+  }
   timers.forEach(clearTimeout); timers = [];
   var c = convById(current.chat); convState[c.id] = 'idle'; c.state = 'idle';
   threads[c.id] = threads[c.id].filter(function (it) { return !(it.type === 'tool' && it.state === 'running'); });
@@ -699,11 +756,11 @@ document.addEventListener('click', function () { if (appHistoryOpen) { appHistor
 // ---- settings ---------------------------------------------------------------------------
 var settingsTab = 'engines';
 var engines = [
-  { id: 'claude', name: 'Claude Code', model: 'Opus · Sonnet', on: true, path: 'claude 2.1.4 · /usr/local/bin/claude' },
+  { id: 'claude', name: 'Claude Code', model: 'Opus · Sonnet', on: false, path: 'claude 未安装' },
   { id: 'codex', name: 'Codex', model: 'gpt-5', on: false, path: 'codex 未安装' },
   { id: 'antigravity', name: 'Antigravity CLI', model: 'Gemini 4', on: false, path: 'agy 未安装' },
   { id: 'zcode', name: 'ZCode', model: 'GLM', on: false, path: 'zcode 未安装' },
-  { id: 'doubao', name: 'Doubao CLI', model: 'Doubao', on: false, path: 'doubao 未登录' }
+  { id: 'doubao', name: 'Doubao CLI', model: 'Doubao 2.1 Pro', on: true, path: 'doubao 2.40.2 · acp' }
 ];
 var connectors = [
   { name: 'GitHub', d: { zh: '3 个智能体在用', en: 'Used by 3 agents' }, on: true },
