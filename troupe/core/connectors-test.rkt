@@ -22,7 +22,8 @@
 
   (define mcp (connectors->mcp loaded))
   (check-equal? (hash-ref (car mcp) 'name) "gh")
-  (check-equal? (hash-ref (hash-ref (car mcp) 'command) 'command) "npx")
+  (check-equal? (hash-ref (car mcp) 'command) "npx")
+  (check-equal? (hash-ref (car mcp) 'args) '("-y" "@modelcontextprotocol/server-github"))
   (check-equal? (hash-ref (cadr mcp) 'type) "http")
   (check-equal? (hash-ref (cadr mcp) 'url) "https://example.test/mcp")
 

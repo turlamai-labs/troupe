@@ -14,7 +14,8 @@
          load-connectors
          save-connectors!
          connector-value
-         connectors->mcp)
+         connectors->mcp
+         mcp-stdio-spec)
 
 ;; A connector: name, the command to start it (stdio transport) and its
 ;; arguments. An http connector has a url instead of a command.
@@ -78,12 +79,18 @@
   (rename-file-or-directory tmp file #t)
   connectors)
 
-;; The session/new shape of the ACP schema: a stdio server is
-;; {name, command: {command, args}}, an http one {name, type: "http", url}.
+;; The session/new mcpServers entry in the shape Doubao 2.40 validates
+;; (verified against the engine): {name, command, args, env: []}, env
+;; being a list of {name, value}. Doubao 2.40 accepts no http server
+;; ("Only stdio MCP servers are supported"); the http entry is still
+;; sent in its own form for an engine that does.
 (define (connectors->mcp connectors)
   (for/list ([c (in-list connectors)])
     (if (non-empty-string? (connector-url c))
-        (hasheq 'name (connector-name c) 'type "http" 'url (connector-url c))
-        (hasheq 'name (connector-name c)
-                'command (hasheq 'command (connector-command c)
-                                'args (connector-args c))))))
+        (hasheq 'name (connector-name c) 'type "http" 'url (connector-url c) 'headers '())
+        (mcp-stdio-spec (connector-name c) (connector-command c) (connector-args c)))))
+
+;; One stdio server in the shape above; used for the owner's connectors
+;; and for Troupe's own server.
+(define (mcp-stdio-spec name command args)
+  (hasheq 'name name 'command command 'args args 'env '()))

@@ -24,7 +24,8 @@
                [current-launcher (lambda (id)
                                    (cond [(equal? id "doubao") (list racket-exe (path->string fake-agent))]
                                          [(equal? id "zcode") (list racket-exe (path->string fake-headless))]
-                                         [else #f]))])
+                                         [else #f]))]
+               [current-troupe-mcp #f])
   (define chunks null)
   (define result (chat-turn! "doubao" "c1" "ping" (lambda (piece) (set! chunks (append chunks (list piece))))))
   (check-equal? (string-join chunks "") "pong")

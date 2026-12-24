@@ -21,6 +21,7 @@
          racket/format
          racket/string
          (only-in "chat.rkt" chat-turn!)
+         (only-in "history.rkt" history-append! history-load)
          "members.rkt"
          "version.rkt")
 
@@ -34,7 +35,7 @@
 ;; The schema the operation types reference. Revision bumps whenever a
 ;; record, enum, parameter or result changes in a way adapters must notice.
 (define troupe-schema
-  (make-app-schema "io.turlamai.troupe.core" 2
+  (make-app-schema "io.turlamai.troupe.core" 3
                    #:records
                    (list (schema-record "Member"
                                         (list (schema-field "id" String)
@@ -52,9 +53,20 @@
                          (schema-record "Reply"
                                         (list (schema-field "conversation" String)
                                               (schema-field "text" String)
-                                              (schema-field "stopReason" String))))
+                                              (schema-field "stopReason" String)))
+                         (schema-record "Sent"
+                                        (list (schema-field "conversation" String)
+                                              (schema-field "state" String)))
+                         (schema-record "Message"
+                                        (list (schema-field "role" String)
+                                              (schema-field "text" String)))
+                         (schema-record "Conversation"
+                                        (list (schema-field "conversation" String)
+                                              (schema-field "state" String)
+                                              (schema-field "messages" (list-type (reference-type "Message"))))))
                    #:enums
-                   (list (schema-enum "MemberState" '(idle working needs offline)))))
+                   (list (schema-enum "MemberState" '(idle working needs offline))
+                         (schema-enum "ConversationState" '(running ended)))))
 
 ;; The member store. The roster lives in a box so a save from a request
 ;; thread is seen by every thread; current-members is only an override
@@ -78,6 +90,35 @@
 
 (define (find-member id)
   (for/first ([m (in-list (members-now))] #:when (string=? (member-id m) id)) m))
+
+;; Turns started with chat.send, by conversation: the thread running
+;; them. The turn runs on its own so the caller (an engine with a tool
+;; timeout) gets an answer at once and reads the conversation later.
+(define started-turns (make-hash))
+
+(define (start-turn! m conversation text)
+  (define th
+    (thread (lambda ()
+              (with-handlers ([exn:fail? (lambda (err)
+                                           (history-append! conversation
+                                                             (hash 'type "error" 'text (exn-message err))))])
+                (chat-turn! (member-engine m) conversation text void #f #f (member-instructions m))))))
+  (hash-set! started-turns conversation th)
+  (hash "conversation" conversation "state" (conversation-state conversation)))
+
+(define (conversation-state conversation)
+  (define th (hash-ref started-turns conversation #f))
+  (if (and th (thread-running? th)) "running" "ended"))
+
+(define (conversation-record conversation)
+  (define messages
+    (for/list ([e (in-list (history-load conversation))]
+               #:when (member (hash-ref e 'type #f) '("user" "agent" "error")))
+      (hash "role" (hash-ref e 'type "")
+            "text" (hash-ref e 'text ""))))
+  (hash "conversation" conversation
+        "state" (conversation-state conversation)
+        "messages" messages))
 
 (define (member-record m)
   (hash "id" (member-id m)
@@ -140,7 +181,7 @@
                           (schema-parameter "text" String))
                     (reference-type "Reply")
                     (list not-found)
-                    #:description "Send one message as a member and wait for the engine's reply."
+                    #:description "Hand a message to another member (its id) in a conversation and wait for its reply. Use this to delegate work to the member whose role fits; the reply is the text field."
                     #:permission 'write
                     #:handler
                     (lambda (input)
@@ -156,5 +197,30 @@
                             (hash "conversation" (hash-ref input "conversation")
                                   "text" reply
                                   "stopReason" (hash-ref result 'stopReason ""))))))
+    ;; The two-step form for engines with a tool timeout: send returns at
+    ;; once, read shows the reply once the turn ended.
+    (make-operation "chat.send"
+                    (list (schema-parameter "member" String)
+                          (schema-parameter "conversation" String)
+                          (schema-parameter "text" String))
+                    (reference-type "Sent")
+                    (list not-found)
+                    #:description "Start one turn for a member in a conversation and return at once; read the conversation later for the reply."
+                    #:permission 'write
+                    #:handler
+                    (lambda (input)
+                      (define m (find-member (hash-ref input "member")))
+                      (if (not m)
+                          (make-app-error not-found
+                                          (format "no member named ~a" (hash-ref input "member"))
+                                          (hash "id" (hash-ref input "member")))
+                          (start-turn! m (hash-ref input "conversation") (hash-ref input "text")))))
+    (make-operation "conversation.read"
+                    (list (schema-parameter "conversation" String))
+                    (reference-type "Conversation")
+                    '()
+                    #:description "The messages of a conversation and whether a turn is still running."
+                    #:permission 'read
+                    #:handler (lambda (input) (conversation-record (hash-ref input "conversation"))))
                     ) troupe-schema))
 

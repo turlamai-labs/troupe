@@ -104,6 +104,20 @@
 (define (acp-close c)
   (when (acp-conn-alive c)
     (set-acp-conn-alive! c #f)
+    ;; On Windows the engine starts through cmd.exe; killing that process
+    ;; alone leaves the engine (and what it started) running. taskkill /T
+    ;; ends the whole tree.
+    (when (windows?)
+      (with-handlers ([exn:fail? void])
+        (define tk (find-executable-path "taskkill.exe"))
+        (when tk
+          (define-values (tp to ti terr tpid)
+            (apply subprocess #f #f #f (path->string tk)
+                   (list "/PID" (number->string (acp-conn-pid c)) "/T" "/F")))
+          (subprocess-wait tp)
+          (close-input-port to)
+          (close-output-port ti)
+          (close-input-port terr))))
     (with-handlers ([exn:fail? void])
       (subprocess-kill (acp-conn-proc c) #t))
     (with-handlers ([exn:fail? void])
@@ -201,7 +215,11 @@
     [(exn? v) (raise v)]
     [(hash-ref v 'error #f)
      (define err (hash-ref v 'error))
-     (raise (exn:fail (format "~a failed: ~a" method (hash-ref err 'message "unknown error"))
+     ;; The engine's field-level details (data) say which parameter it
+     ;; rejected; keep them so the problem is readable in the history.
+     (define data (and (hash-has-key? err 'data) (hash-ref err 'data)))
+     (raise (exn:fail (format "~a failed: ~a~a" method (hash-ref err 'message "unknown error")
+                              (if data (string-append " " (jsexpr->string data)) ""))
                       (current-continuation-marks)))]
     [else (hash-ref v 'result (hasheq))]))
 

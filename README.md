@@ -9,7 +9,20 @@ A self-hosted team of long-lived AI agents that keep working while you are away.
 - **Bring your own engine.** Drive Claude Code, Codex, Antigravity CLI, ZCode and Doubao CLI, or reuse a CLI that is already signed in on your machine.
 - **One Core, many entry points.** The desktop app, the browser, `troupe-cli` and MCP all call the same Racket Core.
 
-**Status:** project skeleton. The design contract and interactive prototype cover the core screens; the Core, the CLI adapter and the signed release pipeline are in place. The self-hosted service, conversations and schedules land in the next slices.
+**Status:** the desktop app works end to end with one or more engines. What is in place:
+
+- **Engines.** Doubao (ACP) and ZCode (headless) drive conversations; the engine page shows which are installed and logged in. Claude Code, Codex and Antigravity are detected when installed.
+- **Members.** Each member has a name, role, instructions, an engine and a model. Instructions are placed before the first message of every conversation the member starts. Members are stored on disk and can be created, edited and removed.
+- **Conversations.** Streaming replies, tool calls shown as they happen, rename and delete, a desktop notification when an agent asks a question.
+- **Connectors.** MCP servers (stdio command or HTTP URL) are passed to engines that accept them.
+- **Applications.** Files a conversation produces are listed on the app page and previewed in place.
+- **Schedules.** A repeating prompt runs for a member at the set time while the app is open.
+- **Command line.** `troupe-cli status`, `members.list`, `members.get`, `members.save`, `chat` (one blocking turn), `chat.send` + `conversation.read` (a turn started in the background and read when it ends).
+- **Delegation.** Troupe runs its own MCP server (`app/mcp.rkt`) and offers it to every engine session next to the owner's connectors: a member can read the roster, hand a turn to another member and read the reply. A member that was itself called by a member does not get the delegating tool, so a chain cannot loop.
+
+Known limits: Doubao CLI 2.40 accepts the server at session start and lists its tools, but its MCP helper does not complete a tool call on this machine ("Connector tool execution failed"), so delegation through Doubao waits for a Doubao fix; the same server answers correctly when driven by hand or from the CLI.
+
+Not yet: chat channels (Feishu), phone apps, invitations and multi-user access. Those pages say so instead of showing empty controls.
 
 ## Install
 

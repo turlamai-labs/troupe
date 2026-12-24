@@ -10,10 +10,12 @@
          chat-answer!
          current-workspace
          current-launcher
-         current-question-timeout)
+         current-question-timeout
+         current-troupe-mcp)
 
 (require racket/async-channel
          racket/file
+         racket/path
          racket/string
          "connectors.rkt"
          "history.rkt"
@@ -21,6 +23,23 @@
          "../engines/headless.rkt"
          "../engines/registry.rkt"
          "../engines/zcode.rkt")
+
+;; Troupe's own MCP server (app/mcp.rkt), offered to every ACP session
+;; next to the owner's connectors. Through it a member can read the
+;; roster and hand a question to another member inside its turn. #f
+;; turns it off; tests do that so they never start the server.
+(define (default-troupe-mcp)
+  ;; The console binary next to the running one: Racket.exe (the GUI
+  ;; binary) has no console to hand to a stdio server on Windows.
+  (define exec (build-path (path-only (find-system-path 'exec-file))
+                           (if (eq? (system-type 'os) 'windows) "racket.exe" "racket")))
+  (mcp-stdio-spec "troupe" (path->string exec)
+                  (list (path->string
+                         (simplify-path
+                          (build-path (path-only (syntax-source #'here))
+                                      ".." ".." "app" "mcp.rkt"))))))
+
+(define current-troupe-mcp (make-parameter (default-troupe-mcp)))
 
 ;; Where engines work: one directory per conversation, created on first
 ;; use. Tests and the CLI can move it elsewhere.
@@ -142,8 +161,10 @@
                                                           (current-continuation-marks))
                                                 err)))])
           (acp-initialize! c)
-          (define entry (list c (acp-new-session c (conversation-dir conversation)
-                                                (connectors->mcp (load-connectors)))))
+          (define troupe (current-troupe-mcp))
+          (define servers (append (if troupe (list troupe) '())
+                                  (connectors->mcp (load-connectors))))
+          (define entry (list c (acp-new-session c (conversation-dir conversation) servers)))
           (hash-set! sessions key entry)
           entry))
 
