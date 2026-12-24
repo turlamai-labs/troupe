@@ -753,6 +753,7 @@ if (live) refreshMembers();
 
 function renderSchedules() {
   var sb = $('scheduleTable').querySelector('tbody'); sb.textContent = '';
+  if (live) { renderLiveSchedules(sb); return; }
   schedules.forEach(function (s) {
     var a = agentById(s.agent), tr = document.createElement('tr');
     function td(label, cls, node) { var td = document.createElement('td'); td.className = cls || ''; td.setAttribute('data-label', label); if (node) td.appendChild(node); else td.textContent = ''; return td; }
@@ -775,7 +776,73 @@ function renderSchedules() {
     bb.appendChild(tr);
   });
 }
-$('addSchedule').addEventListener('click', function () { setStatus(L('新建日程：原型里不创建', 'New schedule: not created in the prototype')); });
+$('addSchedule').addEventListener('click', function () {
+  if (live) { scheduleFormOpen = !scheduleFormOpen; renderSchedules(); if (scheduleFormOpen) $('schPrompt').focus(); return; }
+  setStatus(L('新建日程：原型里不创建', 'New schedule: not created in the prototype')); });
+// Schedules inside the shell (POST /api/schedules): the runner on the Core
+// side starts a turn at the given local time; the form adds one, a row's
+// button removes it.
+var liveSchedules = null, scheduleFormOpen = false;
+var DAY_NAMES = [L('日', 'Sun'), L('一', 'Mon'), L('二', 'Tue'), L('三', 'Wed'), L('四', 'Thu'), L('五', 'Fri'), L('六', 'Sat')];
+function loadSchedules(after) {
+  fetch('/api/schedules', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
+    liveSchedules = j.schedules || []; if (after) after();
+  }).catch(function () { liveSchedules = []; if (after) after(); });
+}
+function saveSchedules(list) {
+  fetch('/api/schedules/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ schedules: list }) })
+    .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(function (j) { liveSchedules = j.schedules || []; setStatus(L('日程已保存', 'Schedule saved')); renderSchedules(); })
+    .catch(function (e) { setStatus(L('保存失败：' + e.message, 'Could not save: ' + e.message)); });
+}
+function whenText(s) {
+  return (s.every === 'weekly' ? L('每周', 'Weekly on ') + (s.days || []).map(function (d) { return DAY_NAMES[d]; }).join(' ') + ' ' : L('每天 ', 'Daily ')) + s.at;
+}
+function renderLiveSchedules(sb) {
+  (liveSchedules || []).forEach(function (s, idx) {
+    var a = agentById(s.member), tr = document.createElement('tr');
+    function tdl(label, node) { var td = document.createElement('td'); td.setAttribute('data-label', label); if (node) td.appendChild(node); return td; }
+    var nameCell = tdl('', h('span', null, s.prompt)); nameCell.style.maxWidth = '320px'; nameCell.querySelector('span').style.cssText = 'display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'; tr.appendChild(nameCell);
+    var tdA = tdl(L('智能体', 'Agent')); tdA.textContent = a ? S(a.name) : s.member; tr.appendChild(tdA);
+    var tdW = tdl(L('时间', 'When')); tdW.textContent = whenText(s); tr.appendChild(tdW);
+    var tdL = tdl(L('上次', 'Last run'));
+    var state = s.lastState === 'running' ? ['working', L('进行中', 'Running')] : s.lastState === 'failed' ? ['failed', L('失败', 'Failed')] : s.lastState === 'ok' ? ['idle', L('完成', 'Done')] : ['idle', L('还没运行', 'Not yet')];
+    var lp = pill(state[0], ''); lp.textContent = state[1]; lp.style.paddingLeft = '8px'; tdL.appendChild(lp); tr.appendChild(tdL);
+    var rm = h('button', 'quiet sm', L('移除', 'Remove')); rm.addEventListener('click', function () { saveSchedules(liveSchedules.filter(function (_, i) { return i !== idx; })); });
+    tr.appendChild(tdl('', rm));
+    sb.appendChild(tr);
+  });
+  if (!(liveSchedules || []).length) { var tr0 = document.createElement('tr'); tr0.appendChild(h('td', null, L('还没有日程。', 'No schedules yet.'))); sb.appendChild(tr0); }
+  var formRow = document.createElement('tr'); var td = document.createElement('td'); td.colSpan = 5; formRow.appendChild(td); sb.appendChild(formRow);
+  if (!scheduleFormOpen) return;
+  var form = h('div', 'card'); form.style.cssText = 'padding:12px;display:flex;flex-direction:column;gap:8px';
+  function labelled(text, node) { var w = h('label', null, text); w.style.cssText = 'display:flex;flex-direction:column;gap:4px;font-size:12.5px'; w.appendChild(node); return w; }
+  var sel = document.createElement('select'); sel.id = 'schMember'; sel.style.width = '100%';
+  agents.forEach(function (a) { var o = document.createElement('option'); o.value = a.id; o.textContent = S(a.name); sel.appendChild(o); });
+  var ev = document.createElement('select'); ev.id = 'schEvery'; ev.style.width = '100%';
+  [['daily', L('每天', 'Daily')], ['weekly', L('每周（选星期）', 'Weekly (pick days)')]].forEach(function (o) { var op = document.createElement('option'); op.value = o[0]; op.textContent = o[1]; ev.appendChild(op); });
+  var daysRow = h('div'); daysRow.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap';
+  var dayBoxes = DAY_NAMES.map(function (n, i) { var l = h('label', null, ''); l.style.cssText = 'display:inline-flex;align-items:center;gap:4px'; var cb = document.createElement('input'); cb.type = 'checkbox'; cb.value = i; l.appendChild(cb); l.appendChild(document.createTextNode(n)); daysRow.appendChild(l); return cb; });
+  var at = document.createElement('input'); at.id = 'schAt'; at.type = 'time'; at.value = '09:00'; at.style.width = '140px';
+  var prompt = document.createElement('textarea'); prompt.id = 'schPrompt'; prompt.rows = 3; prompt.placeholder = L('到点时发给智能体的话', 'What to send the agent when the time comes'); prompt.style.width = '100%';
+  form.appendChild(labelled(L('智能体', 'Agent'), sel));
+  form.appendChild(labelled(L('频率', 'Frequency'), ev));
+  form.appendChild(labelled(L('星期', 'Days'), daysRow));
+  form.appendChild(labelled(L('时间', 'Time'), at));
+  form.appendChild(labelled(L('提示词', 'Prompt'), prompt));
+  var actions = h('div'); actions.style.cssText = 'display:flex;gap:8px;justify-content:flex-end';
+  var cancel = h('button', 'quiet sm', L('取消', 'Cancel')); cancel.addEventListener('click', function () { scheduleFormOpen = false; renderSchedules(); });
+  var add = h('button', 'sm', L('保存日程', 'Save schedule'));
+  add.addEventListener('click', function () {
+    var p = prompt.value.trim(); if (!p) { prompt.focus(); return; }
+    var rec = { id: 's' + Date.now().toString(36), member: sel.value, every: ev.value, days: dayBoxes.filter(function (b) { return b.checked; }).map(function (b) { return Number(b.value); }), at: at.value || '09:00', prompt: p, last: 0, lastState: '' };
+    if (rec.every === 'weekly' && !rec.days.length) { setStatus(L('每周日程至少选一个星期', 'Pick at least one weekday')); return; }
+    scheduleFormOpen = false; saveSchedules((liveSchedules || []).concat([rec]));
+  });
+  actions.appendChild(cancel); actions.appendChild(add); form.appendChild(actions);
+  td.appendChild(form);
+}
+if (live) loadSchedules(function () { if (current.view === 'schedules') renderSchedules(); });
 
 // ---- Files ---------------------------------------------------------------------------
 

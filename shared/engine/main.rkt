@@ -13,6 +13,7 @@
          (only-in "../../troupe/core/chat.rkt" chat-turn! chat-cancel! chat-answer!)
          (only-in "../../troupe/core/connectors.rkt" load-connectors save-connectors! connector-value)
          (only-in "../../troupe/core/artifacts.rkt" artifacts artifact-read)
+         "../../troupe/core/schedules.rkt"
          (only-in "../../troupe/core/history.rkt" history-entries history-summary history-load history-rename! history-delete!)
          (only-in "../../troupe/engines/status.rkt" engine-statuses)
          "../../troupe/core/ops.rkt"
@@ -36,6 +37,15 @@
   (define m (or (for/first ([m (in-list all)] #:when (equal? (members:member-id m) id)) m)
                 (car all)))
   (members:member-engine m))
+
+;; ---------- schedules ------------------------------------------------------
+;; One runner for the whole app. A due schedule runs one turn in a
+;; conversation of its own through the same chat path the page uses;
+;; the reply lands in the history and the sidebar picks it up.
+(define schedule-run!
+  (make-parameter (lambda (member conversation prompt)
+                    (chat-turn! (member-engine-id member) conversation prompt void))))
+(define schedules-box (start-scheduler! (lambda (m c p) ((schedule-run!) m c p))))
 
 ;; ---------- shell appearance ------------------------------------------
 ;; The page's theme choice reaches the native title bar through this
@@ -164,7 +174,25 @@
   [(POST "api/apps/file" #:returns GValue)
    (apps-file [conversation GString] [name GString])
    (define file (with-handlers ([exn:fail? (lambda (_) #f)]) (artifact-read conversation name)))
-   (if file (hasheq 'ok #t 'file file) (hasheq 'ok #f))])
+   (if file (hasheq 'ok #t 'file file) (hasheq 'ok #f))]
+
+  ;; Schedules: the list the runner works from, replaced whole on save.
+  ;; A kept id keeps its last run so saving does not re-run today's turn.
+  [(POST "api/schedules" #:returns GValue)
+   (schedules)
+   (hasheq 'ok #t 'schedules (map schedule-value (unbox schedules-box)))]
+
+  [(POST "api/schedules/save" #:returns GValue)
+   (schedules-save [schedules GValue])
+   (define old (unbox schedules-box))
+   (define saved
+     (for/list ([v (in-list (body-list schedules 'schedules "schedules"))])
+       (define s (schedule-from-value v))
+       (define prev (for/first ([o (in-list old)] #:when (equal? (schedule-id o) (schedule-id s))) o))
+       (if prev (struct-copy schedule s [last (schedule-last prev)] [last-state (schedule-last-state prev)]) s)))
+   (set-box! schedules-box saved)
+   (save-schedules! saved)
+   (hasheq 'ok #t 'schedules (map schedule-value saved))])
 
 ;; The page posts {key: [...]}; GValue may hand the object over with
 ;; symbol or string keys, so both spellings are accepted. A bare list is
