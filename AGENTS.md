@@ -47,6 +47,17 @@ racket verify.rkt            # native UI acceptance, needs a display
 - Phone entry is a native app only: no PWA, no service worker, no web push.
 - Notifications carry a wake-up signal only; conversation content stays on the owner's server.
 - Public copy defines the category itself and names no competitor.
+- Troupe follows Octopus (`archeryue/Octopus`) unless there is a reason to differ. Octopus is the reference for screens, names and how the sidebar is grouped. Change something only when the commercial product needs it or the change is clearly better, and write the reason next to the change. Every screen must be able to answer: does Octopus have this, or did we add it?
+
+## Reference differences
+
+| Troupe | Octopus | Why it differs |
+| --- | --- | --- |
+| Phone is a native app with push | browser on the phone | the owner is away from the desk; decided in `docs/PRODUCT.md` |
+| First release builds static pages only | pages, backends, tools, cards | smaller first slice; the rest follows |
+| Every app change is a version the owner can go back to | no version history | an agent can break a working app; going back is cheap to build |
+| Built-in features are screens, not apps | Artifacts, AgentBoard, Usage and Monitor are apps | a missing built-in app must not be able to break the first launch |
+| The owner confirms an action that cannot be taken back | no confirmation step | agents run unattended on schedules; nobody is there to answer the engine's own prompt |
 
 ## Current decision and release
 
