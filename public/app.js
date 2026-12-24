@@ -915,6 +915,53 @@ var connectors = [
   { name: 'Gmail', d: { zh: '未连接', en: 'Not connected' }, on: false },
   { name: 'MCP 服务器', d: { zh: '按地址添加任意 MCP 服务器', en: 'Add any MCP server by address' }, on: null }
 ];
+// MCP servers registered on this computer (POST /api/connectors). Every
+// new engine session receives the whole list; one line per server with a
+// remove button, and a form to add a stdio (command) or http (url) one.
+var mcpServers = null;
+function loadMcp(after) {
+  fetch('/api/connectors', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
+    mcpServers = j.connectors || []; if (after) after();
+  }).catch(function () { mcpServers = []; if (after) after(); });
+}
+function saveMcp(list, ok) {
+  fetch('/api/connectors/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ connectors: list }) })
+    .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(function (j) { mcpServers = j.connectors || []; setStatus(L('MCP 服务器已保存，新对话生效', 'MCP servers saved; new conversations use them')); if (ok) ok(); })
+    .catch(function (e) { setStatus(L('保存失败：' + e.message, 'Could not save: ' + e.message)); });
+}
+function input(id, placeholder) { var i = document.createElement('input'); i.id = id; i.type = 'text'; i.placeholder = placeholder || ''; i.style.width = '100%'; return i; }
+function renderMcp(body) {
+  var s = h('div', 'section'); s.style.marginTop = '16px'; s.style.marginBottom = '0';
+  var hd = h('div', 'section-head'); hd.appendChild(h('h2', null, L('MCP 服务器', 'MCP servers')));
+  hd.appendChild(h('span', 'sub', L('所有引擎的新对话都会带上这些服务器。', 'Every new engine conversation gets these servers.'))); s.appendChild(hd);
+  var card = h('div', 'card'); card.style.padding = '0 16px';
+  function row(label, desc, control) { var r = h('div', 'setting'); var t = h('span', 'txt'); t.appendChild(h('div', 'l', label)); if (desc) t.appendChild(h('div', 'd', desc)); r.appendChild(t); if (control) r.appendChild(control); return r; }
+  (mcpServers || []).forEach(function (c, idx) {
+    var desc = c.url ? c.url : [c.command].concat(c.args || []).join(' ');
+    var b = h('button', 'sm', L('移除', 'Remove'));
+    b.addEventListener('click', function () { saveMcp(mcpServers.filter(function (_, i) { return i !== idx; }), function () { renderSettings(); }); });
+    card.appendChild(row(c.name, desc, b));
+  });
+  if (!(mcpServers || []).length) card.appendChild(row(L('还没有 MCP 服务器', 'No MCP servers yet'), '', null));
+  var form = h('div', 'field'); form.style.padding = '16px 0'; form.style.display = 'flex'; form.style.flexDirection = 'column'; form.style.gap = '8px';
+  function labelled(text, node) { var w = h('label', null, text); w.style.display = 'flex'; w.style.flexDirection = 'column'; w.style.gap = '4px'; w.style.fontSize = '12.5px'; w.appendChild(node); return w; }
+  var fName = input('mcpName', 'github'), fCmd = input('mcpCmd', 'npx'), fArgs = input('mcpArgs', '-y @modelcontextprotocol/server-github'), fUrl = input('mcpUrl', 'https://…/mcp（留空则用命令）');
+  form.appendChild(labelled(L('名字', 'Name'), fName));
+  form.appendChild(labelled(L('启动命令', 'Command'), fCmd));
+  form.appendChild(labelled(L('参数（空格分隔）', 'Arguments (space separated)'), fArgs));
+  form.appendChild(labelled(L('或 HTTP 地址', 'or HTTP url'), fUrl));
+  var add = h('button', 'sm', L('添加', 'Add'));
+  add.addEventListener('click', function () {
+    var name = fName.value.trim(); if (!name) { setStatus(L('先给服务器起个名字', 'Give the server a name first')); return; }
+    var rec = { name: name, command: fCmd.value.trim(), args: fArgs.value.trim() ? fArgs.value.trim().split(/\s+/) : [], url: fUrl.value.trim() };
+    if (!rec.command && !rec.url) { setStatus(L('命令和地址至少填一个', 'Fill in a command or a url')); return; }
+    saveMcp((mcpServers || []).concat([rec]), function () { renderSettings(); });
+  });
+  var actions = h('div'); actions.style.display = 'flex'; actions.style.justifyContent = 'flex-end'; actions.appendChild(add); form.appendChild(actions);
+  card.appendChild(form); s.appendChild(card); body.appendChild(s);
+}
+if (live) loadMcp(function () { if (current.view === 'settings' && settingsTab === 'connectors') renderSettings(); });
 function renderSettings() {
   var TAB_TITLES = { engines: L('引擎', 'Engines'), connectors: L('连接', 'Connectors'), channels: L('渠道', 'Channels'), notify: L('通知', 'Notifications'), access: L('访问', 'Access'), account: L('账户与外观', 'Account and appearance') };
   $('settingsTitle').textContent = TAB_TITLES[settingsTab] || '';
@@ -956,6 +1003,7 @@ function renderSettings() {
       c2.appendChild(setting(typeof c.name === 'string' ? c.name : S(c.name), S(c.d), control));
     });
     s2.appendChild(c2); body.appendChild(s2);
+    if (live) renderMcp(body);
   } else if (settingsTab === 'notify') {
     var s3 = section(L('通知', 'Notifications'), L('只在智能体问你或等你确认时通知，其他时候不打扰。', 'Only when an agent asks or waits for you. Nothing else.'));
     var c3 = h('div', 'card'); c3.style.padding = '0 16px';

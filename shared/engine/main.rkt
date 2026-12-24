@@ -11,6 +11,7 @@
          (prefix-in core: "../../troupe/core/version.rkt")
          (prefix-in members: "../../troupe/core/members.rkt")
          (only-in "../../troupe/core/chat.rkt" chat-turn! chat-cancel! chat-answer!)
+         (only-in "../../troupe/core/connectors.rkt" load-connectors save-connectors! connector-value)
          (only-in "../../troupe/core/history.rkt" history-entries history-summary history-load)
          (only-in "../../troupe/engines/status.rkt" engine-statuses)
          "../../troupe/core/ops.rkt"
@@ -75,11 +76,20 @@
    (engines)
    (hasheq 'ok #t 'engines (engine-statuses))]
 
+  ;; MCP servers the owner registered; a new engine session gets them all.
+  [(POST "api/connectors" #:returns GValue)
+   (connectors)
+   (hasheq 'ok #t 'connectors (map connector-value (load-connectors)))]
+
+  [(POST "api/connectors/save" #:returns GValue)
+   (connectors-save [connectors GValue])
+   (hasheq 'ok #t 'connectors (map connector-value (save-connectors! (body-list connectors 'connectors "connectors"))))]
+
   ;; The owner edited the roster: names, engines, instructions. The
   ;; whole roster is replaced and stored.
   [(POST "api/members/save" #:returns GValue)
    (members-save [members GValue])
-   (define saved (members-save! members))
+   (define saved (members-save! (body-list members 'members "members")))
    (hasheq 'ok #t 'members (map members:member->app-value saved))]
 
   [(POST "api/app/set-appearance" #:returns GValue)
@@ -134,3 +144,15 @@
   [(POST "api/history" #:returns GValue)
    (history [conversation GString])
    (hasheq 'ok #t 'events (history-load conversation))])
+
+;; The page posts {key: [...]}; GValue may hand the object over with
+;; symbol or string keys, so both spellings are accepted. A bare list is
+;; taken as is.
+(define (body-list v . keys)
+  (cond [(list? v) v]
+        [(hash? v)
+         (or (for/first ([k (in-list keys)] #:when (hash-has-key? v k))
+               (define l (hash-ref v k))
+               (and (list? l) l))
+             '())]
+        [else '()]))

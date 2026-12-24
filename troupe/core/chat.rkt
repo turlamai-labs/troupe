@@ -15,6 +15,7 @@
 (require racket/async-channel
          racket/file
          racket/string
+         "connectors.rkt"
          "history.rkt"
          "../engines/acp.rkt"
          "../engines/headless.rkt"
@@ -141,7 +142,8 @@
                                                           (current-continuation-marks))
                                                 err)))])
           (acp-initialize! c)
-          (define entry (list c (acp-new-session c (conversation-dir conversation))))
+          (define entry (list c (acp-new-session c (conversation-dir conversation)
+                                                (connectors->mcp (load-connectors)))))
           (hash-set! sessions key entry)
           entry))
 
