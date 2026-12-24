@@ -31,9 +31,11 @@ jobs:
           raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404
 
       # the updater verifies manifests through the crypto package (libcrypto
-      # FFI bundled with the Racket distribution)
+      # FFI bundled with the Racket distribution). Installed from a pinned git
+      # commit: the catalog download goes through Racket's HTTPS stack, which
+      # fails to load the Windows certificate store on some runners.
       - name: Install crypto
-        run: raco pkg install --auto --no-docs --skip-installed crypto
+        run: raco pkg install --auto --no-docs --skip-installed git+https://github.com/rmculpepper/crypto.git#713eaaf45a5e6c55bd3e97a32b2a90f61ef13c4f
 
       - name: Version consistency
         run: bash scripts/check-release-version.sh
