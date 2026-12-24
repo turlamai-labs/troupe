@@ -19,20 +19,34 @@
          capabilities
          default-members
          member->app-value
-         members-needing-owner)
+         member->record
+         record->member
+         members-needing-owner
+         current-members-file
+         load-members
+         save-members!)
 
-(struct member (id name engine model state capabilities) #:transparent
+(require json
+         racket/file
+         racket/path
+         racket/string)
+
+(struct member (id name engine model state capabilities role instructions) #:transparent
   #:guard
-  (lambda (id name engine model state capabilities who)
+  (lambda (id name engine model state capabilities role instructions who)
+    (for ([value (in-list (list id name engine model role instructions))]
+          [label (in-list '("id" "name" "engine" "model" "role" "instructions"))])
+      (unless (string? value)
+        (raise-argument-error who (format "string for ~a" label) value)))
     (for ([value (in-list (list id name engine model))]
           [label (in-list '("id" "name" "engine" "model"))])
-      (unless (and (string? value) (positive? (string-length value)))
+      (unless (positive? (string-length value))
         (raise-argument-error who (format "non-empty string for ~a" label) value)))
     (unless (memq state member-states)
       (raise-argument-error who "(or/c 'idle 'working 'needs 'offline)" state))
     (unless (and (list? capabilities) (andmap capability? capabilities))
       (raise-argument-error who "(listof capability?)" capabilities))
-    (values id name engine model state capabilities)))
+    (values id name engine model state capabilities role instructions)))
 
 (define member-states '(idle working needs offline))
 (define (member-state? value) (and (memq value member-states) #t))
@@ -53,27 +67,97 @@
 
 ;; The members a fresh install starts with. Assistant is the built-in
 ;; operations member; the others are examples the owner can rename or
-;; delete.
+;; delete. The instructions are what the engine is told at the start of
+;; every conversation.
 (define (default-members)
   (list
-   (member "assistant" "Assistant" "doubao" "doubao" 'needs
-           '(background-tasks schedules ask-members ask-user artifacts write-skills))
+   (member "assistant" "助理" "doubao" "doubao" 'needs
+           '(background-tasks schedules ask-members ask-user artifacts write-skills)
+           "运营：日程、日报、发布"
+           "你负责日常运转：每个工作日早上整理前一天的进展；发布前检查测试结果，切换流量前必须等用户确认。文件统一放在 notes/ 目录。")
    (member "reviewer" "Reviewer" "claude-code" "sonnet" 'working
-           '(background-tasks artifacts))
+           '(background-tasks artifacts)
+           "代码评审与测试"
+           "收到评审请求后只读代码并运行测试，不修改文件；结论写成通过、不通过或需要人决定，并说明依据。")
    (member "scout" "Scout" "zcode" "glm" 'idle
-           '(schedules ask-user artifacts write-skills))
+           '(schedules ask-user artifacts write-skills)
+           "调研：依赖、资料、对比"
+           "查资料先找一手来源，结论附链接；找不到可靠来源就直说，不猜。")
    (member "writer" "Writer" "codex" "gpt-5" 'offline
-           '(ask-user artifacts))))
+           '(ask-user artifacts)
+           "文案与发布"
+           "把文档改写给外部读者看；发布前给用户看一遍。")))
 
 ;; The canonical wire value: string keys compared with equal?, JSON-shaped,
 ;; no Racket values.
 (define (member->app-value m)
   (hash "id" (member-id m)
-          "name" (member-name m)
-          "engine" (member-engine m)
-          "model" (member-model m)
-          "state" (symbol->string (member-state m))
-          "capabilities" (map symbol->string (member-capabilities m))))
+        "name" (member-name m)
+        "engine" (member-engine m)
+        "model" (member-model m)
+        "state" (symbol->string (member-state m))
+        "capabilities" (map symbol->string (member-capabilities m))
+        "role" (member-role m)
+        "instructions" (member-instructions m)))
+
+;; What is kept on disk: the parts the owner can change. State is live,
+;; not stored. Keys are symbols because that is what jsexpr writes.
+(define (member->record m)
+  (hash 'id (member-id m)
+        'name (member-name m)
+        'engine (member-engine m)
+        'model (member-model m)
+        'capabilities (map symbol->string (member-capabilities m))
+        'role (member-role m)
+        'instructions (member-instructions m)))
+
+;; A stored record back into a member; anything missing falls back to
+;; the fresh-install member with the same id, then to idle. Records read
+;; from disk carry symbol keys (json's reader), the wire ones strings.
+(define (record->member r [fallback #f])
+  (define (get key [default #f])
+    (if (hash? r)
+        (hash-ref r (string->symbol key) (lambda () (hash-ref r key default)))
+        default))
+  (define (get-string key) (let ([v (get key)]) (and (string? v) v)))
+  (define caps (let ([v (get "capabilities" '())])
+                 (if (list? v) (filter capability? (map string->symbol (filter string? v))) '())))
+  (member (or (get-string "id") (and fallback (member-id fallback)) "member")
+          (or (get-string "name") (and fallback (member-name fallback)) "Member")
+          (or (get-string "engine") (and fallback (member-engine fallback)) "doubao")
+          (or (get-string "model") (and fallback (member-model fallback)) "")
+          'idle
+          caps
+          (or (get-string "role") (and fallback (member-role fallback)) "")
+          (or (get-string "instructions") (and fallback (member-instructions fallback)) "")))
 
 (define (members-needing-owner members)
   (filter (lambda (m) (memq (member-state m) '(needs))) members))
+
+;; Where the roster lives; one file for the whole troupe. A parameter so
+;; tests never touch the real file.
+(define current-members-file
+  (make-parameter (build-path (find-system-path 'pref-dir) "Troupe" "members.json")))
+
+;; The stored roster, or #f when nothing was stored yet or the file is
+;; unreadable (the caller then starts from the defaults).
+(define (load-members)
+  (define file (current-members-file))
+  (and (file-exists? file)
+       (with-handlers ([exn:fail? (lambda (_) #f)])
+         (define j (string->jsexpr (file->string file)))
+         (and (list? j)
+              (for/list ([r (in-list j)] #:when (hash? r))
+                (record->member r (for/first ([d (in-list (default-members))]
+                                               #:when (equal? (hash-ref r 'id #f) (member-id d)))
+                                     d)))))))
+
+;; Writes the roster; a short write cannot happen because the file is
+;; replaced whole after the new content is complete.
+(define (save-members! members)
+  (define file (current-members-file))
+  (make-directory* (path-only file))
+  (define tmp (path-add-extension file ".tmp"))
+  (with-output-to-file tmp #:exists 'replace
+    (lambda () (display (jsexpr->string (map member->record members)))))
+  (rename-file-or-directory tmp file #t))

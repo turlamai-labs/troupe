@@ -122,8 +122,20 @@
             <h1 id="mName">助理</h1>
             <span class="pill idle" id="mPill">空闲</span><span class="grow"></span>
             <button type="button" class="quiet sm" id="mTalk"><span data-zh="发消息" data-en="Message"></span><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chevron"/></svg></button>
+            <button type="button" class="quiet sm" id="mEdit"><span data-zh="编辑" data-en="Edit"></span></button>
           </div>
           <div class="page-body"><div class="page-body-inner narrow" style="max-width:44rem">
+            <div class="section" id="mEditForm" hidden>
+              <div class="section-head"><h2 data-zh="设置" data-en="Settings"></h2><span class="sub" data-zh="改动会保存在这台电脑上" data-en="Changes are stored on this computer"></span></div>
+              <div class="card" style="padding:var(--space-4);display:flex;flex-direction:column;gap:var(--space-3)">
+                <div class="field"><label data-zh="名字" data-en="Name"></label><input id="eName" type="text" style="width:100%"></div>
+                <div class="field"><label data-zh="职责" data-en="Role"></label><input id="eRole" type="text" style="width:100%"></div>
+                <div class="field"><label data-zh="指令" data-en="Instructions"></label><textarea id="eInstructions" rows="5" style="width:100%;resize:vertical"></textarea></div>
+                <div class="field"><label data-zh="引擎" data-en="Engine"></label><select id="eEngine" style="width:100%"></select></div>
+                <div class="field"><label data-zh="模型" data-en="Model"></label><input id="eModel" type="text" style="width:100%" placeholder="留空用引擎默认"></div>
+                <div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" class="quiet sm" id="eCancel"><span data-zh="取消" data-en="Cancel"></span></button><button type="button" class="sm" id="eSave"><span data-zh="保存" data-en="Save"></span></button></div>
+              </div>
+            </div>
             <div class="section">
               <div class="section-head"><h2 data-zh="职责" data-en="Instructions"></h2><span class="sub" id="mEngineSub">引擎：Claude Code · 模型 Opus</span></div>
               <div class="card" style="padding:var(--space-4)"><p id="mInstructions" style="margin:0;line-height:1.65;user-select:text;-webkit-user-select:text"></p></div>

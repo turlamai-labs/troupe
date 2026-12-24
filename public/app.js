@@ -55,6 +55,27 @@ var agents = [
     skills: [], conns: [], memory: '~/.local/share/troupe/writer/memory' }
 ];
 function agentById(id) { return agents.filter(function (a) { return a.id === id; })[0]; }
+// Inside the shell the roster is the Core's (POST /api/members): what is
+// stored on this computer replaces the fixtures above. The Core gives
+// engine ids; the page shows the engine's display name.
+var liveMembers = null;
+function engineName(id) { var e = engines.filter(function (x) { return x.id === id; })[0]; return e ? e.name : id; }
+function applyLiveMembers(list) {
+  liveMembers = list;
+  agents = list.map(function (m) {
+    var old = agentById(m.id) || {};
+    return { id: m.id, name: m.name, initial: (m.name || '?').slice(0, 1), builtIn: !!old.builtIn, engine: engineName(m.engine), engineId: m.engine,
+      model: m.model || '—', state: m.state || 'idle', role: m.role || '', instructions: m.instructions || '',
+      capabilities: m.capabilities || [], skills: m.capabilities || [], conns: old.conns || [], memory: old.memory || '' };
+  });
+  if (!agentById(selectedMember)) selectedMember = agents.length ? agents[0].id : '';
+  renderAgents(); renderChatHead(); renderRecent();
+}
+function refreshMembers(after) {
+  fetch('/api/members', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
+    applyLiveMembers(j.members || []); if (after) after();
+  }).catch(function () { if (after) after(); });
+}
 
 // Apps: static pages an agent built for the user. One Agent owns an app
 // (recorded in the Files); every change request becomes a new version.
@@ -468,9 +489,9 @@ function loadHistory(id) {
     if (current.chat === id && current.view === 'chat') renderThread();
   });
 }
-function newChat() {
+function newChat(agentId) {
   var id = 'new-' + Date.now();
-  convs.unshift({ id: id, agent: 'assistant', title: { zh: '新对话', en: 'New conversation' }, time: '', state: 'idle' });
+  convs.unshift({ id: id, agent: typeof agentId === 'string' ? agentId : 'assistant', title: { zh: '新对话', en: 'New conversation' }, time: '', state: 'idle' });
   threads[id] = [];
   show('chat', { chat: id });
 }
@@ -653,7 +674,39 @@ function renderAgents() {
 }
 function agentLabel(a) { return a.state === 'working' ? L('工作中', 'Working') : a.state === 'needs' ? L('等你回答', 'Needs you') : a.state === 'offline' ? L('引擎未登录', 'Not signed in') : L('空闲', 'Idle'); }
 $('addMember').addEventListener('click', function () { setStatus(L('新建智能体：原型里不创建', 'New Agent: not created in the prototype')); });
-$('mTalk').addEventListener('click', function () { setStatus(L('打开与 ' + S(agentById(selectedMember).name) + ' 的对话', 'Opening a conversation with ' + S(agentById(selectedMember).name))); });
+$('mTalk').addEventListener('click', function () {
+  if (live) newChat(selectedMember);
+  else setStatus(L('打开与 ' + S(agentById(selectedMember).name) + ' 的对话', 'Opening a conversation with ' + S(agentById(selectedMember).name)));
+});
+// Edit the selected member: name, role, instructions and engine. The Core
+// stores the whole roster; the page sends every member with this one
+// changed. The edit form only exists inside the shell.
+var editing = false;
+function openEdit(open) {
+  if (open && !live) { setStatus(L('成员设置只在应用里可改', 'Member settings are editable in the app')); return; }
+  editing = open; $('mEditForm').hidden = !open;
+  if (!open) return;
+  var a = agentById(selectedMember), sel = $('eEngine'); sel.textContent = '';
+  engines.forEach(function (e) { var o = document.createElement('option'); o.value = e.id; o.textContent = e.name; sel.appendChild(o); });
+  $('eName').value = S(a.name); $('eRole').value = S(a.role); $('eInstructions').value = S(a.instructions);
+  $('eModel').value = a.model === '—' ? '' : a.model;
+  sel.value = a.engineId || engines.map(function (e) { return e.id; }).filter(function (id) { return engineName(id) === a.engine; })[0] || 'doubao';
+}
+$('mEdit').addEventListener('click', function () { openEdit(!editing); });
+$('eCancel').addEventListener('click', function () { openEdit(false); });
+$('eSave').addEventListener('click', function () {
+  var a = agentById(selectedMember);
+  var records = (liveMembers || []).map(function (m) {
+    return m.id !== a.id ? m : Object.assign({}, m, {
+      name: $('eName').value.trim() || m.name, role: $('eRole').value.trim(), instructions: $('eInstructions').value.trim(),
+      engine: $('eEngine').value, model: $('eModel').value.trim() || 'default' });
+  });
+  fetch('/api/members/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ members: records }) })
+    .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(function () { openEdit(false); setStatus(L('已保存 ' + S(agentById(selectedMember).name) + ' 的设置', 'Saved settings for ' + S(agentById(selectedMember).name))); refreshMembers(); })
+    .catch(function (e) { setStatus(L('保存失败：' + e.message, 'Could not save: ' + e.message)); });
+});
+if (live) refreshMembers();
 
 function renderSchedules() {
   var sb = $('scheduleTable').querySelector('tbody'); sb.textContent = '';

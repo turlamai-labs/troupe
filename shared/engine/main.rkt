@@ -26,11 +26,11 @@
 (define troupe-app-id "io.glaze.Troupe")
 (define app-version core:app-version)
 
-(define (troupe-members) (map members:member->app-value (current-members)))
+(define (troupe-members) (map members:member->app-value (members-now)))
 
 ;; The engine a member thinks with; unknown ids fall back to the first member.
 (define (member-engine-id id)
-  (define all (current-members))
+  (define all (members-now))
   (define m (or (for/first ([m (in-list all)] #:when (equal? (members:member-id m) id)) m)
                 (car all)))
   (members:member-engine m))
@@ -74,6 +74,13 @@
   [(POST "api/engines" #:returns GValue)
    (engines)
    (hasheq 'ok #t 'engines (engine-statuses))]
+
+  ;; The owner edited the roster: names, engines, instructions. The
+  ;; whole roster is replaced and stored.
+  [(POST "api/members/save" #:returns GValue)
+   (members-save [members GValue])
+   (define saved (members-save! members))
+   (hasheq 'ok #t 'members (map members:member->app-value saved))]
 
   [(POST "api/app/set-appearance" #:returns GValue)
    (app-set-appearance [mode GString "system"])

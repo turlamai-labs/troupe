@@ -17,18 +17,21 @@
          keel/schema
          keel/value
          racket/format
+         racket/string
          "members.rkt"
          "version.rkt")
 
 (provide troupe-schema
          troupe-operations
          troupe-status
-         current-members)
+         current-members
+         members-now
+         members-save!)
 
 ;; The schema the operation types reference. Revision bumps whenever a
 ;; record, enum, parameter or result changes in a way adapters must notice.
 (define troupe-schema
-  (make-app-schema "io.turlamai.troupe.core" 1
+  (make-app-schema "io.turlamai.troupe.core" 2
                    #:records
                    (list (schema-record "Member"
                                         (list (schema-field "id" String)
@@ -36,7 +39,9 @@
                                               (schema-field "engine" String)
                                               (schema-field "model" String)
                                               (schema-field "state" (reference-type "MemberState"))
-                                              (schema-field "capabilities" (list-type String))))
+                                              (schema-field "capabilities" (list-type String))
+                                              (schema-field "role" String)
+                                              (schema-field "instructions" String)))
                          (schema-record "Status"
                                         (list (schema-field "version" String)
                                               (schema-field "members" (list-type (reference-type "Member")))
@@ -44,12 +49,28 @@
                    #:enums
                    (list (schema-enum "MemberState" '(idle working needs offline)))))
 
-;; The member store. A parameter so tests and the server can supply their
-;; own; the default is the fresh-install roster until persistence lands.
-(define current-members (make-parameter (default-members)))
+;; The member store. The roster lives in a box so a save from a request
+;; thread is seen by every thread; current-members is only an override
+;; for tests. The first roster is the stored one, or the fresh-install
+;; one when nothing was stored yet.
+(define stored-roster (box (or (load-members) (default-members))))
+(define current-members (make-parameter #f))
+(define (members-now) (or (current-members) (unbox stored-roster)))
+
+;; Replaces the roster with records from the interface and stores it.
+;; Ids and engines are kept as given; an unknown engine only shows as
+;; not installed on the engine page.
+(define (members-save! records)
+  (define current (members-now))
+  (define members
+    (for/list ([r (in-list records)])
+      (record->member r (for/first ([m (in-list current)] #:when (equal? (hash-ref r 'id #f) (member-id m))) m))))
+  (set-box! stored-roster members)
+  (save-members! members)
+  members)
 
 (define (find-member id)
-  (for/first ([m (in-list (current-members))] #:when (string=? (member-id m) id)) m))
+  (for/first ([m (in-list (members-now))] #:when (string=? (member-id m) id)) m))
 
 (define (member-record m)
   (hash "id" (member-id m)
@@ -57,10 +78,12 @@
         "engine" (member-engine m)
         "model" (member-model m)
         "state" (symbol->string (member-state m))
-        "capabilities" (map symbol->string (member-capabilities m))))
+        "capabilities" (map symbol->string (member-capabilities m))
+        "role" (member-role m)
+        "instructions" (member-instructions m)))
 
 (define (troupe-status)
-  (define members (current-members))
+  (define members (members-now))
   (hash "version" app-version
         "members" (map member-record members)
         "needs-owner" (length (members-needing-owner members))))
@@ -79,7 +102,7 @@
                     '()
                     #:description "Every member with its engine, state and capabilities."
                     #:permission 'read
-                    #:handler (lambda (_input) (map member-record (current-members))))
+                    #:handler (lambda (_input) (map member-record (members-now))))
     (make-operation "members.get"
                     (list (schema-parameter "id" String))
                     (reference-type "Member")
@@ -93,5 +116,14 @@
                           (member-record m)
                           (make-app-error not-found
                                           (format "no member named ~a" (hash-ref input "id"))
-                                          (hash "id" (hash-ref input "id")))))))
-   troupe-schema))
+                                          (hash "id" (hash-ref input "id"))))))
+    (make-operation "members.save"
+                    (list (schema-parameter "members" (list-type (reference-type "Member"))))
+                    (list-type (reference-type "Member"))
+                    '()
+                    #:description "Replace the roster with the given members and store it."
+                    #:permission 'write
+                    #:handler (lambda (input)
+                                (map member-record (members-save! (hash-ref input "members")))))
+                    ) troupe-schema))
+
