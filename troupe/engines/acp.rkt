@@ -60,15 +60,20 @@
 (define (windows?) (eq? (system-type) 'windows))
 
 (define (engine-executable name)
-  (define names
-    (if (windows?)
-        (list (string-append name ".exe")
-              (string-append name ".cmd")
-              (string-append name ".bat"))
-        (list name)))
-  (for/first ([n (in-list names)]
-              #:when (find-executable-path n))
-    (find-executable-path n)))
+  (cond
+    ;; An explicit path is taken as given; nothing is appended to it.
+    [(or (absolute-path? name) (regexp-match? #rx"[/\\]" name))
+     (and (file-exists? name) (string->path name))]
+    [else
+     (define names
+       (if (windows?)
+           (list (string-append name ".exe")
+                 (string-append name ".cmd")
+                 (string-append name ".bat"))
+           (list name)))
+     (for/first ([n (in-list names)]
+                 #:when (find-executable-path n))
+       (find-executable-path n))]))
 
 (define (launch-command exe args)
   (if (and (windows?)
