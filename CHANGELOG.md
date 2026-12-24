@@ -44,3 +44,10 @@ The Files screen is gone too. Agents keep clear of each other's files as
 a rule the Core enforces, not as a screen.
 
 Core: the built-in agent's id is now `assistant` (was `stagehand`).
+
+Engines: the adapter layer speaks ACP (JSON-RPC over the engine's stdio).
+One client, `troupe/engines/acp.rkt`, serves every engine that speaks it, so
+an engine is a launch command. It is tested against a stand-in engine
+process (handshake, session, a turn with streamed text, a permission
+request answered from the client) and has completed the handshake with the
+real Doubao CLI; `session/new` against Doubao is still being worked out.

@@ -41,7 +41,22 @@
 
 ## 引擎适配层
 
-每个引擎实现同一组操作：开始一轮、流式返回文本和工具调用、提问、等待确认、结束。第一版的六个引擎都通过命令行驱动：Claude Code、Codex、Antigravity CLI、Gemini CLI、ZCode、Doubao CLI。内置引擎（`switchboard` 直接调用模型接口）不进第一版。智能体不知道自己用的是哪个引擎。
+第一版的六个引擎都通过命令行驱动：Claude Code、Codex、Antigravity CLI、Gemini CLI、ZCode、Doubao CLI。内置引擎（`switchboard` 直接调用模型接口）不进第一版。智能体不知道自己用的是哪个引擎。
+
+适配层讲 ACP（Agent Client Protocol：JSON-RPC 2.0，一行一条消息，走引擎的标准输入输出）。一个客户端（`troupe/engines/acp.rkt`）服务所有会讲 ACP 的引擎，一个引擎于是只是一条启动命令：
+
+| 引擎 | 启动命令 | 状态（2026-12-24） |
+| --- | --- | --- |
+| Doubao CLI | `doubao acp serve` | 本机实测：`initialize` 握手成功；`session/new` 的参数格式还在核对 |
+| Antigravity CLI | `agy acp` | 未测 |
+| Gemini CLI | ACP 入口待核对 | 未测 |
+| Claude Code | ACP 适配器或 `claude -p --output-format stream-json` | 未测 |
+| Codex | `codex app-server` 或 `codex exec --json` | 未测 |
+| ZCode | 待核对 | 未测 |
+
+客户端不提供文件和终端方法（`fs/*`、`terminal/*`）：引擎在自己的权限设置下自己读写文件、运行命令。引擎发来 `session/request_permission` 时，Troupe 把它变成对话里的确认卡，用户的选择原样回给引擎。引擎的一轮对话（`session/prompt`）进行中，文字和工具调用通过 `session/update` 通知到达，Troupe 边收边显示。
+
+Windows 上 npm 装的命令行是一个 `.cmd` 转发脚本，客户端按 `.exe`、`.cmd`、`.bat` 的顺序找可执行文件，`.cmd`/`.bat` 经 `cmd.exe /c` 启动。
 
 ## 手机原生应用（Rivet 伴随端）
 

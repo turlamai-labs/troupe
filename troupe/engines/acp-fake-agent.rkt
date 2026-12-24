@@ -1,0 +1,49 @@
+#lang racket/base
+
+;; A stand-in engine for the ACP client tests. It speaks just enough of
+;; the protocol: initialize, session/new, one session/update chunk, one
+;; permission request it waits on, and the end of the turn. Not a test
+;; module; the test runs it as a subprocess the way the real engines run.
+
+(require json)
+
+(file-stream-buffer-mode (current-output-port) 'none)
+
+(define (send msg)
+  (write-string (jsexpr->string msg) (current-output-port))
+  (newline (current-output-port))
+  (flush-output (current-output-port)))
+
+(define (answer id result)
+  (send (hasheq 'jsonrpc "2.0" 'id id 'result result)))
+
+(let loop ()
+  (define line (read-line (current-input-port) 'any))
+  (when (string? line)
+    (define msg (string->jsexpr line))
+    (define id (hash-ref msg 'id #f))
+    (define method (hash-ref msg 'method #f))
+    (cond
+      [(equal? method "initialize")
+       (answer id (hasheq 'protocolVersion 1 'agentCapabilities (hasheq 'loadSession #f)))]
+      [(equal? method "session/new")
+       (answer id (hasheq 'sessionId "fake-session"))]
+      [(equal? method "session/prompt")
+       (send (hasheq 'jsonrpc "2.0" 'method "session/update"
+                     'params (hasheq 'sessionId "fake-session"
+                                     'update (hasheq 'sessionUpdate "agent_message_chunk"
+                                                     'content (hasheq 'type "text" 'text "pong")))))
+       ;; Ask before the tool call, and wait for the client's answer.
+       (send (hasheq 'jsonrpc "2.0" 'id "agent-1" 'method "session/request_permission"
+                     'params (hasheq 'sessionId "fake-session"
+                                     'toolCall (hasheq 'toolCallId "t1" 'title "run make" 'kind "execute")
+                                     'options (list (hasheq 'optionId "allow" 'name "Allow" 'kind "allow_once")
+                                                    (hasheq 'optionId "deny" 'name "Deny" 'kind "reject_once")))))
+       (define reply (string->jsexpr (read-line (current-input-port) 'any)))
+       (define outcome (hash-ref (hash-ref reply 'result (hasheq)) 'outcome (hasheq)))
+       (answer id (hasheq 'stopReason "end_turn"
+                           'outcome (hash-ref outcome 'optionId "cancelled")))]
+      [(equal? method "session/cancel") (void)]
+      [(not method) (void)]
+      [else (answer id (hasheq))])
+    (loop)))
