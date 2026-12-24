@@ -1151,6 +1151,56 @@ function renderMcp(body) {
   card.appendChild(form); s.appendChild(card); body.appendChild(s);
 }
 if (live) loadMcp(function () { if (current.view === 'settings' && settingsTab === 'connectors') renderSettings(); });
+// The Lark channel (POST /api/lark): the long connection's state, the app
+// credentials, the member that answers and the bound owner.
+var liveLark = null;
+function loadLark(after) {
+  fetch('/api/lark', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
+    liveLark = j.lark || {}; if (after) after();
+  }).catch(function () { liveLark = {}; if (after) after(); });
+}
+if (live) loadLark(function () { if (current.view === 'settings' && settingsTab === 'channels') renderSettings(); });
+function renderLark(body) {
+  var st = liveLark || {};
+  var s = section(L('飞书', 'Lark'), L('在飞书里给机器人发消息，成员就在那里回答。私聊里第一个发消息的人成为主人；群里只有主人 @机器人 时才回答。', 'Write to the bot in Lark and a member answers there. The first person to write privately becomes the owner; in a group only the owner, naming the bot, gets an answer.'));
+  var card = h('div', 'card'); card.style.padding = '0 16px';
+  function row(label, desc, control) { var r = h('div', 'setting'); var t = h('span', 'txt'); t.appendChild(h('div', 'l', label)); if (desc) t.appendChild(h('div', 'd', desc)); r.appendChild(t); if (control) r.appendChild(control); return r; }
+  function labelled(text, node) { var w = h('label', null, text); w.style.display = 'flex'; w.style.flexDirection = 'column'; w.style.gap = '4px'; w.style.fontSize = '12.5px'; w.appendChild(node); return w; }
+  var states = { online: L('已连接', 'Connected'), connecting: L('连接中', 'Connecting'), error: L('连接失败', 'Failed'), off: L('未开启', 'Off') };
+  var state = pill(st.state === 'online' ? 'idle' : 'offline', states[st.state] || st.state || states.off);
+  if (st.state === 'error' && st.message) state.title = st.message;
+  card.appendChild(row(L('长连接', 'Long connection'), st.state === 'error' && st.message ? st.message : (st.appId ? (st.botName ? st.botName + ' · ' + st.appId : st.appId) : L('填下面这项，保存后自动连接。', 'Fill in the form below; it connects once saved.')), state));
+  var form = h('div', 'field'); form.style.padding = '16px 0'; form.style.display = 'flex'; form.style.flexDirection = 'column'; form.style.gap = '8px';
+  var fId = input('larkAppId', 'cli_...'); fId.value = st.appId || '';
+  var fSecret = input('larkAppSecret', st.appId ? L('已保存，留空则不改', 'Saved; leave empty to keep') : ''); fSecret.type = 'password';
+  var fMember = document.createElement('select'); fMember.style.width = '100%';
+  (liveMembers || st.members || []).forEach(function (m) { var o = document.createElement('option'); o.value = m.id; o.textContent = m.name || m.id; fMember.appendChild(o); });
+  fMember.value = st.member || ((liveMembers && liveMembers[0]) || {}).id || '';
+  var fOn = h('label', 'switch'); var fOnInput = document.createElement('input'); fOnInput.type = 'checkbox'; fOnInput.checked = !!st.enabled; fOn.appendChild(fOnInput);
+  form.appendChild(labelled(L('App ID', 'App ID'), fId));
+  form.appendChild(labelled(L('App Secret', 'App Secret'), fSecret));
+  form.appendChild(labelled(L('回答的成员', 'The member that answers'), fMember));
+  var onRow = h('div'); onRow.style.display = 'flex'; onRow.style.justifyContent = 'space-between'; onRow.style.alignItems = 'center'; onRow.appendChild(h('span', null, L('开启飞书渠道', 'Turn on the Lark channel'))); onRow.appendChild(fOn); form.appendChild(onRow);
+  var save = h('button', 'sm', L('保存', 'Save'));
+  save.addEventListener('click', function () {
+    var appId = fId.value.trim(); if (!appId) { setStatus(L('先填 App ID', 'Fill in the App ID first')); return; }
+    fetch('/api/lark/save', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ appId: appId, appSecret: fSecret.value, member: fMember.value, enabled: fOnInput.checked }) })
+      .then(function (r) { return r.json(); }).then(function (j) { liveLark = j.lark || {}; fSecret.value = ''; setStatus(L('飞书设置已保存', 'Lark settings saved')); renderSettings(); })
+      .catch(function (e) { setStatus(L('保存失败：' + e.message, 'Could not save: ' + e.message)); });
+  });
+  var actions = h('div'); actions.style.display = 'flex'; actions.style.justifyContent = 'flex-end'; actions.appendChild(save); form.appendChild(actions);
+  form.appendChild(h('div', 'd', L('自建应用里：开启机器人，事件订阅选「长连接」，订阅 im.message.receive_v1，权限加 im:message（读、写）和 im:message.group_at_msg，然后发布版本。', 'In the custom app: enable the bot, choose the long connection for events, subscribe to im.message.receive_v1, grant im:message (read, write) and im:message.group_at_msg, then publish.')));
+  card.appendChild(form);
+  if (st.owner) {
+    var un = h('button', 'sm', L('解除', 'Unbind'));
+    un.addEventListener('click', function () {
+      fetch('/api/lark/unbind', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) { liveLark = j.lark || {}; setStatus(L('已解除绑定，下一个私聊的人成为主人', 'Unbound; the next person to write privately becomes the owner')); renderSettings(); });
+    });
+    card.appendChild(row(L('主人', 'Owner'), st.owner, un));
+  }
+  s.appendChild(card); body.appendChild(s);
+}
 function renderSettings() {
   var TAB_TITLES = { engines: L('引擎', 'Engines'), connectors: L('连接', 'Connectors'), channels: L('渠道', 'Channels'), notify: L('通知', 'Notifications'), access: L('访问', 'Access'), account: L('账户与外观', 'Account and appearance') };
   $('settingsTitle').textContent = TAB_TITLES[settingsTab] || '';
@@ -1231,8 +1281,15 @@ function renderSettings() {
     body.appendChild(s4); body.appendChild(s5);
   } else if (settingsTab === 'channels') {
     var s7 = section(L('渠道', 'Channels'), L('你已有的聊天工具和别的客户端，可以直接找到你的智能体。', 'The chat tools you already use, and other clients, can reach your agents.'));
+    if (live) { renderLark(body); }
     var c7 = h('div', 'card'); c7.style.padding = '0 16px';
-    c7.appendChild(setting(L('外部渠道', 'Outside channels'), live ? L('飞书等聊天工具的接入还没有做；做之前智能体只能在这个应用里对话。', 'Chat tools such as Lark are not connected yet; until then agents talk only inside this app.') : L('Claude、Gemini 或任何 MCP 客户端可以和你指定的智能体对话。', 'Claude, Gemini or any MCP client can talk to the agents you choose.'), live ? h('span', 'pill offline', L('未接入', 'Not connected')) : h('button', 'sm', L('管理', 'Manage'))));
+    if (live) {
+      // The MCP server every client can add (POST /api/lark shows the Lark side above).
+      var snip = h('span', 'mono', 'racket app/mcp.rkt');
+      c7.appendChild(setting(L('MCP 客户端', 'MCP clients'), L('Claude、ZCode 或任何 MCP 客户端把 Troupe 加为服务器，就能和成员对话、把活交给别的成员。', 'Claude, ZCode or any MCP client adds Troupe as a server to talk to members and hand work to another member.'), snip));
+    } else {
+      c7.appendChild(setting(L('外部渠道', 'Outside channels'), L('飞书等聊天工具的接入还没有做；做之前智能体只能在这个应用里对话。', 'Chat tools such as Lark are not connected yet; until then agents talk only inside this app.'), h('span', 'pill offline', L('未接入', 'Not connected'))));
+    }
     s7.appendChild(c7);
     body.appendChild(s7);
   } else {

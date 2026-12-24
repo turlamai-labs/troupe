@@ -18,11 +18,12 @@ A self-hosted team of long-lived AI agents that keep working while you are away.
 - **Applications.** Files a conversation produces are listed on the app page and previewed in place.
 - **Schedules.** A repeating prompt runs for a member at the set time while the app is open.
 - **Command line.** `troupe-cli status`, `members.list`, `members.get`, `members.save`, `chat` (one blocking turn), `chat.send` + `conversation.read` (a turn started in the background and read when it ends).
-- **Delegation.** Troupe runs its own MCP server (`app/mcp.rkt`) and offers it to every engine session next to the owner's connectors: a member can read the roster, hand a turn to another member and read the reply. A member that was itself called by a member does not get the delegating tool, so a chain cannot loop.
+- **Delegation.** Troupe runs its own MCP server (`app/mcp.rkt`) and offers it to every engine session next to the owner's connectors: a member can read the roster, hand a turn to another member and read the reply. A member that was itself called by a member does not get the delegating tool, so a chain cannot loop. The same server is what any MCP client adds to talk to members from outside.
+- **Lark (Feishu) channel.** With the App ID and App Secret of a custom app, Troupe keeps one outbound long connection (no public address, no callback server) and answers in the chat: the owner writes to the bot privately, or names it in a group, and the member chosen on the Channels page replies in the thread. The first person to write privately is bound as the owner and can be unbound there. Images, files and audio are not read yet; a question from an engine is sent as numbered options and answered by reply number.
 
 Known limits: Doubao CLI 2.40 accepts the server at session start and lists its tools, but its MCP helper does not complete a tool call on this machine ("Connector tool execution failed"), so delegation through Doubao waits for a Doubao fix; the same server answers correctly when driven by hand or from the CLI.
 
-Not yet: chat channels (Feishu), phone apps, invitations and multi-user access. Those pages say so instead of showing empty controls.
+Not yet: phone apps, invitations and multi-user access. Those pages say so instead of showing empty controls.
 
 ## Install
 

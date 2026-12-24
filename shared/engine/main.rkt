@@ -8,6 +8,7 @@
 (require glaze
          glaze/api-macros
          glaze/types
+         racket/string
          (prefix-in core: "../../troupe/core/version.rkt")
          (prefix-in members: "../../troupe/core/members.rkt")
          (only-in "../../troupe/core/chat.rkt" chat-turn! chat-cancel! chat-answer!)
@@ -18,6 +19,7 @@
          (prefix-in sys: glaze/sys/main)
          (only-in "../../troupe/core/history.rkt" history-entries history-summary history-load history-rename! history-delete!)
          (only-in "../../troupe/engines/status.rkt" engine-statuses)
+         (only-in "../../troupe/core/lark.rkt" lark-status lark-configure! lark-unbind! lark-reload!)
          "../../troupe/core/ops.rkt"
          "updater.rkt")
 
@@ -67,6 +69,11 @@
   (make-parameter (lambda (member conversation prompt)
                     (chat-turn! (member-engine-id member) conversation prompt void #f #f (member-instructions member)))))
 (define schedules-box (start-scheduler! (lambda (m c p) ((schedule-run!) m c p))))
+
+;; ---------- Lark channel ------------------------------------------------
+;; One long connection for the whole app, brought up from the stored
+;; settings at start and restarted whenever the Channels page saves.
+(lark-reload!)
 
 ;; ---------- shell appearance ------------------------------------------
 ;; The page's theme choice reaches the native title bar through this
@@ -224,7 +231,27 @@
   [(POST "api/settings/save" #:returns GValue)
    (settings-save [key GString] [value GValue])
    (settings:setting-set! key value)
-   (hasheq 'ok #t 'settings (settings:settings-value))])
+   (hasheq 'ok #t 'settings (settings:settings-value))]
+
+  ;; The Lark channel: whether the long connection is up, who is bound
+  ;; as the owner and which member answers. The secret is never returned.
+  [(POST "api/lark" #:returns GValue)
+   (lark)
+   (hasheq 'ok #t 'lark (lark-status))]
+
+  [(POST "api/lark/save" #:returns GValue)
+   (lark-save [appId GString] [appSecret GString] [member GString] [enabled GBool])
+   ;; An empty secret keeps the stored one, so the page can show the
+   ;; form without the secret.
+   (define secret (if (string=? (string-trim appSecret) "")
+                      (settings:setting-ref "lark.appSecret" "")
+                      appSecret))
+   (lark-configure! appId secret member enabled)
+   (hasheq 'ok #t 'lark (lark-status))]
+
+  [(POST "api/lark/unbind" #:returns GValue)
+   (lark-unbind)
+   (hasheq 'ok #t 'lark (lark-unbind!))])
 
 ;; The page posts {key: [...]}; GValue may hand the object over with
 ;; symbol or string keys, so both spellings are accepted. A bare list is
