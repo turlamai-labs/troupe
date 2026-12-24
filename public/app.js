@@ -716,7 +716,6 @@ function renderAgents() {
   $('mMemory').textContent = a.memory;
 }
 function agentLabel(a) { return a.state === 'working' ? L('工作中', 'Working') : a.state === 'needs' ? L('等你回答', 'Needs you') : a.state === 'offline' ? L('引擎未登录', 'Not signed in') : L('空闲', 'Idle'); }
-$('addMember').addEventListener('click', function () { setStatus(L('新建智能体：原型里不创建', 'New Agent: not created in the prototype')); });
 $('mTalk').addEventListener('click', function () {
   if (live) newChat(selectedMember);
   else setStatus(L('打开与 ' + S(agentById(selectedMember).name) + ' 的对话', 'Opening a conversation with ' + S(agentById(selectedMember).name)));
@@ -744,12 +743,39 @@ $('eSave').addEventListener('click', function () {
       name: $('eName').value.trim() || m.name, role: $('eRole').value.trim(), instructions: $('eInstructions').value.trim(),
       engine: $('eEngine').value, model: $('eModel').value.trim() || 'default' });
   });
+  saveMembers(records, L('已保存 ' + S(agentById(selectedMember).name) + ' 的设置', 'Saved settings for ' + S(agentById(selectedMember).name)));
+});
+// Replaces the roster on the Core side; the page then shows what is stored.
+function saveMembers(records, zh, en, edit) {
   fetch('/api/members/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ members: records }) })
     .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-    .then(function () { openEdit(false); setStatus(L('已保存 ' + S(agentById(selectedMember).name) + ' 的设置', 'Saved settings for ' + S(agentById(selectedMember).name))); refreshMembers(); })
+    .then(function (j) {
+      openEdit(false);
+      applyLiveMembers(j.members || []);
+      refreshMembers();
+      if (zh) setStatus(L(zh, en));
+      if (edit) { renderAgents(); openEdit(true); }
+    })
     .catch(function (e) { setStatus(L('保存失败：' + e.message, 'Could not save: ' + e.message)); });
+}
+// New member: a blank record is stored first so the edit form has
+// something real to change; removing keeps at least one member.
+$('addMember').addEventListener('click', function () {
+  if (!live) { setStatus(L('新建智能体：原型里不创建', 'New Agent: not created in the prototype')); return; }
+  var rec = { id: 'm' + Date.now().toString(36), name: L('新智能体', 'New agent'), engine: 'doubao', model: 'default', state: 'idle', capabilities: [], role: '', instructions: '' };
+  saveMembers((liveMembers || []).concat([rec]), '', '', true);
+  selectedMember = rec.id;
 });
-if (live) refreshMembers();
+if (live) {
+  var rm = h('button', 'quiet sm', L('移除成员', 'Remove')); rm.style.color = 'var(--danger, #b42318)';
+  rm.addEventListener('click', function () {
+    var a = agentById(selectedMember);
+    if ((liveMembers || []).length < 2) { setStatus(L('至少保留一个成员', 'Keep at least one member')); return; }
+    saveMembers((liveMembers || []).filter(function (m) { return m.id !== a.id; }), L('已移除 ' + S(a.name), 'Removed ' + S(a.name)), L('已移除 ' + S(a.name), 'Removed ' + S(a.name)));
+    selectedMember = 'assistant';
+  });
+  $('eCancel').parentNode.insertBefore(rm, $('eCancel'));
+}
 
 function renderSchedules() {
   var sb = $('scheduleTable').querySelector('tbody'); sb.textContent = '';
