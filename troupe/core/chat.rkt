@@ -15,6 +15,7 @@
 (require racket/async-channel
          racket/file
          racket/string
+         "history.rkt"
          "../engines/acp.rkt"
          "../engines/registry.rkt")
 
@@ -61,7 +62,12 @@
                                           'kind (hash-ref o 'kind "other")))))
   (define answer (sync/timeout (current-question-timeout) ch))
   (hash-remove! questions conversation)
-  (or answer (first-option options '("reject_once" "reject_always"))))
+  (define choice (or answer (first-option options '("reject_once" "reject_always"))))
+  (history-append! conversation
+                    (hash 'type "question" 'title (hash-ref tool 'title "") 'kind (hash-ref tool 'kind "other")
+                          'options (for/list ([o (in-list options)]) (hash-ref o 'name ""))
+                          'answer (or answer "refused")))
+  choice)
 
 (define (permission-choice c conversation params)
   (if (equal? (hash-ref (hash-ref params 'toolCall (hasheq)) 'kind #f) "read")
@@ -120,15 +126,21 @@
   (define entry (open-session! engine-id conversation))
   (define c (car entry))
   (define sid (cadr entry))
-  (hash-set! sinks c on-chunk)
+  ;; The turn is written to the conversation's history as it happens:
+  ;; the question first, the reply when the turn ends.
+  (history-append! conversation (hash 'type "user" 'text text 'engine engine-id))
+  (define reply "")
+  (hash-set! sinks c (lambda (piece) (set! reply (string-append reply piece)) (on-chunk piece)))
   (hash-set! question-sinks c on-question)
   (hash-set! running conversation entry)
   (with-handlers ([exn:fail? (lambda (err)
                                (hash-remove! sinks c)
                                (hash-remove! question-sinks c)
                                (hash-remove! running conversation)
+                               (history-append! conversation (hash 'type "error" 'text (exn-message err)))
                                (raise err))])
     (define result (acp-prompt c sid text 0))
+    (history-append! conversation (hash 'type "agent" 'text reply 'stopReason (hash-ref result 'stopReason "")))
     (hash-remove! sinks c)
     (hash-remove! question-sinks c)
     (hash-remove! running conversation)

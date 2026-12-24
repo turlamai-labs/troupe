@@ -7,6 +7,7 @@
 
 (require rackunit
          racket/file
+         "history.rkt"
          racket/runtime-path
          racket/string
          "chat.rkt")
@@ -18,6 +19,7 @@
 (define prompts null)
 
 (parameterize ([current-workspace work]
+               [current-history-dir work]
                [current-launcher (lambda (id) (and (equal? id "doubao")
                                                   (list racket-exe (path->string fake-agent))))])
   (define chunks null)
@@ -46,6 +48,14 @@
                 (lambda (q) (set! asked (list q)) (chat-answer! "c2" "allow"))))
   (check-equal? (hash-ref (car asked) 'title) "run make")
   (check-equal? (map (lambda (o) (hash-ref o 'optionId)) (hash-ref (car asked) 'options)) '("allow" "deny"))
-  (check-equal? (hash-ref asked-result 'outcome) "allow"))
+  (check-equal? (hash-ref asked-result 'outcome) "allow")
+
+  ;; Every turn lands in the conversation's history, questions included.
+  (define (types id) (map (lambda (e) (hash-ref e 'type)) (history-load id)))
+  (check-equal? (types "c1") '("user" "agent" "user" "agent"))
+  (check-equal? (hash-ref (list-ref (history-load "c1") 1) 'text) "pong")
+  (check-equal? (types "c2") '("user" "question" "agent"))
+  (check-equal? (hash-ref (list-ref (history-load "c2") 1) 'answer) "allow")
+  (check-equal? (history-conversations) '("c2" "c1")))
 
 (delete-directory/files work)

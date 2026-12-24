@@ -164,12 +164,15 @@ function syncThemeIcons() {
 
 // ---- navigation -----------------------------------------------------------------
 var VIEWS = ['chat', 'agents', 'schedules', 'apps', 'settings'];
+var live = typeof window.glaze !== 'undefined';
 var current = { view: 'chat', chat: 'digest', app: null, narrow: window.matchMedia('(max-width: 720px)').matches, open: false };
 function show(view, opts) {
   if (VIEWS.indexOf(view) < 0) view = 'chat';
   current.view = view;
   if (opts && opts.chat) { current.chat = opts.chat; current.open = true; }
   if (view === 'chat') current.open = true;
+  // A stored conversation shows its saved thread the first time it opens.
+  if (view === 'chat' && live && current.chat && !threads[current.chat]) loadHistory(current.chat);
   if (view === 'apps') { if (opts && opts.app) current.app = opts.app; if (!current.app || !appById(current.app)) { current.app = null; } current.open = true; }
   VIEWS.forEach(function (v) {
     var nav = document.querySelector('.nav-item[data-view="' + v + '"]');
@@ -416,12 +419,62 @@ function retry() {
 // runs the member's engine and streams the reply back (POST /api/chat,
 // server-sent events: chunk / done / error). The file:// preview has no
 // shell and keeps the fixture turn below.
-var live = typeof window.glaze !== 'undefined';
 var liveAbort = null;
 if (live) $('protoNote').textContent = L('Troupe · 真实引擎', 'Troupe · live engine');
+
+// Stored conversations: inside the shell the sidebar lists what the Core
+// kept (POST /api/conversations) instead of the fixtures. A conversation
+// that exists only on this page (not yet sent) stays at the top.
+function refreshConversations(after) {
+  fetch('/api/conversations', { method: 'POST' })
+  .then(function (r) { return r.json(); })
+  .then(function (j) {
+    var local = convs.filter(function (c) { return /^new-/.test(c.id) && !j.conversations.some(function (s) { return s.id === c.id; }); });
+    convs.length = 0;
+    local.concat(j.conversations.map(function (s) {
+      return { id: s.id, agent: s.agent, title: s.title, time: clock(new Date(s.at * 1000)), state: s.state };
+    })).forEach(function (c) { convs.push(c); });
+    renderRecent(); if (after) after();
+  })
+  .catch(function () { if (after) after(); });
+}
+function clock(d) { var p = function (n) { return (n < 10 ? '0' : '') + n; }; return p(d.getHours()) + ':' + p(d.getMinutes()); }
+// A saved event becomes the same item the live turn would have drawn.
+function fromEvent(e) {
+  var t = function (s) { return { zh: s, en: s }; };
+  if (e.type === 'user') return { type: 'user', text: t(e.text) };
+  if (e.type === 'agent') return { type: 'agent', text: t(e.text || '') };
+  if (e.type === 'question') {
+    var chosen = e.answer === 'refused' ? L('已拒绝', 'refused') : e.answer;
+    return { type: 'decision', kind: e.kind === 'edit' || e.kind === 'execute' ? 'confirm' : 'ask', q: t(e.title), detail: e.kind,
+      options: (e.options || []).map(function (o) { return { t: t(o), v: o }; }), answered: chosen };
+  }
+  return { type: 'error', title: t(L('引擎没有回答', 'The engine did not answer')), text: t(e.text) };
+}
+function loadHistory(id) {
+  threads[id] = []; renderThread();
+  fetch('/api/history', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversation: id }) })
+  .then(function (r) { return r.json(); })
+  .then(function (j) {
+    threads[id] = (j.events || []).map(fromEvent);
+    if (current.chat === id && current.view === 'chat') renderThread();
+  });
+}
+function newChat() {
+  var id = 'new-' + Date.now();
+  convs.unshift({ id: id, agent: 'assistant', title: { zh: '新对话', en: 'New conversation' }, time: '', state: 'idle' });
+  threads[id] = [];
+  show('chat', { chat: id });
+}
+if (live) {
+  convs.length = 0; Object.keys(threads).forEach(function (k) { delete threads[k]; });
+  refreshConversations(newChat);
+}
 function sendLive(text) {
   var c = convById(current.chat), a = chatAgent();
   threads[c.id].push({ type: 'user', text: { zh: text, en: text } });
+  // The first message names a new conversation, as the stored title will.
+  if (/^new-/.test(c.id) && S(c.title) === L('新对话', 'New conversation')) c.title = text.length > 40 ? text.slice(0, 40) + '…' : text;
   convState[c.id] = 'working'; c.state = 'working';
   $('input').value = ''; autosize();
   var reply = { type: 'agent', text: { zh: '', en: '' } };
@@ -463,6 +516,8 @@ function finishTurn(c) {
   liveAbort = null;
   convState[c.id] = 'idle'; c.state = 'idle';
   renderThread(); renderChatHead(); renderRecent();
+  // The Core now has this conversation; list it where it belongs.
+  refreshConversations();
 }
 // The engine asks before editing or running something: a confirmation
 // card in the thread, answered with the option the owner picks.
@@ -515,12 +570,7 @@ $('input').addEventListener('keydown', function (e) {
 function autosize() { var t = $('input'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 200) + 'px'; }
 $('input').addEventListener('input', autosize);
 $('stopBtn').addEventListener('click', stop);
-$('newChat').addEventListener('click', function () {
-  var id = 'new-' + Date.now();
-  convs.unshift({ id: id, agent: 'assistant', title: { zh: '新对话', en: 'New conversation' }, time: '', state: 'idle' });
-  threads[id] = [];
-  show('chat', { chat: id }); setTimeout(function () { $('input').focus(); }, 50);
-});
+$('newChat').addEventListener('click', function () { newChat(); setTimeout(function () { $('input').focus(); }, 50); });
 
 // ---- detail panel (artifact preview) -------------------------------------------
 var detailOpen = false;

@@ -11,6 +11,7 @@
          (prefix-in core: "../../troupe/core/version.rkt")
          (prefix-in members: "../../troupe/core/members.rkt")
          (only-in "../../troupe/core/chat.rkt" chat-turn! chat-cancel! chat-answer!)
+         (only-in "../../troupe/core/history.rkt" history-entries history-summary history-load)
          "../../troupe/core/ops.rkt"
          "updater.rkt")
 
@@ -100,4 +101,21 @@
 
   [(POST "api/chat/answer" #:returns GValue)
    (chat-answer [conversation GString] [optionId GString])
-   (hasheq 'ok #t 'answered (and (chat-answer! conversation optionId) #t))])
+   (hasheq 'ok #t 'answered (and (chat-answer! conversation optionId) #t))]
+
+  ;; Every stored conversation for the sidebar, newest first. Each one
+  ;; carries the member that owns it: the member whose engine answered.
+  [(POST "api/conversations" #:returns GValue)
+   (conversations)
+   (hasheq 'ok #t
+           'conversations (for/list ([e (in-list (history-entries))])
+                            (define s (history-summary (car e)))
+                            (define owner (for/or ([m (in-list (troupe-members))]
+                                                   #:when (equal? (hash-ref m "engine") (hash-ref s 'engine)))
+                                            (hash-ref m "id")))
+                            (hash-set* s 'at (cdr e) 'agent (or owner "assistant"))))]
+
+  ;; The events of one stored conversation, oldest first, as written.
+  [(POST "api/history" #:returns GValue)
+   (history [conversation GString])
+   (hasheq 'ok #t 'events (history-load conversation))])
