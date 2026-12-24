@@ -60,7 +60,7 @@
            '(background-tasks schedules ask-members ask-user artifacts write-skills))
    (member "reviewer" "Reviewer" "claude-code" "sonnet" 'working
            '(background-tasks artifacts))
-   (member "scout" "Scout" "builtin" "deepseek" 'idle
+   (member "scout" "Scout" "zcode" "glm" 'idle
            '(schedules ask-user artifacts write-skills))
    (member "writer" "Writer" "codex" "gpt-5" 'offline
            '(ask-user artifacts))))

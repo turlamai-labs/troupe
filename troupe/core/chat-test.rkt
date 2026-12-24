@@ -13,6 +13,7 @@
          "chat.rkt")
 
 (define-runtime-path fake-agent "../engines/acp-fake-agent.rkt")
+(define-runtime-path fake-headless "../engines/headless-fake-agent.rkt")
 (define racket-exe (path->string (find-system-path 'exec-file)))
 
 (define work (make-temporary-file "troupe-chat-test-~a" (quote directory)))
@@ -20,8 +21,10 @@
 
 (parameterize ([current-workspace work]
                [current-history-dir work]
-               [current-launcher (lambda (id) (and (equal? id "doubao")
-                                                  (list racket-exe (path->string fake-agent))))])
+               [current-launcher (lambda (id)
+                                   (cond [(equal? id "doubao") (list racket-exe (path->string fake-agent))]
+                                         [(equal? id "zcode") (list racket-exe (path->string fake-headless))]
+                                         [else #f]))])
   (define chunks null)
   (define result (chat-turn! "doubao" "c1" "ping" (lambda (piece) (set! chunks (append chunks (list piece))))))
   (check-equal? (string-join chunks "") "pong")
@@ -34,8 +37,13 @@
                 "end_turn")
 
   ;; Listed engines whose launch command is not verified yet.
-  (check-exn #rx"还不能运行" (lambda () (chat-turn! "zcode" "c1" "ping" void)))
+  (check-exn #rx"还不能运行" (lambda () (chat-turn! "claude-code" "c1" "ping" void)))
   (check-exn #rx"还不能运行" (lambda () (chat-turn! "no-such-engine" "c1" "ping" void)))
+
+  ;; A headless engine runs one process per turn and resumes the session
+  ;; of the conversation's first reply.
+  (check-equal? (hash-ref (chat-turn! "zcode" "c3" "hi" void) 'text) "fresh")
+  (check-equal? (hash-ref (chat-turn! "zcode" "c3" "again" void) 'text) "resumed")
 
   (check-false (chat-cancel! "nothing-running"))
   (check-exn exn:fail? (lambda () (chat-turn! "doubao" "c1" "   " void)) "empty text is refused")
@@ -52,10 +60,12 @@
 
   ;; Every turn lands in the conversation's history, questions included.
   (define (types id) (map (lambda (e) (hash-ref e 'type)) (history-load id)))
-  (check-equal? (types "c1") '("user" "agent" "user" "agent"))
-  (check-equal? (hash-ref (list-ref (history-load "c1") 1) 'text) "pong")
-  (check-equal? (types "c2") '("user" "question" "agent"))
-  (check-equal? (hash-ref (list-ref (history-load "c2") 1) 'answer) "allow")
-  (check-equal? (history-conversations) '("c2" "c1")))
+  (check-equal? (types "c1") '("user" "tool" "tool" "agent" "user" "tool" "tool" "agent"))
+  (check-equal? (hash-ref (list-ref (history-load "c1") 3) 'text) "pong")
+  (check-equal? (types "c2") '("user" "tool" "question" "tool" "agent"))
+  (check-equal? (hash-ref (list-ref (history-load "c2") 2) 'answer) "allow")
+  (check-equal? (hash-ref (list-ref (history-load "c2") 3) 'status) "completed")
+  (check-equal? (types "c3") '("user" "agent" "user" "agent"))
+  (check-equal? (history-conversations) '("c2" "c3" "c1")))
 
 (delete-directory/files work)

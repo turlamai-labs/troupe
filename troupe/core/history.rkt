@@ -42,7 +42,8 @@
 (define (history-append! conversation event)
   (unless (and (hash? event) (hash-ref event 'type #f))
     (raise-argument-error 'history-append! "event with a type" event))
-  (define stamped (hash-set (json-safe event) 'at (current-seconds)))
+  ;; Millisecond precision: two turns in one second still sort.
+  (define stamped (hash-set (json-safe event) 'at (/ (current-inexact-milliseconds) 1000.0)))
   (define file (history-file conversation))
   (make-directory* (path-only file))
   (with-output-to-file file #:exists 'append
@@ -61,8 +62,13 @@
         (string->jsexpr line))
       '()))
 
-;; Every conversation that has a history, newest first (ties broken by
-;; name so the order is stable within one second).
+;; Every conversation that has a history, newest first. The time is the
+;; last event's own stamp (ties fall back to the file, then to the name
+;; so the order is stable).
+(define (history-last-at conversation)
+  (define events (history-load conversation))
+  (or (and (pair? events) (hash-ref (last events) 'at #f)) +nan.0))
+
 (define (history-entries)
   (define root (current-history-dir))
   (if (directory-exists? root)
@@ -70,7 +76,9 @@
                        #:when (and (directory-exists? (build-path root d))
                                    (file-exists? (history-file (path->string d)))))
               (cons (path->string d)
-                    (file-or-directory-modify-seconds (history-file (path->string d)))))
+                    (let ([at (history-last-at (path->string d))])
+                      (if (real? at) at
+                          (file-or-directory-modify-seconds (history-file (path->string d)))))))
             (lambda (a b)
               (or (> (cdr a) (cdr b))
                   (and (= (cdr a) (cdr b)) (string>? (car a) (car b))))))

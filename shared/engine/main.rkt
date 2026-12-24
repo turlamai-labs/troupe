@@ -12,6 +12,7 @@
          (prefix-in members: "../../troupe/core/members.rkt")
          (only-in "../../troupe/core/chat.rkt" chat-turn! chat-cancel! chat-answer!)
          (only-in "../../troupe/core/history.rkt" history-entries history-summary history-load)
+         (only-in "../../troupe/engines/status.rkt" engine-statuses)
          "../../troupe/core/ops.rkt"
          "updater.rkt")
 
@@ -68,6 +69,12 @@
    (members)
    (hasheq 'ok #t 'members (troupe-members))]
 
+  ;; What the engine page shows: whether each engine can start here and
+  ;; the version it reports.
+  [(POST "api/engines" #:returns GValue)
+   (engines)
+   (hasheq 'ok #t 'engines (engine-statuses))]
+
   [(POST "api/app/set-appearance" #:returns GValue)
    (app-set-appearance [mode GString "system"])
    (apply-shell-appearance mode)]
@@ -92,7 +99,8 @@
       (with-handlers ([exn:fail? (lambda (e) (send 'error (hasheq 'message (exn-message e))))])
         (define result (chat-turn! (member-engine-id agent) conversation text
                                    (lambda (piece) (send 'chunk (hasheq 'text piece)))
-                                   (lambda (question) (send 'question question))))
+                                   (lambda (question) (send 'question question))
+                                   (lambda (tool) (send 'tool tool))))
         (send 'done (hasheq 'stopReason (hash-ref result 'stopReason "end_turn"))))))]
 
   [(POST "api/chat/cancel" #:returns GValue)

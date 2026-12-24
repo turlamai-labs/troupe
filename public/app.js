@@ -444,6 +444,7 @@ function fromEvent(e) {
   var t = function (s) { return { zh: s, en: s }; };
   if (e.type === 'user') return { type: 'user', text: t(e.text) };
   if (e.type === 'agent') return { type: 'agent', text: t(e.text || '') };
+  if (e.type === 'tool') return { type: 'tool', id: e.toolCallId, cmd: e.title || e.kind, state: e.status === 'completed' ? 'done' : e.status === 'failed' ? 'fail' : 'done', ms: '' };
   if (e.type === 'question') {
     var chosen = e.answer === 'refused' ? L('已拒绝', 'refused') : e.answer;
     return { type: 'decision', kind: e.kind === 'edit' || e.kind === 'execute' ? 'confirm' : 'ask', q: t(e.title), detail: e.kind,
@@ -456,7 +457,14 @@ function loadHistory(id) {
   fetch('/api/history', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversation: id }) })
   .then(function (r) { return r.json(); })
   .then(function (j) {
-    threads[id] = (j.events || []).map(fromEvent);
+    threads[id] = (j.events || []).map(fromEvent).reduce(function (acc, it) {
+      // A tool call is stored when it starts and when it ends; the thread shows it once, as it ended.
+      if (it.type === 'tool') {
+        var prior = acc.filter(function (x) { return x.type === 'tool' && x.id === it.id; })[0];
+        if (prior) { prior.state = it.state; return acc; }
+      }
+      acc.push(it); return acc;
+    }, []);
     if (current.chat === id && current.view === 'chat') renderThread();
   });
 }
@@ -497,6 +505,7 @@ function sendLive(text) {
       if (name === 'chunk') { buf += j.text; reply.text = { zh: buf, en: buf }; renderThread(); }
       else if (name === 'done') finishTurn(c);
       else if (name === 'question') askLive(c, j);
+      else if (name === 'tool') toolLive(c, j);
       else if (name === 'error') fail(j.message || 'engine error');
     }
     function pump() {
@@ -511,6 +520,19 @@ function sendLive(text) {
   })
   .catch(function (e) { if (e.name !== 'AbortError') fail(e.message); });
   renderThread(); renderChatHead(); renderRecent();
+}
+// A tool call as the engine reports it: one entry per call, placed before
+// the reply, updated when the call ends.
+function toolLive(c, j) {
+  var items = threads[c.id];
+  var t = items.filter(function (it) { return it.type === 'tool' && it.id === j.toolCallId; })[0];
+  if (!t) {
+    t = { type: 'tool', id: j.toolCallId, cmd: j.title || j.kind, state: 'running', ms: '' };
+    items.splice(Math.max(0, items.length - 1), 0, t);
+  }
+  if (j.status === 'completed') t.state = 'done';
+  else if (j.status === 'failed') t.state = 'fail';
+  renderThread();
 }
 function finishTurn(c) {
   liveAbort = null;
@@ -821,12 +843,19 @@ document.addEventListener('click', function () { if (appHistoryOpen) { appHistor
 // ---- settings ---------------------------------------------------------------------------
 var settingsTab = 'engines';
 var engines = [
-  { id: 'claude', name: 'Claude Code', model: 'Opus · Sonnet', on: false, path: 'claude 未安装' },
-  { id: 'codex', name: 'Codex', model: 'gpt-5', on: false, path: 'codex 未安装' },
-  { id: 'antigravity', name: 'Antigravity CLI', model: 'Gemini 4', on: false, path: 'agy 未安装' },
-  { id: 'zcode', name: 'ZCode', model: 'GLM', on: false, path: 'zcode 未安装' },
-  { id: 'doubao', name: 'Doubao CLI', model: 'Doubao 2.1 Pro', on: true, path: 'doubao 2.40.2 · acp' }
+  { id: 'claude-code', name: 'Claude Code', model: 'Claude', on: false, path: 'claude 未安装' },
+  { id: 'codex', name: 'Codex', model: 'GPT', on: false, path: 'codex 未安装' },
+  { id: 'antigravity', name: 'Antigravity CLI', model: 'Gemini', on: false, path: 'agy 未安装' },
+  { id: 'zcode', name: 'ZCode', model: 'GLM', on: false, path: 'ZCode 未安装' },
+  { id: 'doubao', name: 'Doubao CLI', model: 'Doubao', on: true, path: 'acp' }
 ];
+// Inside the shell the page shows what the Core found on this computer
+// (POST /api/engines); the fixtures above only serve the file:// preview.
+var liveEngines = null;
+if (live) fetch('/api/engines', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
+  liveEngines = {}; (j.engines || []).forEach(function (e) { liveEngines[e.id] = e; });
+  if (current.view === 'settings' && settingsTab === 'engines') renderSettings();
+}).catch(function () {});
 var connectors = [
   { name: 'GitHub', d: { zh: '3 个智能体在用', en: 'Used by 3 agents' }, on: true },
   { name: { zh: '飞书', en: 'Lark' }, d: { zh: '助理在用', en: 'Used by the Assistant' }, on: true },
@@ -849,11 +878,19 @@ function renderSettings() {
     var s = section(L('引擎', 'Engines'), L('智能体思考用的工具。登录一次，所有智能体共用；也可以直接用这台电脑上已经登录的命令行工具。', 'The tools agents think with. Sign in once and every agent shares it, or reuse a CLI that is already signed in on this computer.'));
     var card = h('div', 'card'); card.style.padding = '0 16px';
     engines.forEach(function (e) {
-      var control;
-      if (e.on) control = pill('idle', L('已登录', 'Signed in'));
-      else { control = h('button', 'sm', L('登录', 'Sign in')); control.addEventListener('click', function () { e.on = true; setStatus(L(e.name + '：已登录（原型）', e.name + ': signed in (prototype)')); renderSettings(); }); }
-      var r = setting(typeof e.name === 'string' ? e.name : S(e.name), e.model + ' · ' + e.path, control);
-      card.appendChild(r);
+      var control, desc;
+      var real = liveEngines && liveEngines[e.id];
+      if (real) {
+        // What the Core found: installed means the launch command exists here.
+        if (real.installed) { control = pill('idle', real.version ? L('已安装 · ', 'Installed · ') + real.version : L('已安装', 'Installed')); }
+        else { control = pill('offline', L('未安装', 'Not installed')); }
+        desc = (real.protocol === 'acp' ? 'ACP' : 'headless') + (real.installed && real.command ? ' · ' + real.command : (real.note ? ' · ' + real.note : ''));
+      } else {
+        if (e.on) control = pill('idle', L('已登录', 'Signed in'));
+        else { control = h('button', 'sm', L('登录', 'Sign in')); control.addEventListener('click', function () { e.on = true; setStatus(L(e.name + '：已登录（原型）', e.name + ': signed in (prototype)')); renderSettings(); }); }
+        desc = e.model + ' · ' + e.path;
+      }
+      card.appendChild(setting(e.name, desc, control));
     });
     s.appendChild(card); body.appendChild(s);
   } else if (settingsTab === 'connectors') {

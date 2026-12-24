@@ -17,7 +17,9 @@
          racket/string
          "history.rkt"
          "../engines/acp.rkt"
-         "../engines/registry.rkt")
+         "../engines/headless.rkt"
+         "../engines/registry.rkt"
+         "../engines/zcode.rkt")
 
 ;; Where engines work: one directory per conversation, created on first
 ;; use. Tests and the CLI can move it elsewhere.
@@ -33,7 +35,20 @@
 ;; Keyed by identity: the conn's mutable fields change during a turn,
 ;; which would move it under an equal?-based hash.
 (define sinks (make-hasheq))
+(define tool-sinks (make-hasheq))      ; conn -> procedure receiving tool calls
 (define question-sinks (make-hasheq)) ; conn -> procedure receiving this turn's questions
+
+;; A tool call of the engine: kept in the history as it starts and as
+;; it ends, and handed to the interface live. The id lets both the
+;; history and the page tell one call from the next.
+(define (tool-event! conversation u on-tool)
+  (define event (hash 'type "tool"
+                      'toolCallId (hash-ref u 'toolCallId "")
+                      'title (hash-ref u 'title "")
+                      'kind (hash-ref u 'kind "other")
+                      'status (hash-ref u 'status "")))
+  (history-append! conversation event)
+  (when on-tool (on-tool event)))
 
 ;; Permission requests from the engine. Reading is allowed without
 ;; asking; editing and executing go to the owner as a question during the
@@ -90,20 +105,34 @@
 (define (open-session! engine-id conversation)
   (define key (cons engine-id conversation))
   (define existing (hash-ref sessions key #f))
-  (if (and existing (acp-conn-alive? (car existing)))
-      existing
-      (let* ([e (engine-by-id engine-id)]
-             [cmd (and e ((current-launcher) engine-id))])
-        (unless cmd (raise (engine-unavailable engine-id)))
-        (define c
-          (acp-open cmd
-                    #:on-permission (lambda (params) (permission-choice c conversation params))
-                    #:on-update (lambda (params)
-                                  (define sink (hash-ref sinks c #f))
-                                  (when sink
-                                    (define u (hash-ref params 'update (hasheq)))
-                                    (when (equal? (hash-ref u 'sessionUpdate #f) "agent_message_chunk")
-                                      (sink (hash-ref (hash-ref u 'content (hasheq)) 'text "")))))))
+  (cond
+    [(and existing (eq? (car existing) 'headless)) existing]
+    [(and existing (acp-conn-alive? (car existing))) existing]
+    [else
+     (define e (engine-by-id engine-id))
+     (define cmd (and e ((current-launcher) engine-id)))
+     (unless cmd (raise (engine-unavailable engine-id)))
+     (if (equal? (engine-protocol e) "headless")
+         ;; A headless engine has no live process between turns; the
+         ;; session it resumes is the id of its first reply.
+         (let ([entry (list 'headless #f)]) (hash-set! sessions key entry) entry)
+         (open-acp-session! e cmd conversation))]))
+
+(define (open-acp-session! e cmd conversation)
+  (define key (cons (engine-id e) conversation))
+  (define c
+    (acp-open cmd
+              #:on-permission (lambda (params) (permission-choice c conversation params))
+              #:on-update (lambda (params)
+                            (define u (hash-ref params 'update (hasheq)))
+                            (define kind (hash-ref u 'sessionUpdate #f))
+                            (cond
+                              [(equal? kind "agent_message_chunk")
+                               (define sink (hash-ref sinks c #f))
+                               (when sink (sink (hash-ref (hash-ref u 'content (hasheq)) 'text "")))]
+                              [(member kind '("tool_call" "tool_call_update"))
+                               (define tools (hash-ref tool-sinks c #f))
+                               (when tools (tools u))]))))
         (with-handlers ([exn:fail? (lambda (err)
                                      (acp-close c)
                                      (raise (if (acp-not-installed? err)
@@ -114,35 +143,49 @@
           (acp-initialize! c)
           (define entry (list c (acp-new-session c (conversation-dir conversation))))
           (hash-set! sessions key entry)
-          entry))))
+          entry))
 
 ;; Runs one turn to its end. on-chunk receives each piece of the reply
 ;; as it arrives; on-question receives a permission question the engine
 ;; asks meanwhile (answered with chat-answer!, refused when no handler
 ;; is given). The result is the engine's final value (stopReason).
-(define (chat-turn! engine-id conversation text on-chunk [on-question #f])
+(define (chat-turn! engine-id conversation text on-chunk [on-question #f] [on-tool #f])
   (unless (non-empty-string? (string-trim text))
     (raise-argument-error 'chat-turn! "non-empty text" text))
   (define entry (open-session! engine-id conversation))
-  (define c (car entry))
+  (define headless? (eq? (car entry) 'headless))
+  (define c (and (not headless?) (car entry)))
   (define sid (cadr entry))
   ;; The turn is written to the conversation's history as it happens:
   ;; the question first, the reply when the turn ends.
   (history-append! conversation (hash 'type "user" 'text text 'engine engine-id))
   (define reply "")
-  (hash-set! sinks c (lambda (piece) (set! reply (string-append reply piece)) (on-chunk piece)))
-  (hash-set! question-sinks c on-question)
+  (when c (hash-set! sinks c (lambda (piece) (set! reply (string-append reply piece)) (on-chunk piece))))
+  (when c (hash-set! question-sinks c on-question))
+  (when c (hash-set! tool-sinks c (lambda (u) (tool-event! conversation u on-tool))))
   (hash-set! running conversation entry)
   (with-handlers ([exn:fail? (lambda (err)
-                               (hash-remove! sinks c)
-                               (hash-remove! question-sinks c)
+                               (when c (hash-remove! sinks c))
+                               (when c (hash-remove! question-sinks c))
+                               (when c (hash-remove! tool-sinks c))
                                (hash-remove! running conversation)
                                (history-append! conversation (hash 'type "error" 'text (exn-message err)))
                                (raise err))])
-    (define result (acp-prompt c sid text 0))
+    (define result
+      (if headless?
+          ;; One process, one reply: the reply is whole when it arrives.
+          (let ([cmd ((current-launcher) engine-id)])
+            (unless cmd (raise (engine-unavailable engine-id)))
+            (define r (headless-turn! cmd text (conversation-dir conversation) sid (zcode-mode) (zcode-env) conversation))
+            (hash-set! sessions (cons engine-id conversation) (list 'headless (hash-ref r 'sessionId sid)))
+            (set! reply (hash-ref r 'text ""))
+            (on-chunk reply)
+            r)
+          (acp-prompt c sid text 0)))
     (history-append! conversation (hash 'type "agent" 'text reply 'stopReason (hash-ref result 'stopReason "")))
-    (hash-remove! sinks c)
-    (hash-remove! question-sinks c)
+    (when c (hash-remove! sinks c))
+    (when c (hash-remove! question-sinks c))
+    (when c (hash-remove! tool-sinks c))
     (hash-remove! running conversation)
     result))
 
@@ -159,5 +202,7 @@
 (define (chat-cancel! conversation)
   (define entry (hash-ref running conversation #f))
   (and entry
-       (acp-conn-alive? (car entry))
-       (begin (acp-cancel! (car entry) (cadr entry)) #t)))
+       (if (eq? (car entry) 'headless)
+           (headless-cancel! conversation)
+           (and (acp-conn-alive? (car entry))
+                (begin (acp-cancel! (car entry) (cadr entry)) #t)))))
