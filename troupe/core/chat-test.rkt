@@ -36,6 +36,16 @@
   (check-exn #rx"还不能运行" (lambda () (chat-turn! "no-such-engine" "c1" "ping" void)))
 
   (check-false (chat-cancel! "nothing-running"))
-  (check-exn exn:fail? (lambda () (chat-turn! "doubao" "c1" "   " void)) "empty text is refused"))
+  (check-exn exn:fail? (lambda () (chat-turn! "doubao" "c1" "   " void)) "empty text is refused")
+
+  ;; The engine asks before running a tool: the question reaches the
+  ;; owner during the turn and the answer goes back to the engine.
+  (define asked null)
+  (define asked-result
+    (chat-turn! "doubao" "c2" "run it" void
+                (lambda (q) (set! asked (list q)) (chat-answer! "c2" "allow"))))
+  (check-equal? (hash-ref (car asked) 'title) "run make")
+  (check-equal? (map (lambda (o) (hash-ref o 'optionId)) (hash-ref (car asked) 'options)) '("allow" "deny"))
+  (check-equal? (hash-ref asked-result 'outcome) "allow"))
 
 (delete-directory/files work)

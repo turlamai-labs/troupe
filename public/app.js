@@ -342,7 +342,7 @@ function elDecision(it) {
     it.options.forEach(function (o, i) {
       var label = typeof o === 'string' ? o : S(o.t);
       var b = h('button', i === 0 ? 'primary' : '', label);
-      b.addEventListener('click', function () { answer(d, it, label); });
+      b.addEventListener('click', function () { answer(d, it, label, typeof o === 'string' ? null : o.v); });
       opts.appendChild(b);
     });
     d.appendChild(opts);
@@ -359,8 +359,10 @@ function elDecision(it) {
   }
   return d;
 }
-function answer(node, it, label) {
+function answer(node, it, label, value) {
   it.answered = label;
+  // A live engine question is answered through the Core.
+  if (it.onAnswer && value) it.onAnswer(value);
   var fresh = elDecision(it); node.replaceWith(fresh);
   var c = convById(current.chat); c.state = 'idle';
   setStatus(L('已回答：', 'Answered: ') + label);
@@ -441,6 +443,7 @@ function sendLive(text) {
       var j = JSON.parse(data);
       if (name === 'chunk') { buf += j.text; reply.text = { zh: buf, en: buf }; renderThread(); }
       else if (name === 'done') finishTurn(c);
+      else if (name === 'question') askLive(c, j);
       else if (name === 'error') fail(j.message || 'engine error');
     }
     function pump() {
@@ -460,6 +463,18 @@ function finishTurn(c) {
   liveAbort = null;
   convState[c.id] = 'idle'; c.state = 'idle';
   renderThread(); renderChatHead(); renderRecent();
+}
+// The engine asks before editing or running something: a confirmation
+// card in the thread, answered with the option the owner picks.
+function askLive(c, j) {
+  var detail = j.kind === 'edit' ? L('修改文件', 'Edit files') : j.kind === 'execute' ? L('运行命令', 'Run a command') : j.kind;
+  threads[c.id].push({ type: 'decision', kind: 'confirm', q: { zh: j.title, en: j.title }, detail: detail,
+    options: j.options.map(function (o) { return { t: { zh: o.name, en: o.name }, v: o.optionId }; }),
+    onAnswer: function (v) {
+      fetch('/api/chat/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversation: c.id, optionId: v }) });
+    } });
+  renderThread();
 }
 var timers = [];
 function send(text) {

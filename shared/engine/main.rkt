@@ -10,7 +10,7 @@
          glaze/types
          (prefix-in core: "../../troupe/core/version.rkt")
          (prefix-in members: "../../troupe/core/members.rkt")
-         (only-in "../../troupe/core/chat.rkt" chat-turn! chat-cancel!)
+         (only-in "../../troupe/core/chat.rkt" chat-turn! chat-cancel! chat-answer!)
          "../../troupe/core/ops.rkt"
          "updater.rkt")
 
@@ -90,9 +90,14 @@
     (lambda (send)
       (with-handlers ([exn:fail? (lambda (e) (send 'error (hasheq 'message (exn-message e))))])
         (define result (chat-turn! (member-engine-id agent) conversation text
-                                   (lambda (piece) (send 'chunk (hasheq 'text piece)))))
+                                   (lambda (piece) (send 'chunk (hasheq 'text piece)))
+                                   (lambda (question) (send 'question question))))
         (send 'done (hasheq 'stopReason (hash-ref result 'stopReason "end_turn"))))))]
 
   [(POST "api/chat/cancel" #:returns GValue)
    (chat-cancel [conversation GString])
-   (hasheq 'ok #t 'cancelled (and (chat-cancel! conversation) #t))])
+   (hasheq 'ok #t 'cancelled (and (chat-cancel! conversation) #t))]
+
+  [(POST "api/chat/answer" #:returns GValue)
+   (chat-answer [conversation GString] [optionId GString])
+   (hasheq 'ok #t 'answered (and (chat-answer! conversation optionId) #t))])

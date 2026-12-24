@@ -56,6 +56,12 @@ member now runs on Doubao CLI, the engine verified on this machine; the
 other engines are listed in `troupe/engines/registry.rkt` with their
 launch command marked unverified until `scripts/acp-smoke.rkt` passes. The
 file:// preview without the shell keeps the fixture turn.
+Permissions: when the engine asks before a tool call, reads are allowed
+without asking and edits or commands become a confirmation card in the
+thread (`question` event on `POST /api/chat`, answered through
+`POST /api/chat/answer`; an unanswered question is refused after ten
+minutes). The idea of a tool policy comes from Octopus; the card in the
+conversation is Troupe's own.
 Engines: the adapter layer speaks ACP (JSON-RPC over the engine's stdio).
 One client, `troupe/engines/acp.rkt`, serves every engine that speaks it, so
 an engine is a launch command. It is tested against a stand-in engine

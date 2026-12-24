@@ -7,10 +7,13 @@
 
 (provide chat-turn!
          chat-cancel!
+         chat-answer!
          current-workspace
-         current-launcher)
+         current-launcher
+         current-question-timeout)
 
-(require racket/file
+(require racket/async-channel
+         racket/file
          racket/string
          "../engines/acp.rkt"
          "../engines/registry.rkt")
@@ -28,7 +31,43 @@
 (define running (make-hash))        ; conversation -> (list conn session-id)
 ;; Keyed by identity: the conn's mutable fields change during a turn,
 ;; which would move it under an equal?-based hash.
-(define sinks (make-hasheq))          ; conn -> procedure receiving this turn's chunks
+(define sinks (make-hasheq))
+(define question-sinks (make-hasheq)) ; conn -> procedure receiving this turn's questions
+
+;; Permission requests from the engine. Reading is allowed without
+;; asking; editing and executing go to the owner as a question during the
+;; turn. A question nobody answers in time is refused.
+(define current-question-timeout (make-parameter 600))
+(define questions (make-hash))       ; conversation -> (list id channel)
+(define question-seq 0)
+
+(define (first-option options kinds)
+  (for/first ([o (in-list options)]
+              #:when (member (hash-ref o 'kind #f) kinds))
+    (hash-ref o 'optionId #f)))
+
+(define (ask-owner! conversation params on-question)
+  (define options (hash-ref params 'options '()))
+  (define tool (hash-ref params 'toolCall (hasheq)))
+  (define ch (make-async-channel))
+  (define id (number->string (begin0 question-seq (set! question-seq (add1 question-seq)))))
+  (hash-set! questions conversation (list id ch))
+  (on-question (hasheq 'id id
+                       'title (hash-ref tool 'title (hash-ref tool 'toolCallId ""))
+                       'kind (hash-ref tool 'kind "other")
+                       'options (for/list ([o (in-list options)])
+                                  (hasheq 'optionId (hash-ref o 'optionId "")
+                                          'name (hash-ref o 'name "")
+                                          'kind (hash-ref o 'kind "other")))))
+  (define answer (sync/timeout (current-question-timeout) ch))
+  (hash-remove! questions conversation)
+  (or answer (first-option options '("reject_once" "reject_always"))))
+
+(define (permission-choice c conversation params)
+  (if (equal? (hash-ref (hash-ref params 'toolCall (hasheq)) 'kind #f) "read")
+      (first-option (hash-ref params 'options '()) '("allow_once" "allow_always"))
+      (let ([ask (hash-ref question-sinks c #f)])
+        (if ask (ask-owner! conversation params ask) #f))))          ; conn -> procedure receiving this turn's chunks
 
 (define (conversation-dir conversation)
   (define dir (build-path (current-workspace) conversation))
@@ -52,6 +91,7 @@
         (unless cmd (raise (engine-unavailable engine-id)))
         (define c
           (acp-open cmd
+                    #:on-permission (lambda (params) (permission-choice c conversation params))
                     #:on-update (lambda (params)
                                   (define sink (hash-ref sinks c #f))
                                   (when sink
@@ -71,23 +111,36 @@
           entry))))
 
 ;; Runs one turn to its end. on-chunk receives each piece of the reply
-;; as it arrives; the result is the engine's final value (stopReason).
-(define (chat-turn! engine-id conversation text on-chunk)
+;; as it arrives; on-question receives a permission question the engine
+;; asks meanwhile (answered with chat-answer!, refused when no handler
+;; is given). The result is the engine's final value (stopReason).
+(define (chat-turn! engine-id conversation text on-chunk [on-question #f])
   (unless (non-empty-string? (string-trim text))
     (raise-argument-error 'chat-turn! "non-empty text" text))
   (define entry (open-session! engine-id conversation))
   (define c (car entry))
   (define sid (cadr entry))
   (hash-set! sinks c on-chunk)
+  (hash-set! question-sinks c on-question)
   (hash-set! running conversation entry)
   (with-handlers ([exn:fail? (lambda (err)
                                (hash-remove! sinks c)
+                               (hash-remove! question-sinks c)
                                (hash-remove! running conversation)
                                (raise err))])
     (define result (acp-prompt c sid text 0))
     (hash-remove! sinks c)
+    (hash-remove! question-sinks c)
     (hash-remove! running conversation)
     result))
+
+;; Answers the engine's open question in a conversation with an option
+;; id from the question. Answers #f when nothing is being asked.
+(define (chat-answer! conversation option-id)
+  (define q (hash-ref questions conversation #f))
+  ;; An async channel: the answer may arrive from inside the question
+  ;; callback, before the question starts waiting for it.
+  (and q (begin (async-channel-put (cadr q) option-id) #t)))
 
 ;; Stops the turn running in a conversation, if any. Answers #f when
 ;; nothing was running.
