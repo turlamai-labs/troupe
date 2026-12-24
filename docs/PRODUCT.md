@@ -45,7 +45,7 @@ Troupe 是一组常驻的 AI 智能体：你不在的时候它们按日程和后
 - **服务端用 Racket**：HTTP 加 WebSocket。评估过 Loom，它还是开发预览，第一版先用 `web-server` 加家族的 websocket、server-sent-events 库，等 Loom 稳定后再评估。
 - **界面不引入框架**：原生 HTML/CSS/JS，没有 React、npm、构建链。
 - **存储用 SQLite**：单文件，好备份、好迁移。
-- **agent 引擎**：对接 Claude Code、Codex、Antigravity CLI 这些命令行工具，另外用家族 `switchboard` 做一个内置引擎，用户自带 API key。
+- **agent 引擎**：第一版对接 Claude Code、Codex、Antigravity CLI、Gemini CLI、ZCode、Doubao CLI。用家族 `switchboard` 做一个自带 API key 的内置引擎，不进第一版，放到后面。
 - **更新链路**：Ed25519 签名的更新清单，密钥在仓库 secret 和家族密钥库里，公钥嵌在客户端。
 
 ## 权限与信任边界

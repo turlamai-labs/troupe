@@ -58,6 +58,7 @@ racket verify.rkt            # native UI acceptance, needs a display
 | Every app change is a version the owner can go back to | no version history | an agent can break a working app; going back is cheap to build |
 | Built-in features are screens, not apps | Artifacts, AgentBoard, Usage and Monitor are apps | a missing built-in app must not be able to break the first launch |
 | The owner confirms an action that cannot be taken back | no confirmation step | agents run unattended on schedules; nobody is there to answer the engine's own prompt |
+| Engines also include Gemini CLI, ZCode and Doubao CLI | Claude Code, Codex, Antigravity CLI | the three strongest first, plus the CLIs the owner uses daily; more engines follow one at a time |
 
 ## Current decision and release
 

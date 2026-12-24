@@ -6,7 +6,7 @@ A self-hosted team of long-lived AI agents that keep working while you are away.
 
 - **Schedules.** Schedules and background tasks keep running without a browser; the result lands in the conversation.
 - **Apps.** Ask an agent for a small web tool, open it inside Troupe and ask for changes; every change is a version you can go back to.
-- **Bring your own engine.** Drive Claude Code, Codex or Antigravity CLI, or use the built-in engine with your own API key.
+- **Bring your own engine.** Drive Claude Code, Codex, Antigravity CLI, Gemini CLI, ZCode and Doubao CLI, or reuse a CLI that is already signed in on your machine.
 - **One Core, many entry points.** The desktop app, the browser, `troupe-cli` and MCP all call the same Racket Core.
 
 **Status:** project skeleton. The design contract and interactive prototype cover the core screens; the Core, the CLI adapter and the signed release pipeline are in place. The self-hosted service, conversations and schedules land in the next slices.

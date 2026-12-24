@@ -43,7 +43,7 @@ var agents = [
     instructions: { zh: '收到评审请求后只读代码并运行测试，不修改文件；结论写成通过、不通过或需要人决定，并说明依据。', en: 'On a review request read the code and run the tests without changing files; conclude with pass, fail or needs a human, and say why.' },
     
     skills: ['raco-test', 'gh'], conns: ['GitHub'], memory: '~/.local/share/troupe/reviewer/memory' },
-  { id: 'scout', name: 'Scout', initial: 'C', engine: '内置引擎', model: 'DeepSeek', state: 'idle',
+  { id: 'scout', name: 'Scout', initial: 'C', engine: 'ZCode', model: 'GLM', state: 'idle',
     role: { zh: '调研：依赖、资料、对比', en: 'Research: dependencies, sources, comparisons' },
     instructions: { zh: '查资料先找一手来源，结论附链接；找不到可靠来源就直说，不猜。', en: 'Look for primary sources first and attach links; when none is reliable say so instead of guessing.' },
     
@@ -671,7 +671,9 @@ var engines = [
   { id: 'claude', name: 'Claude Code', model: 'Opus · Sonnet', on: true, path: 'claude 2.1.4 · /usr/local/bin/claude' },
   { id: 'codex', name: 'Codex', model: 'gpt-5', on: false, path: 'codex 未安装' },
   { id: 'antigravity', name: 'Antigravity CLI', model: 'Gemini 4', on: false, path: 'agy 未安装' },
-  { id: 'builtin', name: { zh: '内置引擎', en: 'Built-in engine' }, model: L('自带你的 API key', 'bring your own API key'), on: true, path: 'DeepSeek · key 已设置' }
+  { id: 'gemini', name: 'Gemini CLI', model: 'Gemini', on: false, path: 'gemini 未安装' },
+  { id: 'zcode', name: 'ZCode', model: 'GLM', on: false, path: 'zcode 未安装' },
+  { id: 'doubao', name: 'Doubao CLI', model: 'Doubao', on: false, path: 'doubao 未登录' }
 ];
 var connectors = [
   { name: 'GitHub', d: { zh: '3 个智能体在用', en: 'Used by 3 agents' }, on: true },
@@ -686,7 +688,7 @@ function renderSettings() {
   function setting(label, desc, control) { var r = h('div', 'setting'); var t = h('span', 'txt'); t.appendChild(h('div', 'l', label)); if (desc) t.appendChild(h('div', 'd', desc)); r.appendChild(t); if (control) r.appendChild(control); return r; }
   function toggle(on, onChange) { var l = h('label', 'switch'); var i = document.createElement('input'); i.type = 'checkbox'; i.checked = !!on; i.addEventListener('change', function () { onChange(i.checked); }); l.appendChild(i); return l; }
   if (settingsTab === 'engines') {
-    var s = section(L('引擎', 'Engines'), L('智能体思考用的工具。登录一次，所有智能体共用；也可以用内置引擎和你自己的 API key。', 'The tools agents think with. Sign in once and every Agent shares it, or use the built-in engine with your own API key.'));
+    var s = section(L('引擎', 'Engines'), L('智能体思考用的工具。登录一次，所有智能体共用；也可以直接用这台电脑上已经登录的命令行工具。', 'The tools agents think with. Sign in once and every agent shares it, or reuse a CLI that is already signed in on this computer.'));
     var card = h('div', 'card'); card.style.padding = '0 16px';
     engines.forEach(function (e) {
       var control;
