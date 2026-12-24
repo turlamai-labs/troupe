@@ -670,7 +670,7 @@ var settingsTab = 'engines';
 var engines = [
   { id: 'claude', name: 'Claude Code', model: 'Opus · Sonnet', on: true, path: 'claude 2.1.4 · /usr/local/bin/claude' },
   { id: 'codex', name: 'Codex', model: 'gpt-5', on: false, path: 'codex 未安装' },
-  { id: 'gemini', name: 'Gemini CLI', model: 'Gemini 3', on: false, path: 'gemini 未安装' },
+  { id: 'antigravity', name: 'Antigravity CLI', model: 'Gemini 4', on: false, path: 'agy 未安装' },
   { id: 'builtin', name: { zh: '内置引擎', en: 'Built-in engine' }, model: L('自带你的 API key', 'bring your own API key'), on: true, path: 'DeepSeek · key 已设置' }
 ];
 var connectors = [

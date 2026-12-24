@@ -17,7 +17,7 @@
                  │                                   │
               SQLite                           引擎适配层
                                            （Claude Code / Codex /
-                                            Gemini CLI / 内置 switchboard）
+                                            Antigravity CLI / 内置 switchboard）
 ```
 
 ## Core
@@ -41,7 +41,7 @@
 
 ## 引擎适配层
 
-每个引擎实现同一组操作：开始一轮、流式返回文本和工具调用、提问、等待确认、结束。Claude Code、Codex、Gemini CLI 通过命令行驱动；内置引擎通过 `switchboard` 直接调用模型接口。智能体不知道自己用的是哪个引擎。
+每个引擎实现同一组操作：开始一轮、流式返回文本和工具调用、提问、等待确认、结束。Claude Code、Codex、Antigravity CLI 通过命令行驱动；内置引擎通过 `switchboard` 直接调用模型接口。智能体不知道自己用的是哪个引擎。
 
 ## 手机原生应用（Rivet 伴随端）
 
