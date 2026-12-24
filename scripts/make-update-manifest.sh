@@ -50,7 +50,7 @@ fi
 [[ -f "$KEY" ]] || {
   echo "error: missing signing key $KEY (see scripts/update-keys.sh)" >&2; exit 1; }
 
-BASE_URL="${RELEASE_ASSET_BASE_URL:-https://github.com/turlamai/troupe/releases/download/$TAG}"
+BASE_URL="${RELEASE_ASSET_BASE_URL:-https://github.com/turlamai-labs/troupe/releases/download/$TAG}"
 KEY_ID="troupe-2026-12"
 
 SCRIPT="$(mktemp "${TMPDIR:-/tmp}/Troupe-manifest-XXXXXX.rkt")"
