@@ -32,33 +32,26 @@ function tag(text, mono) { return h('span', 'tag' + (mono ? ' mono' : ''), text)
 function setStatus(text) { $('statusBar').textContent = text; }
 
 // ---- fixtures ----------------------------------------------------------------
-var CAPS = {
-  bg: { zh: '后台任务', en: 'Background tasks' }, schedule: { zh: '定时运行', en: 'Schedules' },
-  'ask-agent': { zh: '请其他智能体帮忙', en: 'Ask other agents' }, 'ask-you': { zh: '向你提问', en: 'Ask you' },
-  artifacts: { zh: '产出文件', en: 'Artifacts' }, apps: { zh: '做网页应用', en: 'Build apps' },
-  skills: { zh: '自己写技能', en: 'Write its own skills' }, 'make-agent': { zh: '新建智能体', en: 'Create agents' },
-  act: { zh: '代你操作', en: 'Act for you' }
-};
 var agents = [
   { id: 'assistant', name: { zh: '助理', en: 'Assistant' }, initial: '助', builtIn: true, engine: 'Claude Code', model: 'Opus', state: 'needs',
     role: { zh: '运营：日程、日报、发布', en: 'Operations: schedules, digests, releases' },
     instructions: { zh: '你负责日常运转：每个工作日早上整理前一天的进展；发布前检查测试结果，切换流量前必须等用户确认。文件统一放在 notes/ 目录。', en: 'You keep things running: every weekday morning compile the previous day\'s progress; before a release check the test results and always wait for the user to confirm before switching traffic. Files go under notes/.' },
-    caps: { bg: true, schedule: true, 'ask-agent': true, 'ask-you': true, artifacts: true, apps: true, skills: true, 'make-agent': false, act: false },
+    
     skills: ['gh', 'git', 'daily-digest'], conns: ['GitHub', '飞书'], memory: '~/.local/share/troupe/assistant/memory' },
   { id: 'reviewer', name: 'Reviewer', initial: 'R', engine: 'Claude Code', model: 'Sonnet', state: 'working',
     role: { zh: '代码评审与测试', en: 'Code review and tests' },
     instructions: { zh: '收到评审请求后只读代码并运行测试，不修改文件；结论写成通过、不通过或需要人决定，并说明依据。', en: 'On a review request read the code and run the tests without changing files; conclude with pass, fail or needs a human, and say why.' },
-    caps: { bg: true, schedule: false, 'ask-agent': false, 'ask-you': false, artifacts: true, apps: false, skills: false, 'make-agent': false, act: false },
+    
     skills: ['raco-test', 'gh'], conns: ['GitHub'], memory: '~/.local/share/troupe/reviewer/memory' },
   { id: 'scout', name: 'Scout', initial: 'C', engine: '内置引擎', model: 'DeepSeek', state: 'idle',
     role: { zh: '调研：依赖、资料、对比', en: 'Research: dependencies, sources, comparisons' },
     instructions: { zh: '查资料先找一手来源，结论附链接；找不到可靠来源就直说，不猜。', en: 'Look for primary sources first and attach links; when none is reliable say so instead of guessing.' },
-    caps: { bg: false, schedule: true, 'ask-agent': false, 'ask-you': true, artifacts: true, apps: false, skills: true, 'make-agent': false, act: false },
+    
     skills: ['web-search', 'deps'], conns: [], memory: '~/.local/share/troupe/scout/memory' },
   { id: 'writer', name: 'Writer', initial: 'W', engine: 'Codex', model: '—', state: 'offline',
     role: { zh: '文案与发布', en: 'Copy and publishing' },
     instructions: { zh: '把文档改写给外部读者看；发布前给用户看一遍。', en: 'Rewrite documents for outside readers; show the user before publishing.' },
-    caps: { bg: false, schedule: false, 'ask-agent': false, 'ask-you': true, artifacts: true, apps: true, skills: false, 'make-agent': false, act: false },
+    
     skills: [], conns: [], memory: '~/.local/share/troupe/writer/memory' }
 ];
 function agentById(id) { return agents.filter(function (a) { return a.id === id; })[0]; }
@@ -480,18 +473,6 @@ function renderAgents() {
   var p = $('mPill'); p.className = 'pill ' + (a.state === 'needs' ? 'needs' : a.state === 'working' ? 'working' : a.state === 'offline' ? 'offline' : 'idle'); p.textContent = agentLabel(a);
   $('mEngineSub').textContent = L('引擎：', 'Engine: ') + a.engine + (a.model !== '—' ? ' · ' + L('模型 ', 'model ') + a.model : '') + (a.state === 'offline' ? ' · ' + L('未登录', 'not signed in') : '');
   $('mInstructions').textContent = S(a.instructions);
-  var caps = $('mCaps'); caps.textContent = '';
-  Object.keys(CAPS).forEach(function (k) {
-    var row = h('div', 'setting');
-    var txt = h('span', 'txt'); txt.appendChild(h('div', 'l', CAPS[k][lang === 'zh' ? 'zh' : 'en']));
-    var d = { act: L('允许它在界面里替你操作（登录和密钥除外）。建议只给长期信任的智能体打开。', 'Lets it act in the app on your behalf (sign-in and secrets excepted). Only for Agents you trust.'), apps: L('智能体可以为你制作网页应用，做好后直接在 Troupe 里打开。', 'The agent can build web apps for you that open right inside Troupe.'), 'make-agent': L('智能体可以自己新建智能体。', 'The agent can create further Agents.') }[k];
-    if (d) txt.appendChild(h('div', 'd', d));
-    row.appendChild(txt);
-    var sw = h('label', 'switch'); var inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = a.caps[k]; inp.setAttribute('aria-label', CAPS[k].en);
-    inp.addEventListener('change', function () { a.caps[k] = inp.checked; setStatus(L(S(a.name) + ' 的「' + CAPS[k].zh + '」已' + (inp.checked ? '打开' : '关闭'), S(a.name) + ': ' + CAPS[k].en + (inp.checked ? ' on' : ' off'))); });
-    sw.appendChild(inp); sw.appendChild(h('span', null, inp.checked ? L('开', 'On') : L('关', 'Off')));
-    row.appendChild(sw); caps.appendChild(row);
-  });
   var sk = $('mSkills'); sk.textContent = '';
   (a.skills.length ? a.skills : []).forEach(function (s) { sk.appendChild(tag(s, true)); });
   if (!a.skills.length) sk.appendChild(h('span', null, L('没有技能', 'No skills'))).style.color = 'var(--muted)';
@@ -580,7 +561,7 @@ function renderAppsList() {
   $('appDraft').hidden = !appDraft;
   if (appDraft) {
     var sel = $('draftOwner'); sel.textContent = '';
-    agents.filter(function (a) { return a.caps.apps; }).forEach(function (a) {
+    agents.forEach(function (a) {
       var o = document.createElement('option'); o.value = a.id; o.textContent = S(a.name); sel.appendChild(o);
     });
     if (!sel.value) sel.appendChild(new Option(L('没有能做应用的智能体', 'No agent can build apps'), ''));

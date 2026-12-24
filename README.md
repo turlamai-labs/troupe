@@ -2,7 +2,7 @@
 
 A self-hosted team of long-lived AI agents that keep working while you are away. Agents run on schedules and background tasks, hand work to each other, and come to you only when a decision is needed. Your data stays on your own machine or server.
 
-- **Agents, not chat windows.** Each agent has a role, capabilities you switch on or off, skills and connectors.
+- **Agents, not chat windows.** Each agent has a role, skills and connectors.
 
 - **Schedules.** Schedules and background tasks keep running without a browser; the result lands in the conversation.
 - **Files.** See which files an agent is changing so agents do not overwrite each other.

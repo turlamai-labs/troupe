@@ -26,6 +26,10 @@ Naming: the screens use plain names. Conversations, Agents, Schedules (its own
 screen, with background tasks), Files, Apps and Settings. The built-in agent
 is Assistant.
 
+Agents no longer carry per-agent capability switches: file and command
+permissions follow the engine's own settings, and Troupe asks the owner
+before an action that cannot be taken back.
+
 The separate Needs you screen is gone. A question or a confirmation is
 answered in the conversation, and Conversations shows how many wait for the
 owner.
