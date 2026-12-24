@@ -15,7 +15,7 @@
           │  操作表：每条用例 = 名 + 输入 + 输出 + 权限        │
           └──────────────────────────────────────────────┘
                  │                                   │
-              SQLite                           AI 工具的驱动
+              SQLite                           引擎适配层
                                            （Claude Code / Codex /
                                             Antigravity CLI / ZCode / Doubao CLI）
 ```
@@ -24,7 +24,7 @@
 
 - 位置：`troupe/core/`。不依赖 WebView、HTTP、WebSocket 或任何操作系统接口。
 - 操作表：`troupe/core/ops.rkt`。每条用例是一条记录（名字、输入结构、输出结构、所需权限、处理函数）。CLI、MCP、HTTP 路由、界面都只是它的适配层。
-- 权限：读文件、改文件、运行命令的权限由 AI 工具自己的设置管（Claude Code、Codex 等各自有权限配置），Troupe 不再给每个智能体加一层开关。发消息、发布这类做了就收不回来的动作，Troupe 在执行前让用户确认。
+- 权限：读文件、改文件、运行命令的权限由引擎自己的设置管（Claude Code、Codex 等各自有权限配置），Troupe 不再给每个智能体加一层开关。发消息、发布这类做了就收不回来的动作，Troupe 在执行前让用户确认。
 - 持久化：Core 持有数据目录和 SQLite 文件；桌面应用、服务、CLI 共用同一份，用本地租约处理同时写入。
 
 ## 桌面壳（Glaze）
@@ -39,15 +39,13 @@
 - 默认只监听本机；「公网访问」是一个可随时关闭的带 HTTPS 的入口。
 - 认证：首次启动生成管理员令牌，其他设备用令牌登录；新账户只能由管理员邀请。
 
-## AI 工具
+## 引擎适配层
 
-不叫「引擎」：引擎是自己嵌进产品里的部件，没有账号；这里的每一样都是别家的产品，用户用自己的账号登录。另外本仓里 engine 已经指 Glaze 的桌面引擎（`shared/engine/`），两个意思撞在一起，每份文档都要先解释是哪个引擎。代码里把和一个 AI 工具通信的那层叫驱动（`troupe/drivers/`）。
+第一版的六个引擎都通过命令行驱动：Claude Code、Codex、Antigravity CLI、Gemini CLI、ZCode、Doubao CLI。内置引擎（`switchboard` 直接调用模型接口）不进第一版。智能体不知道自己用的是哪个引擎。
 
-第一版的六个 AI 工具都通过命令行驱动：Claude Code、Codex、Antigravity CLI、Gemini CLI、ZCode、Doubao CLI。内置 AI 工具（`switchboard` 直接调用模型接口）不进第一版。智能体不知道自己用的是哪个 AI 工具。
+适配层讲 ACP（Agent Client Protocol：JSON-RPC 2.0，一行一条消息，走引擎的标准输入输出）。一个客户端（`troupe/engines/acp.rkt`）服务所有会讲 ACP 的引擎，一个引擎于是只是一条启动命令：
 
-适配层讲 ACP（Agent Client Protocol：JSON-RPC 2.0，一行一条消息，走 AI 工具的标准输入输出）。一个客户端（`troupe/drivers/acp.rkt`）服务所有会讲 ACP 的 AI 工具，一个 AI 工具于是只是一条启动命令：
-
-| AI 工具 | 启动命令 | 状态（2026-12-24） |
+| 引擎 | 启动命令 | 状态（2026-12-24） |
 | --- | --- | --- |
 | Doubao CLI | `doubao acp serve` | 本机实测：`initialize` 握手成功；`session/new` 的参数格式还在核对 |
 | Antigravity CLI | `agy acp` | 未测 |
@@ -56,7 +54,7 @@
 | Codex | `codex app-server` 或 `codex exec --json` | 未测 |
 | ZCode | 待核对 | 未测 |
 
-客户端不提供文件和终端方法（`fs/*`、`terminal/*`）：AI 工具在自己的权限设置下自己读写文件、运行命令。AI 工具发来 `session/request_permission` 时，Troupe 把它变成对话里的确认卡，用户的选择原样回给 AI 工具。AI 工具的一轮对话（`session/prompt`）进行中，文字和工具调用通过 `session/update` 通知到达，Troupe 边收边显示。
+客户端不提供文件和终端方法（`fs/*`、`terminal/*`）：引擎在自己的权限设置下自己读写文件、运行命令。引擎发来 `session/request_permission` 时，Troupe 把它变成对话里的确认卡，用户的选择原样回给引擎。引擎的一轮对话（`session/prompt`）进行中，文字和工具调用通过 `session/update` 通知到达，Troupe 边收边显示。
 
 Windows 上 npm 装的命令行是一个 `.cmd` 转发脚本，客户端按 `.exe`、`.cmd`、`.bat` 的顺序找可执行文件，`.cmd`/`.bat` 经 `cmd.exe /c` 启动。
 

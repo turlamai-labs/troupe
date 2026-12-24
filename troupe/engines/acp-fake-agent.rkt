@@ -1,9 +1,9 @@
 #lang racket/base
 
-;; A stand-in AI tool for the ACP client tests. It speaks just enough of
+;; A stand-in engine for the ACP client tests. It speaks just enough of
 ;; the protocol: initialize, session/new, one session/update chunk, one
 ;; permission request it waits on, and the end of the turn. Not a test
-;; module; the test runs it as a subprocess the way the real AI tools run.
+;; module; the test runs it as a subprocess the way the real engines run.
 
 (require json)
 

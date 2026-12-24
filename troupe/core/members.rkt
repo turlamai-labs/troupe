@@ -1,6 +1,6 @@
 #lang racket/base
 
-;; A member is a long-lived agent in the troupe: a name, the AI tool it
+;; A member is a long-lived agent in the troupe: a name, the engine it
 ;; thinks with, what it is doing right now, and the capabilities its owner
 ;; has switched on. This module is domain state only — it knows nothing
 ;; about the WebView, the CLI, MCP or the HTTP server. Every entry ends in
@@ -10,7 +10,7 @@
 ;;   idle     nothing to do, waiting for a message or a schedule
 ;;   working  a turn is running
 ;;   needs    the member asked the owner something and is waiting
-;;   offline  the AI tool is not signed in / not installed
+;;   offline  the engine is not signed in / not installed
 
 (provide (struct-out member)
          member-state?
@@ -21,18 +21,18 @@
          member->app-value
          members-needing-owner)
 
-(struct member (id name tool model state capabilities) #:transparent
+(struct member (id name engine model state capabilities) #:transparent
   #:guard
-  (lambda (id name tool model state capabilities who)
-    (for ([value (in-list (list id name tool model))]
-          [label (in-list '("id" "name" "tool" "model"))])
+  (lambda (id name engine model state capabilities who)
+    (for ([value (in-list (list id name engine model))]
+          [label (in-list '("id" "name" "engine" "model"))])
       (unless (and (string? value) (positive? (string-length value)))
         (raise-argument-error who (format "non-empty string for ~a" label) value)))
     (unless (memq state member-states)
       (raise-argument-error who "(or/c 'idle 'working 'needs 'offline)" state))
     (unless (and (list? capabilities) (andmap capability? capabilities))
       (raise-argument-error who "(listof capability?)" capabilities))
-    (values id name tool model state capabilities)))
+    (values id name engine model state capabilities)))
 
 (define member-states '(idle working needs offline))
 (define (member-state? value) (and (memq value member-states) #t))
@@ -70,7 +70,7 @@
 (define (member->app-value m)
   (hash "id" (member-id m)
           "name" (member-name m)
-          "tool" (member-tool m)
+          "engine" (member-engine m)
           "model" (member-model m)
           "state" (symbol->string (member-state m))
           "capabilities" (map symbol->string (member-capabilities m))))

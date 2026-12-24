@@ -23,16 +23,17 @@ user asks the owning agent for changes, and every change is a version that
 can be restored.
 
 Naming: the screens use plain names. Agents, Schedules (its own screen,
-with background tasks), Apps, Manage (Schedules, Connectors, Channels, AI tools) and the account pages. The built-in agent is Assistant.
+with background tasks), Apps, Manage (Schedules, Connectors, Channels,
+Engines) and the account pages. The built-in agent is Assistant.
 
 Sidebar: it follows Octopus. Every agent is a row with its own conversations
 underneath, so a conversation is found by who it belongs to. Schedules,
-Connectors, Channels and AI tools sit in one Manage group; the account entry
+Connectors, Channels and Engines sit in one Manage group; the account entry
 at the bottom opens Notifications, Access and Account and appearance.
 Channels is a page of its own now (it used to be a setting under Access).
 
 Agents no longer carry per-agent capability switches: file and command
-permissions follow the AI tool's own settings, and Troupe asks the owner
+permissions follow the engine's own settings, and Troupe asks the owner
 before an action that cannot be taken back.
 
 The separate Needs you screen is gone. A question or a confirmation is
@@ -44,13 +45,9 @@ a rule the Core enforces, not as a screen.
 
 Core: the built-in agent's id is now `assistant` (was `stagehand`).
 
-Naming again: the tools agents run on (Claude Code, Codex, Doubao CLI...)
-are called AI tools, not engines. An engine is a part you embed; these
-are other companies' products the owner signs into, and `shared/engine/`
-already means the Glaze engine in this repo. The driver layer speaks ACP
-(JSON-RPC over the tool's stdio). One client, `troupe/drivers/acp.rkt`,
-serves every AI tool that speaks it, so an AI tool is a launch command.
-It is tested against a stand-in tool process (handshake, session, a turn
-with streamed text, a permission request answered from the client) and
-has completed the handshake with the real Doubao CLI; `session/new`
-against Doubao is still being worked out.
+Engines: the adapter layer speaks ACP (JSON-RPC over the engine's stdio).
+One client, `troupe/engines/acp.rkt`, serves every engine that speaks it, so
+an engine is a launch command. It is tested against a stand-in engine
+process (handshake, session, a turn with streamed text, a permission
+request answered from the client) and has completed the handshake with the
+real Doubao CLI; `session/new` against Doubao is still being worked out.

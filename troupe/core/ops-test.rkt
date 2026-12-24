@@ -28,7 +28,7 @@
     (check-true (and (member (hash-ref m "state") '("idle" "working" "needs" "offline")) #t))))
 
 (let ([m (ok-value "members.get" (hash "id" "reviewer"))])
-  (check-equal? (hash-ref m "tool") "claude-code"))
+  (check-equal? (hash-ref m "engine") "claude-code"))
 
 (let ([result (call-operation troupe-operations "members.get" (hash "id" "nobody"))])
   (check-false (call-result-ok? result))

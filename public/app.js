@@ -33,22 +33,22 @@ function setStatus(text) { $('statusBar').textContent = text; }
 
 // ---- fixtures ----------------------------------------------------------------
 var agents = [
-  { id: 'assistant', name: { zh: '助理', en: 'Assistant' }, initial: '助', builtIn: true, tool: 'Claude Code', model: 'Opus', state: 'needs',
+  { id: 'assistant', name: { zh: '助理', en: 'Assistant' }, initial: '助', builtIn: true, engine: 'Claude Code', model: 'Opus', state: 'needs',
     role: { zh: '运营：日程、日报、发布', en: 'Operations: schedules, digests, releases' },
     instructions: { zh: '你负责日常运转：每个工作日早上整理前一天的进展；发布前检查测试结果，切换流量前必须等用户确认。文件统一放在 notes/ 目录。', en: 'You keep things running: every weekday morning compile the previous day\'s progress; before a release check the test results and always wait for the user to confirm before switching traffic. Files go under notes/.' },
     
     skills: ['gh', 'git', 'daily-digest'], conns: ['GitHub', '飞书'], memory: '~/.local/share/troupe/assistant/memory' },
-  { id: 'reviewer', name: 'Reviewer', initial: 'R', tool: 'Claude Code', model: 'Sonnet', state: 'working',
+  { id: 'reviewer', name: 'Reviewer', initial: 'R', engine: 'Claude Code', model: 'Sonnet', state: 'working',
     role: { zh: '代码评审与测试', en: 'Code review and tests' },
     instructions: { zh: '收到评审请求后只读代码并运行测试，不修改文件；结论写成通过、不通过或需要人决定，并说明依据。', en: 'On a review request read the code and run the tests without changing files; conclude with pass, fail or needs a human, and say why.' },
     
     skills: ['raco-test', 'gh'], conns: ['GitHub'], memory: '~/.local/share/troupe/reviewer/memory' },
-  { id: 'scout', name: 'Scout', initial: 'C', tool: 'ZCode', model: 'GLM', state: 'idle',
+  { id: 'scout', name: 'Scout', initial: 'C', engine: 'ZCode', model: 'GLM', state: 'idle',
     role: { zh: '调研：依赖、资料、对比', en: 'Research: dependencies, sources, comparisons' },
     instructions: { zh: '查资料先找一手来源，结论附链接；找不到可靠来源就直说，不猜。', en: 'Look for primary sources first and attach links; when none is reliable say so instead of guessing.' },
     
     skills: ['web-search', 'deps'], conns: [], memory: '~/.local/share/troupe/scout/memory' },
-  { id: 'writer', name: 'Writer', initial: 'W', tool: 'Codex', model: '—', state: 'offline',
+  { id: 'writer', name: 'Writer', initial: 'W', engine: 'Codex', model: '—', state: 'offline',
     role: { zh: '文案与发布', en: 'Copy and publishing' },
     instructions: { zh: '把文档改写给外部读者看；发布前给用户看一遍。', en: 'Rewrite documents for outside readers; show the user before publishing.' },
     
@@ -71,8 +71,8 @@ var apps = [
     history: [{ v: 1, when: { zh: '今天 09:40', en: 'today 09:40' }, note: { zh: '第一版', en: 'First version' } }] },
   { id: 'standup', name: { zh: '站会抽签', en: 'Standup picker' }, glyph: { zh: '站', en: 'SP' }, owner: 'writer', state: 'failed', v: 1, when: '',
     desc: { zh: '每天随机挑两个人先讲。', en: 'Picks two people at random to speak first each day.' },
-    error: { zh: '没有做完：Writer 用的 AI 工具没有登录。', en: 'Not finished: the AI tool Writer uses is not signed in.' },
-    log: 'codex: command not found\nsign in under Manage › AI tools, then retry',
+    error: { zh: '没有做完：Writer 的引擎没有登录。', en: 'Not finished: Writer\'s engine is not signed in.' },
+    log: 'codex: command not found\nsign in under Settings › Engines, then retry',
     history: [] }
 ];
 function appById(id) { return apps.filter(function (a) { return a.id === id; })[0]; }
@@ -104,7 +104,7 @@ var threads = {
   build: [
     { type: 'user', text: { zh: '构建挂了，修一下。', en: 'The build is broken, fix it.' } },
     { type: 'tool', cmd: 'raco test shared/engine/', state: 'fail', ms: '3m 12s', out: 'raco test: subprocess failed\n  shared/engine/updater-test.rkt: check-equal? failed' },
-    { type: 'error', title: { zh: '这一轮没有完成', en: 'This turn did not finish' }, text: { zh: 'AI 工具 10 分钟没有响应，已停止。你发的消息还在，可以直接重试。', en: 'The engine stopped responding for 10 minutes and was stopped. Your message is still here; retry when ready.' } }
+    { type: 'error', title: { zh: '这一轮没有完成', en: 'This turn did not finish' }, text: { zh: '引擎 10 分钟没有响应，已停止。你发的消息还在，可以直接重试。', en: 'The engine stopped responding for 10 minutes and was stopped. Your message is still here; retry when ready.' } }
   ],
   deps: [
     { type: 'agent', text: { zh: '本周 3 个依赖有新版本，其中 crypto 的新版本改了工厂初始化方式，建议先不升。', en: 'Three dependencies have new versions this week. The new crypto release changes factory setup; hold off on that one.' } },
@@ -202,7 +202,7 @@ function syncLayout() {
 document.querySelectorAll('.nav-item[data-view]').forEach(function (b) {
   b.addEventListener('click', function () {
     var v = b.getAttribute('data-view');
-    if (v === 'settings' && /^(tools|connectors|channels)$/.test(settingsTab)) settingsTab = 'notify';
+    if (v === 'settings' && /^(engines|connectors|channels)$/.test(settingsTab)) settingsTab = 'notify';
     if (v === 'chat') show('chat'); else { if (v === 'apps') current.app = null; current.open = true; show(v); }
   });
 });
@@ -276,7 +276,7 @@ function renderChatHead() {
   var c = convById(current.chat), a = agentById(c.agent);
   $('chatAvatar').textContent = a.initial; $('chatAvatar').className = 'avatar lg' + (a.builtIn ? ' accent' : '');
   $('chatName').textContent = S(a.name);
-  $('chatEngine').textContent = a.tool + (a.model && a.model !== '—' ? ' · ' + a.model : '');
+  $('chatEngine').textContent = a.engine + (a.model && a.model !== '—' ? ' · ' + a.model : '');
   $('toName').textContent = S(a.name);
   var toAv = $('composer').querySelector('.to .avatar'); toAv.textContent = a.initial; toAv.className = 'avatar' + (a.builtIn ? ' accent' : '');
   var input = $('input'); input.setAttribute('aria-label', L('给 ' + S(a.name) + ' 发消息', 'Message ' + S(a.name)));
@@ -420,7 +420,7 @@ function send(text) {
   renderThread(); renderChatHead(); renderRecent();
   var a = chatAgent();
   threads[c.id].push({ type: 'agent', text: { zh: '收到，我先看一下。', en: 'Got it, taking a look.' } });
-  var tool = { type: 'tool', cmd: (a.tool === 'Codex' ? 'codex' : 'troupe') + ' run --conversation ' + c.id, state: 'running', ms: '' };
+  var tool = { type: 'tool', cmd: (a.engine === 'Codex' ? 'codex' : 'troupe') + ' run --conversation ' + c.id, state: 'running', ms: '' };
   threads[c.id].push(tool);
   renderThread();
   timers.push(setTimeout(function () { tool.state = 'done'; tool.ms = '0.8s'; renderThread(); }, 900));
@@ -485,7 +485,7 @@ function renderAgents() {
     var b = h('button', 'row-item'); b.setAttribute('aria-current', a.id === selectedMember ? 'true' : 'false');
     b.appendChild(h('span', 'avatar lg' + (a.builtIn ? ' accent' : ''), a.initial));
     var t = h('span', 't'); var l1 = h('span', 'l1'); l1.appendChild(h('span', 'name', S(a.name))); if (a.builtIn) l1.appendChild(tag(L('内置', 'built-in')));
-    t.appendChild(l1); t.appendChild(h('span', 'l2', S(a.role) + ' · ' + a.tool));
+    t.appendChild(l1); t.appendChild(h('span', 'l2', S(a.role) + ' · ' + a.engine));
     b.appendChild(t);
     var side = h('span', 'side');
     side.appendChild(pill(a.state === 'needs' ? 'needs' : a.state === 'working' ? 'working' : a.state === 'offline' ? 'offline' : 'idle', agentLabel(a)));
@@ -497,7 +497,7 @@ function renderAgents() {
   $('mAvatar').textContent = a.initial; $('mAvatar').className = 'avatar lg' + (a.builtIn ? ' accent' : '');
   $('mName').textContent = S(a.name);
   var p = $('mPill'); p.className = 'pill ' + (a.state === 'needs' ? 'needs' : a.state === 'working' ? 'working' : a.state === 'offline' ? 'offline' : 'idle'); p.textContent = agentLabel(a);
-  $('mEngineSub').textContent = L('AI 工具：', 'AI tool: ') + a.tool + (a.model !== '—' ? ' · ' + L('模型 ', 'model ') + a.model : '') + (a.state === 'offline' ? ' · ' + L('未登录', 'not signed in') : '');
+  $('mEngineSub').textContent = L('引擎：', 'Engine: ') + a.engine + (a.model !== '—' ? ' · ' + L('模型 ', 'model ') + a.model : '') + (a.state === 'offline' ? ' · ' + L('未登录', 'not signed in') : '');
   $('mInstructions').textContent = S(a.instructions);
   var sk = $('mSkills'); sk.textContent = '';
   (a.skills.length ? a.skills : []).forEach(function (s) { sk.appendChild(tag(s, true)); });
@@ -507,7 +507,7 @@ function renderAgents() {
   if (!a.conns.length) cn.appendChild(h('span', null, L('没有连接', 'No connectors'))).style.color = 'var(--muted)';
   $('mMemory').textContent = a.memory;
 }
-function agentLabel(a) { return a.state === 'working' ? L('工作中', 'Working') : a.state === 'needs' ? L('等你回答', 'Needs you') : a.state === 'offline' ? L('AI 工具未登录', 'Not signed in') : L('空闲', 'Idle'); }
+function agentLabel(a) { return a.state === 'working' ? L('工作中', 'Working') : a.state === 'needs' ? L('等你回答', 'Needs you') : a.state === 'offline' ? L('引擎未登录', 'Not signed in') : L('空闲', 'Idle'); }
 $('addMember').addEventListener('click', function () { setStatus(L('新建智能体：原型里不创建', 'New Agent: not created in the prototype')); });
 $('mTalk').addEventListener('click', function () { setStatus(L('打开与 ' + S(agentById(selectedMember).name) + ' 的对话', 'Opening a conversation with ' + S(agentById(selectedMember).name))); });
 
@@ -697,8 +697,8 @@ $('appInput').addEventListener('input', function () { var t = $('appInput'); t.s
 document.addEventListener('click', function () { if (appHistoryOpen) { appHistoryOpen = false; if (current.view === 'apps') renderApps(); } });
 
 // ---- settings ---------------------------------------------------------------------------
-var settingsTab = 'tools';
-var aiTools = [
+var settingsTab = 'engines';
+var engines = [
   { id: 'claude', name: 'Claude Code', model: 'Opus · Sonnet', on: true, path: 'claude 2.1.4 · /usr/local/bin/claude' },
   { id: 'codex', name: 'Codex', model: 'gpt-5', on: false, path: 'codex 未安装' },
   { id: 'antigravity', name: 'Antigravity CLI', model: 'Gemini 4', on: false, path: 'agy 未安装' },
@@ -713,10 +713,10 @@ var connectors = [
   { name: 'MCP 服务器', d: { zh: '按地址添加任意 MCP 服务器', en: 'Add any MCP server by address' }, on: null }
 ];
 function renderSettings() {
-  var TAB_TITLES = { tools: L('AI 工具', 'AI tools'), connectors: L('连接', 'Connectors'), channels: L('渠道', 'Channels'), notify: L('通知', 'Notifications'), access: L('访问', 'Access'), account: L('账户与外观', 'Account and appearance') };
+  var TAB_TITLES = { engines: L('引擎', 'Engines'), connectors: L('连接', 'Connectors'), channels: L('渠道', 'Channels'), notify: L('通知', 'Notifications'), access: L('访问', 'Access'), account: L('账户与外观', 'Account and appearance') };
   $('settingsTitle').textContent = TAB_TITLES[settingsTab] || '';
   // Manage tabs are chosen in the sidebar; the inner tabs only cover account-side pages.
-  var manage = /^(tools|connectors|channels)$/.test(settingsTab);
+  var manage = /^(engines|connectors|channels)$/.test(settingsTab);
   $('settingsNav').hidden = manage;
   $('settingsNav').parentNode.classList.toggle('no-tabs', manage);
   $('settingsNav').querySelectorAll('.nav-item').forEach(function (b) { if (b.getAttribute('data-s') === settingsTab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
@@ -724,10 +724,10 @@ function renderSettings() {
   function section(title, sub) { var s = h('div', 'section'); s.style.marginBottom = '0'; var hd = h('div', 'section-head'); hd.appendChild(h('h2', null, title)); if (sub) hd.appendChild(h('span', 'sub', sub)); s.appendChild(hd); return s; }
   function setting(label, desc, control) { var r = h('div', 'setting'); var t = h('span', 'txt'); t.appendChild(h('div', 'l', label)); if (desc) t.appendChild(h('div', 'd', desc)); r.appendChild(t); if (control) r.appendChild(control); return r; }
   function toggle(on, onChange) { var l = h('label', 'switch'); var i = document.createElement('input'); i.type = 'checkbox'; i.checked = !!on; i.addEventListener('change', function () { onChange(i.checked); }); l.appendChild(i); return l; }
-  if (settingsTab === 'tools') {
-    var s = section(L('AI 工具', 'AI tools'), L('智能体运行在这些工具里。登录一次，所有智能体共用；也可以直接用这台电脑上已经登录的命令行工具。', 'Agents run on these tools. Sign in once and every agent shares it, or reuse a CLI that is already signed in on this computer.'));
+  if (settingsTab === 'engines') {
+    var s = section(L('引擎', 'Engines'), L('智能体思考用的工具。登录一次，所有智能体共用；也可以直接用这台电脑上已经登录的命令行工具。', 'The tools agents think with. Sign in once and every agent shares it, or reuse a CLI that is already signed in on this computer.'));
     var card = h('div', 'card'); card.style.padding = '0 16px';
-    aiTools.forEach(function (e) {
+    engines.forEach(function (e) {
       var control;
       if (e.on) control = pill('idle', L('已登录', 'Signed in'));
       else { control = h('button', 'sm', L('登录', 'Sign in')); control.addEventListener('click', function () { e.on = true; setStatus(L(e.name + '：已登录（原型）', e.name + ': signed in (prototype)')); renderSettings(); }); }
