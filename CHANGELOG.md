@@ -45,6 +45,8 @@ a rule the Core enforces, not as a screen.
 
 Core: the built-in agent's id is now `assistant` (was `stagehand`).
 
+Engines: Gemini CLI is out. It stopped serving individual accounts on 2026-06-18 and sends them to Antigravity CLI, so the first version covers Claude Code, Codex, Antigravity CLI, ZCode and Doubao CLI.
+
 Engines: the adapter layer speaks ACP (JSON-RPC over the engine's stdio).
 One client, `troupe/engines/acp.rkt`, serves every engine that speaks it, so
 an engine is a launch command. It is tested against a stand-in engine

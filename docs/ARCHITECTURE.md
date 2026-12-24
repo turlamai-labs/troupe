@@ -41,7 +41,7 @@
 
 ## 引擎适配层
 
-第一版的六个引擎都通过命令行驱动：Claude Code、Codex、Antigravity CLI、Gemini CLI、ZCode、Doubao CLI。内置引擎（`switchboard` 直接调用模型接口）不进第一版。智能体不知道自己用的是哪个引擎。
+第一版的五个引擎都通过命令行驱动：Claude Code、Codex、Antigravity CLI、ZCode、Doubao CLI。Gemini CLI 自 2026-06-18 起不再服务个人账号（个人用户转到 Antigravity CLI），只留给企业 Code Assist 许可和付费 API key，不进第一版。内置引擎（`switchboard` 直接调用模型接口）不进第一版。智能体不知道自己用的是哪个引擎。
 
 适配层讲 ACP（Agent Client Protocol：JSON-RPC 2.0，一行一条消息，走引擎的标准输入输出）。一个客户端（`troupe/engines/acp.rkt`）服务所有会讲 ACP 的引擎，一个引擎于是只是一条启动命令：
 
@@ -49,7 +49,6 @@
 | --- | --- | --- |
 | Doubao CLI | `doubao acp serve` | 本机实测：握手、建会话、一轮对话（流式回复、`end_turn`）全部通过。`session/new` 必须带 `mcpServers` 数组（空数组也要带），客户端已处理 |
 | Antigravity CLI | `agy acp` | 未测 |
-| Gemini CLI | ACP 入口待核对 | 未测 |
 | Claude Code | ACP 适配器或 `claude -p --output-format stream-json` | 未测 |
 | Codex | `codex app-server` 或 `codex exec --json` | 未测 |
 | ZCode | 待核对 | 未测 |
