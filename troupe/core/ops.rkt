@@ -33,7 +33,7 @@
                    (list (schema-record "Member"
                                         (list (schema-field "id" String)
                                               (schema-field "name" String)
-                                              (schema-field "engine" String)
+                                              (schema-field "tool" String)
                                               (schema-field "model" String)
                                               (schema-field "state" (reference-type "MemberState"))
                                               (schema-field "capabilities" (list-type String))))
@@ -54,7 +54,7 @@
 (define (member-record m)
   (hash "id" (member-id m)
         "name" (member-name m)
-        "engine" (member-engine m)
+        "tool" (member-tool m)
         "model" (member-model m)
         "state" (symbol->string (member-state m))
         "capabilities" (map symbol->string (member-capabilities m))))
@@ -77,7 +77,7 @@
                     #:handler (lambda (_input) (troupe-status)))
     (make-operation "members.list" '() (list-type (reference-type "Member"))
                     '()
-                    #:description "Every member with its engine, state and capabilities."
+                    #:description "Every member with its AI tool, state and capabilities."
                     #:permission 'read
                     #:handler (lambda (_input) (map member-record (current-members))))
     (make-operation "members.get"

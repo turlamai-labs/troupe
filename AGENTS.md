@@ -58,7 +58,8 @@ racket verify.rkt            # native UI acceptance, needs a display
 | Every app change is a version the owner can go back to | no version history | an agent can break a working app; going back is cheap to build |
 | Built-in features are screens, not apps | Artifacts, AgentBoard, Usage and Monitor are apps | a missing built-in app must not be able to break the first launch |
 | The owner confirms an action that cannot be taken back | no confirmation step | agents run unattended on schedules; nobody is there to answer the engine's own prompt |
-| Engines also include Gemini CLI, ZCode and Doubao CLI | Claude Code, Codex, Antigravity CLI | the three strongest first, plus the CLIs the owner uses daily; more engines follow one at a time |
+| The AI tools also include Gemini CLI, ZCode and Doubao CLI | Claude Code, Codex, Antigravity CLI | the three strongest first, plus the CLIs the owner uses daily; more tools follow one at a time |
+| The tools agents run on are called AI 工具 / AI tools, not Engines | Engines | an engine is a part you embed and has no account; these are other companies' products the owner signs into, and `shared/engine/` already means the Glaze engine in this repo |
 | Account-side pages (Notifications, Access, Account and appearance) are tabs inside the account page; Manage items are chosen in the sidebar | one Account page, scrolled | keeps the sidebar short; may fold into one page later |
 
 ## Current decision and release

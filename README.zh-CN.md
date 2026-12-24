@@ -8,7 +8,7 @@
 
 - **日程。** 定时运行和后台任务不依赖浏览器，关掉也继续跑，结果回到对话里。
 - **应用。** 让智能体做一个小网页工具，在 Troupe 里直接打开，想改就告诉它；每次修改都是一个版本，可以回到旧版本。
-- **引擎自选。** 可以驱动 Claude Code、Codex、Antigravity CLI、Gemini CLI、ZCode、Doubao CLI，这台电脑上已经登录的命令行工具可以直接沿用。
+- **AI 工具自选。** 可以驱动 Claude Code、Codex、Antigravity CLI、Gemini CLI、ZCode、Doubao CLI，这台电脑上已经登录的命令行工具可以直接沿用。
 - **一份 Core，多个入口。** 桌面应用、浏览器、`troupe-cli` 和 MCP 调用同一份 Racket Core。
 
 **当前状态：** 项目骨架。设计契约和可交互原型已经覆盖核心屏；Core、命令行适配层和签名发布流水线已就位。自托管服务、对话和日程在接下来的切片里落地。

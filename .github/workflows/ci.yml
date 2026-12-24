@@ -41,7 +41,7 @@ jobs:
         run: bash scripts/check-release-version.sh
 
       - name: Core, CLI and updater tests
-        run: raco test troupe/core/ troupe/engines/ shared/engine/ app/cli.rkt
+        run: raco test troupe/core/ troupe/drivers/ shared/engine/ app/cli.rkt
 
       - name: Entry modules compile
         run: raco make main.rkt verify.rkt

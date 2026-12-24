@@ -1,17 +1,17 @@
 #lang racket/base
 
-;; An ACP (Agent Client Protocol) client. The engine is a subprocess;
-;; client and engine exchange JSON-RPC 2.0 messages, one JSON object per
-;; line, over its stdin and stdout. One client serves every engine that
-;; speaks ACP, so an engine is only a launch command:
+;; An ACP (Agent Client Protocol) client. The AI tool is a subprocess;
+;; client and tool exchange JSON-RPC 2.0 messages, one JSON object per
+;; line, over its stdin and stdout. One client serves every AI tool that
+;; speaks ACP, so an AI tool is only a launch command:
 ;;
 ;;   doubao acp serve
 ;;   agy acp
 ;;
 ;; Flow (agentclientprotocol.com/protocol/overview):
 ;;   initialize -> session/new -> session/prompt
-;;   engine -> session/update notifications while a turn runs
-;;   engine -> session/request_permission when a tool needs the owner
+;;   tool -> session/update notifications while a turn runs
+;;   tool -> session/request_permission when a tool needs the owner
 ;;   session/cancel to interrupt a turn
 ;;
 ;; Values are JSON-shaped (hash tables with symbol keys), like the Core's
@@ -48,18 +48,18 @@
 
 (define (acp-conn-alive? c) (acp-conn-alive c))
 
-;; The engine command is not on this machine: the state the Engines page
+;; The AI tool command is not on this machine: the state the AI tools page
 ;; shows as "not installed".
 (define (acp-not-installed? exn)
   (and (exn:fail? exn) (regexp-match? #rx"not found on this machine" (exn-message exn))))
 
-;; Resolving the engine command. On Windows a bare name can resolve to the
+;; Resolving the AI tool command. On Windows a bare name can resolve to the
 ;; extensionless shim npm also writes, which CreateProcess cannot run;
 ;; there the executable extension is tried first and a .cmd/.bat shim
 ;; goes through cmd.exe.
 (define (windows?) (eq? (system-type) 'windows))
 
-(define (engine-executable name)
+(define (tool-executable name)
   (cond
     ;; An explicit path is taken as given; nothing is appended to it.
     [(or (absolute-path? name) (regexp-match? #rx"[/\\]" name))
@@ -85,17 +85,17 @@
                   #:on-update [on-update void]
                   #:on-permission [on-permission (lambda (params) #f)])
   (unless (pair? cmd) (raise-argument-error 'acp-open "(non-empty-listof string?)" cmd))
-  (define exe (engine-executable (car cmd)))
+  (define exe (tool-executable (car cmd)))
   (unless exe
-    (raise (exn:fail (format "engine ~a not found on this machine" (car cmd))
+    (raise (exn:fail (format "AI tool ~a not found on this machine" (car cmd))
                      (current-continuation-marks))))
   (define-values (p o i pid)
     (with-handlers ([exn:fail? (lambda (e)
-                                 (raise (exn:fail (format "engine ~a did not start: ~a" (car cmd) (exn-message e))
+                                 (raise (exn:fail (format "AI tool ~a did not start: ~a" (car cmd) (exn-message e))
                                                   (current-continuation-marks))))])
       (apply subprocess #f #f #f (launch-command exe (cdr cmd)))))
   ;; subprocess yields (process child-stdout child-stdin pid): the
-  ;; engine's stdout is what we read, its stdin is what we write.
+  ;; tool's stdout is what we read, its stdin is what we write.
   (define c (acp-conn p o i pid (make-hash) 0 (make-semaphore 1) on-update on-permission #t))
   (file-stream-buffer-mode o 'none)
   (thread (lambda () (reader-loop c)))
@@ -145,7 +145,7 @@
   (define waiters (hash-values (acp-conn-pending c)))
   (hash-clear! (acp-conn-pending c))
   (semaphore-post (acp-conn-lock c))
-  (define e (exn:fail "engine exited" (current-continuation-marks)))
+  (define e (exn:fail "AI tool exited" (current-continuation-marks)))
   (for ([ch (in-list waiters)]) (channel-put ch e)))
 
 (define (dispatch c msg)
@@ -185,7 +185,7 @@
 ;; A request blocks for its response. Timeout is in seconds; 0 waits for
 ;; as long as the turn takes.
 (define (acp-request c method params [timeout 60])
-  (unless (acp-conn-alive c) (raise (exn:fail "engine exited" (current-continuation-marks))))
+  (unless (acp-conn-alive c) (raise (exn:fail "AI tool exited" (current-continuation-marks))))
   (define id (next-id! c))
   (define ch (make-channel))
   (semaphore-wait (acp-conn-lock c))
@@ -211,8 +211,8 @@
 ;; ---------- protocol ---------------------------------------------------
 
 ;; Capabilities Troupe offers as a client: none of the file and terminal
-;; methods; the engine does its own file and command work under its own
-;; permission settings (docs/ARCHITECTURE.md「权限」). Engines show the
+;; methods; the AI tool does its own file and command work under its own
+;; permission settings (docs/ARCHITECTURE.md「权限」). AI tools show the
 ;; client name to the user, so it is the product name, not "acp".
 (define (acp-initialize! c)
   (acp-request c "initialize"
@@ -224,10 +224,10 @@
 (define (acp-new-session c cwd)
   (hash-ref (acp-request c "session/new" (hasheq 'cwd (path->string (simplify-path cwd))))
             'sessionId
-            (lambda () (raise (exn:fail "engine gave no session id" (current-continuation-marks))))))
+            (lambda () (raise (exn:fail "AI tool gave no session id" (current-continuation-marks))))))
 
 ;; Runs one turn to its end. Progress reaches on-update as it arrives;
-;; the result is the engine's final value (stopReason and the rest).
+;; the result is the tool's final value (stopReason and the rest).
 (define (acp-prompt c session text [timeout 0])
   (acp-request c "session/prompt"
                (hasheq 'sessionId session

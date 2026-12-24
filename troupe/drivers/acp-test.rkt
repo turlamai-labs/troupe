@@ -1,6 +1,6 @@
 #lang racket/base
 
-;; The ACP client against a stand-in engine process: the handshake, a
+;; The ACP client against a stand-in AI tool process: the handshake, a
 ;; session, a turn whose text arrives through updates, a permission
 ;; request answered from the client's callback, and a missing engine
 ;; reported as not installed.
@@ -33,7 +33,7 @@
 
   (define result (acp-prompt c session "ping"))
   (check-equal? (hash-ref result 'stopReason) "end_turn")
-  ;; The engine saw the owner's choice.
+  ;; The AI tool saw the owner's choice.
   (check-equal? (hash-ref result 'outcome) "allow")
   (check-equal? chunks '("pong"))
   (check-true (and (pair? asked)
@@ -43,9 +43,9 @@
   (acp-close c)
   (check-false (acp-conn-alive? c)))
 
-;; An engine whose command is not on this machine fails to open, and the
+;; An AI tool whose command is not on this machine fails to open, and the
 ;; failure is recognisable as "not installed".
 (define not-installed
   (with-handlers ([exn:fail? (lambda (e) e)])
-    (acp-open (list "troupe-no-such-engine"))))
+    (acp-open (list "troupe-no-such-ai-tool"))))
 (check-true (acp-not-installed? not-installed))
