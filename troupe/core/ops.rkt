@@ -5,10 +5,10 @@
 ;; mcp-stdio); the interfaces call the same handlers. Nothing in the
 ;; table knows which adapter called it.
 ;;
-;;   troupe-cli --help              lists the operations
+;;   troupe-cli --help             lists the operations
 ;;   troupe-cli status             the whole troupe in one value
-;;   troupe-cli members.list       every member
-;;   troupe-cli members.get id=... one member, or not-found
+;;   troupe-cli agents.list        every agent
+;;   troupe-cli agents.get id=...  one agent, or not-found
 ;;
 ;; Permissions are declared per operation ('read / 'write / 'sensitive)
 ;; and enforced by the adapter's authorization policy, not here.
@@ -17,53 +17,52 @@
          keel/schema
          keel/value
          racket/format
-         "members.rkt"
+         "agents.rkt"
          "version.rkt")
 
 (provide troupe-schema
          troupe-operations
          troupe-status
-         current-members)
+         current-agents)
 
 ;; The schema the operation types reference. Revision bumps whenever a
 ;; record, enum, parameter or result changes in a way adapters must notice.
+;; Revision 2: Member -> Agent, the per-record capability list is gone.
 (define troupe-schema
-  (make-app-schema "io.turlamai.troupe.core" 1
+  (make-app-schema "io.turlamai.troupe.core" 2
                    #:records
-                   (list (schema-record "Member"
+                   (list (schema-record "Agent"
                                         (list (schema-field "id" String)
                                               (schema-field "name" String)
                                               (schema-field "engine" String)
                                               (schema-field "model" String)
-                                              (schema-field "state" (reference-type "MemberState"))
-                                              (schema-field "capabilities" (list-type String))))
+                                              (schema-field "state" (reference-type "AgentState"))))
                          (schema-record "Status"
                                         (list (schema-field "version" String)
-                                              (schema-field "members" (list-type (reference-type "Member")))
+                                              (schema-field "agents" (list-type (reference-type "Agent")))
                                               (schema-field "needs-owner" Int64))))
                    #:enums
-                   (list (schema-enum "MemberState" '(idle working needs offline)))))
+                   (list (schema-enum "AgentState" '(idle working needs offline)))))
 
-;; The member store. A parameter so tests and the server can supply their
+;; The agent store. A parameter so tests and the server can supply their
 ;; own; the default is the fresh-install roster until persistence lands.
-(define current-members (make-parameter (default-members)))
+(define current-agents (make-parameter (default-agents)))
 
-(define (find-member id)
-  (for/first ([m (in-list (current-members))] #:when (string=? (member-id m) id)) m))
+(define (find-agent id)
+  (for/first ([a (in-list (current-agents))] #:when (string=? (agent-id a) id)) a))
 
-(define (member-record m)
-  (hash "id" (member-id m)
-        "name" (member-name m)
-        "engine" (member-engine m)
-        "model" (member-model m)
-        "state" (symbol->string (member-state m))
-        "capabilities" (map symbol->string (member-capabilities m))))
+(define (agent-record a)
+  (hash "id" (agent-id a)
+        "name" (agent-name a)
+        "engine" (agent-engine a)
+        "model" (agent-model a)
+        "state" (symbol->string (agent-state a))))
 
 (define (troupe-status)
-  (define members (current-members))
+  (define agents (current-agents))
   (hash "version" app-version
-        "members" (map member-record members)
-        "needs-owner" (length (members-needing-owner members))))
+        "agents" (map agent-record agents)
+        "needs-owner" (length (agents-needing-owner agents))))
 
 (define not-found "not-found")
 
@@ -72,26 +71,26 @@
    (list
     (make-operation "status" '() (reference-type "Status")
                     '()
-                    #:description "The version, every member and how many wait for the owner."
+                    #:description "The version, every agent and how many wait for the owner."
                     #:permission 'read
                     #:handler (lambda (_input) (troupe-status)))
-    (make-operation "members.list" '() (list-type (reference-type "Member"))
+    (make-operation "agents.list" '() (list-type (reference-type "Agent"))
                     '()
-                    #:description "Every member with its engine, state and capabilities."
+                    #:description "Every agent with its engine and state."
                     #:permission 'read
-                    #:handler (lambda (_input) (map member-record (current-members))))
-    (make-operation "members.get"
+                    #:handler (lambda (_input) (map agent-record (current-agents))))
+    (make-operation "agents.get"
                     (list (schema-parameter "id" String))
-                    (reference-type "Member")
+                    (reference-type "Agent")
                     (list not-found)
-                    #:description "One member by id."
+                    #:description "One agent by id."
                     #:permission 'read
                     #:handler
                     (lambda (input)
-                      (define m (find-member (hash-ref input "id")))
-                      (if m
-                          (member-record m)
+                      (define a (find-agent (hash-ref input "id")))
+                      (if a
+                          (agent-record a)
                           (make-app-error not-found
-                                          (format "no member named ~a" (hash-ref input "id"))
+                                          (format "no agent named ~a" (hash-ref input "id"))
                                           (hash "id" (hash-ref input "id")))))))
    troupe-schema))

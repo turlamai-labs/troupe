@@ -7,7 +7,7 @@ root `VERSION` file and `troupe/core/version.rkt` always hold the same value.
 
 Project skeleton: the design contract and interactive prototype for the
 core screens, the Racket Core with its operation table (`status`,
-`members.list`, `members.get`), the `troupe-cli` adapter, the Glaze desktop
+`agents.list`, `agents.get`), the `troupe-cli` adapter, the Glaze desktop
 shell over the shared web UI, and the signed release pipeline.
 
 Mobile decision: the phone is a client only (no Racket on the phone), it

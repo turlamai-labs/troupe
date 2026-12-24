@@ -450,7 +450,7 @@ label { font-size: 13px; }
 .artifact .n .kind { font-size: 12px; color: var(--muted); }
 .artifact .open { color: var(--muted); font-size: 13px; }
 
-/* Hand-off: the agent asked another member. */
+/* Hand-off: the agent asked another agent. */
 .handoff {
   display: flex;
   align-items: center;

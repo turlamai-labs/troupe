@@ -13,7 +13,7 @@
     },
     {
       "method": "POST",
-      "path": "/api/members"
+      "path": "/api/agents"
     },
     {
       "method": "POST",
@@ -26,6 +26,15 @@
   ],
   "schema": {
     "commands": [
+      {
+        "errors": [],
+        "name": "agents",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
       {
         "errors": [],
         "name": "appMeta",
@@ -68,15 +77,6 @@
         "result": {
           "kind": "reference",
           "name": "Health"
-        }
-      },
-      {
-        "errors": [],
-        "name": "members",
-        "parameters": [],
-        "result": {
-          "kind": "scalar",
-          "name": "Value"
         }
       }
     ],

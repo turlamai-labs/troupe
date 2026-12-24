@@ -1,10 +1,10 @@
 # Troupe
 
-A self-hosted team of long-lived AI agents that keep working while you are away. Members run on schedules and background tasks, hand work to each other, and come to you only when a decision is needed. Your data stays on your own machine or server.
+A self-hosted team of long-lived AI agents that keep working while you are away. Agents run on schedules and background tasks, hand work to each other, and come to you only when a decision is needed. Your data stays on your own machine or server.
 
-- **Members, not chat windows.** Each member has a role, capabilities you switch on or off, skills and connectors.
+- **Agents, not chat windows.** Each agent has a role, skills and connectors.
 - **Watch.** Everything that waits for you is in one place; schedules and background tasks keep running without a browser.
-- **Ledger.** See which files a member is changing so members do not overwrite each other.
+- **Ledger.** See which files an agent is changing so agents do not overwrite each other.
 - **Bring your own engine.** Drive Claude Code, Codex or Gemini CLI, or use the built-in engine with your own API key.
 - **One Core, many entry points.** The desktop app, the browser, `troupe-cli` and MCP all call the same Racket Core.
 

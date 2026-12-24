@@ -9,21 +9,21 @@
          glaze/api-macros
          glaze/types
          (prefix-in core: "../../troupe/core/version.rkt")
-         (prefix-in members: "../../troupe/core/members.rkt")
+         (prefix-in agents: "../../troupe/core/agents.rkt")
          "../../troupe/core/ops.rkt"
          "updater.rkt")
 
 (provide api
          troupe-app-id
          app-version
-         troupe-members
+         troupe-agents
          apply-shell-appearance
          set-shell-appearance-setter!)
 
 (define troupe-app-id "io.glaze.Troupe")
 (define app-version core:app-version)
 
-(define (troupe-members) (map members:member->app-value (current-members)))
+(define (troupe-agents) (map agents:agent->app-value (current-agents)))
 
 ;; ---------- shell appearance ------------------------------------------
 ;; The page's theme choice reaches the native title bar through this
@@ -55,9 +55,9 @@
    (app-meta)
    (hasheq 'name "Troupe" 'version app-version)]
 
-  [(POST "api/members" #:returns GValue)
-   (members)
-   (hasheq 'ok #t 'members (troupe-members))]
+  [(POST "api/agents" #:returns GValue)
+   (agents)
+   (hasheq 'ok #t 'agents (troupe-agents))]
 
   [(POST "api/app/set-appearance" #:returns GValue)
    (app-set-appearance [mode GString "system"])
