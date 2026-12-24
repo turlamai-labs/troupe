@@ -38,6 +38,9 @@
   <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M12 18h.01"/></symbol>
   <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></symbol>
   <symbol id="i-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/></symbol>
+  <symbol id="i-app" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5M12 7v5l4 4"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></symbol>
 </svg>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"></svg>
 
@@ -48,6 +51,7 @@
     <button type="button" class="nav-item" data-view="members"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-users"/></svg><span class="grow" data-zh="成员" data-en="Members"></span><span class="count">4</span></button>
     <button type="button" class="nav-item" data-view="watch"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-bell"/></svg><span class="grow" data-zh="值班" data-en="Watch"></span><span class="badge" id="nNeeds">1</span></button>
     <button type="button" class="nav-item" data-view="ledger"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-book"/></svg><span class="grow" data-zh="账本" data-en="Ledger"></span></button>
+    <button type="button" class="nav-item" data-view="apps"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-app"/></svg><span class="grow" data-zh="应用" data-en="Apps"></span><span class="count" id="nApps">3</span></button>
     <div class="section-label" data-zh="最近" data-en="Recent"></div>
     <div class="recent" id="recent" role="list"></div>
     <div class="sidebar-foot">
@@ -173,6 +177,43 @@
         <thead><tr><th class="mono" data-zh="时间" data-en="Time"></th><th data-zh="成员" data-en="Member"></th><th data-zh="对话" data-en="Conversation"></th><th data-zh="在做什么" data-en="Doing"></th><th data-zh="涉及的文件" data-en="Files"></th><th data-zh="状态" data-en="State"></th></tr></thead>
         <tbody></tbody></table></div>
       <div class="empty" id="ledgerEmpty" hidden><h3 data-zh="现在没有成员在工作。" data-en="No member is working right now."></h3><p data-zh="开始一个对话或等日程到点，这里会出现成员正在改的文件，方便你和其他成员避开它们。" data-en="Start a conversation or wait for a schedule; the files a member is changing show up here so others can stay clear of them."></p></div>
+    </section>
+
+    <!-- ===================== 应用 ===================== -->
+    <section class="view" id="viewApps" hidden>
+      <div class="apps-list" id="appsListPane">
+        <div class="page-head"><h1 data-zh="应用" data-en="Apps"></h1><span class="sub" data-zh="成员为你做的小工具，做好就能直接打开。" data-en="Small tools members build for you, ready to open."></span><button type="button" class="sm" id="addApp"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg><span data-zh="新应用" data-en="New app"></span></button></div>
+        <div class="page-body"><div class="page-body-inner" style="max-width:52rem">
+          <div class="card" style="padding:var(--space-2)" id="appsList">
+            <div class="app-draft" id="appDraft" hidden>
+              <textarea id="draftText" rows="2" data-zh-placeholder="描述你想要的应用，比如：把最近 30 天的合并情况做成一页看板" data-en-placeholder="Describe the app you want, for example: a one-page dashboard of the last 30 days of merges" aria-label="新应用"></textarea>
+              <div class="row">
+                <label for="draftOwner" data-zh="交给" data-en="Built by"></label>
+                <select id="draftOwner" aria-label="负责的成员"></select>
+                <span class="grow"></span>
+                <button type="button" class="quiet sm" id="draftCancel" data-zh="取消" data-en="Cancel"></button>
+                <button type="button" class="primary sm" id="draftStart" data-zh="开始制作" data-en="Start"></button>
+              </div>
+            </div>
+          </div>
+          <p class="app-help" data-zh="每个应用由一个成员负责。想改就直接告诉它，每次修改都会留一个版本，可以回到之前的任何一版。" data-en="One member owns each app. Tell it what to change and every change is kept as a version you can return to."></p>
+        </div></div>
+      </div>
+      <div class="apps-open" id="appsOpenPane" hidden>
+        <div class="page-head" id="appHead"></div>
+        <div class="app-stage">
+          <div class="app-note" id="appNote"></div>
+          <div class="app-frame" id="appFrame"></div>
+        </div>
+        <div class="composer-wrap"><div class="composer" id="appComposer">
+          <textarea id="appInput" rows="1" aria-label="修改要求"></textarea>
+          <div class="row">
+            <span class="to"><span class="avatar accent" id="appToAvatar">S</span><span id="appTo">Stagehand</span></span>
+            <span class="hint" id="appHint"></span>
+            <button type="button" class="primary send" id="appSend" aria-label="发送"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-send"/></svg></button>
+          </div>
+        </div></div>
+      </div>
     </section>
 
     <!-- ===================== 设置 ===================== -->

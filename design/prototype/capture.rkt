@@ -31,8 +31,18 @@
     ("members" "members" "")
     ("watch" "watch" "")
     ("ledger" "ledger" "")
+    ("apps" "apps" "")
+    ("app-open" "apps" "&app=board&history=1")
+    ("app-building" "apps" "&app=deps")
+    ("app-failed" "apps" "&app=standup")
+    ("apps-new" "apps" "&app=new")
     ("settings" "settings" "")))
 (define themes '("dark" "light"))
+;; Optional second argument: capture only the shots whose name matches.
+(define only
+  (and (> (vector-length (current-command-line-arguments)) 1)
+       (regexp (vector-ref (current-command-line-arguments) 1))))
+(define (selected? shot) (or (not only) (regexp-match? only (car shot))))
 
 (define (wait-until ok? ms)
   (define deadline (+ (current-inexact-milliseconds) ms))
@@ -68,7 +78,8 @@
              #:on-ready
              (lambda (wv url)
                (for ([theme (in-list themes)])
-                 (for ([shot (in-list desktop-shots)])
+                 (for ([shot (in-list desktop-shots)]
+                       #:when (selected? shot))
                    (capture! wv url (car shot) theme (caddr shot))))
                (webview-close wv))))
   (stop))
@@ -92,7 +103,7 @@
   (stop))
 
 (capture-desktop)
-(capture-phone)
+(unless only (capture-phone))
 
 (define failed '())
 (for ([path (in-list (reverse shots))])

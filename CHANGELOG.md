@@ -16,3 +16,8 @@ does not provide yet (the server side of that channel in Racket, and
 reach plus push outside the local network) are Troupe's to build. The
 first verification pass and what is still unverified are recorded in
 `docs/ARCHITECTURE.md`.
+
+Design: an Apps screen joins the prototype and the design contract. A member
+builds a small tool for the user, it opens inside Troupe in its own frame, the
+user asks the owning member for changes, and every change is a version that
+can be restored.

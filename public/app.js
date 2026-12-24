@@ -2,10 +2,10 @@
 
 // Troupe prototype shell — fixture-driven and offline. It demonstrates the
 // interaction contract for the core screens (conversation, members, watch,
-// ledger, settings) on desktop and phone widths. Nothing here talks to a
-// network. Review entry: ?view=chat|members|watch|ledger|settings, ?lang=en,
-// ?theme=dark|light, ?chat=<id>, ?demo=working|error|offline, ?panel=1.
-// Tokens live in shared.css only.
+// ledger, apps, settings) on desktop and phone widths. Nothing here talks to a
+// network. Review entry: ?view=chat|members|watch|ledger|apps|settings,
+// ?lang=en, ?theme=dark|light, ?chat=<id>, ?app=board|deps|standup|new,
+// ?demo=working|error|offline, ?panel=1. Tokens live in shared.css only.
 
 var lang = 'zh';
 var $ = function (id) { return document.getElementById(id); };
@@ -43,7 +43,7 @@ var agents = [
   { id: 'stagehand', name: 'Stagehand', initial: 'S', builtIn: true, engine: 'Claude Code', model: 'Opus', state: 'needs',
     role: { zh: '运营：日程、日报、发布', en: 'Operations: schedules, digests, releases' },
     instructions: { zh: '你负责日常运转：每个工作日早上整理前一天的进展；发布前检查测试结果，切换流量前必须等用户确认。文件统一放在 notes/ 目录。', en: 'You keep things running: every weekday morning compile the previous day\'s progress; before a release check the test results and always wait for the user to confirm before switching traffic. Files go under notes/.' },
-    caps: { bg: true, schedule: true, 'ask-agent': true, 'ask-you': true, artifacts: true, apps: false, skills: true, 'make-agent': false, act: false },
+    caps: { bg: true, schedule: true, 'ask-agent': true, 'ask-you': true, artifacts: true, apps: true, skills: true, 'make-agent': false, act: false },
     skills: ['gh', 'git', 'daily-digest'], conns: ['GitHub', '飞书'], memory: '~/.local/share/troupe/stagehand/memory' },
   { id: 'reviewer', name: 'Reviewer', initial: 'R', engine: 'Claude Code', model: 'Sonnet', state: 'working',
     role: { zh: '代码评审与测试', en: 'Code review and tests' },
@@ -58,10 +58,31 @@ var agents = [
   { id: 'writer', name: 'Writer', initial: 'W', engine: 'Codex', model: '—', state: 'offline',
     role: { zh: '文案与发布', en: 'Copy and publishing' },
     instructions: { zh: '把文档改写给外部读者看；发布前给用户看一遍。', en: 'Rewrite documents for outside readers; show the user before publishing.' },
-    caps: { bg: false, schedule: false, 'ask-agent': false, 'ask-you': true, artifacts: true, apps: false, skills: false, 'make-agent': false, act: false },
+    caps: { bg: false, schedule: false, 'ask-agent': false, 'ask-you': true, artifacts: true, apps: true, skills: false, 'make-agent': false, act: false },
     skills: [], conns: [], memory: '~/.local/share/troupe/writer/memory' }
 ];
 function agentById(id) { return agents.filter(function (a) { return a.id === id; })[0]; }
+
+// Apps: static pages a member built for the user. One member owns an app
+// (recorded in the ledger); every change request becomes a new version.
+var apps = [
+  { id: 'board', name: { zh: '合并周报看板', en: 'Merge dashboard' }, glyph: { zh: '合', en: 'MD' }, owner: 'stagehand', state: 'ready', v: 3, when: '14:10',
+    desc: { zh: '每周合并了多少 PR、哪些没过测试，一页看完。', en: 'How many PRs merged each week and which failed their tests, on one page.' },
+    history: [
+      { v: 3, when: { zh: '今天 14:10', en: 'today 14:10' }, note: { zh: '按周统计，加上失败数', en: 'Count by week and add failures' } },
+      { v: 2, when: { zh: '今天 11:32', en: 'today 11:32' }, note: { zh: '从列表换成表格', en: 'Changed the list into a table' } },
+      { v: 1, when: { zh: '昨天', en: 'yesterday' }, note: { zh: '第一版', en: 'First version' } }
+    ] },
+  { id: 'deps', name: { zh: '依赖体检', en: 'Dependency check' }, glyph: { zh: '依', en: 'DC' }, owner: 'stagehand', state: 'building', v: 2, when: '',
+    desc: { zh: '哪些依赖落后了、升级风险有多大。', en: 'Which dependencies are behind and how risky an upgrade is.' },
+    history: [{ v: 1, when: { zh: '今天 09:40', en: 'today 09:40' }, note: { zh: '第一版', en: 'First version' } }] },
+  { id: 'standup', name: { zh: '站会抽签', en: 'Standup picker' }, glyph: { zh: '站', en: 'SP' }, owner: 'writer', state: 'failed', v: 1, when: '',
+    desc: { zh: '每天随机挑两个人先讲。', en: 'Picks two people at random to speak first each day.' },
+    error: { zh: '没有做完：Writer 的引擎没有登录。', en: 'Not finished: Writer\'s engine is not signed in.' },
+    log: 'codex: command not found\nsign in under Settings › Engines, then retry',
+    history: [] }
+];
+function appById(id) { return apps.filter(function (a) { return a.id === id; })[0]; }
 
 var convs = [
   { id: 'digest', agent: 'stagehand', title: { zh: '整理昨天的 PR 日报', en: 'Digest of yesterday\'s PRs' }, time: '14:03', state: 'needs' },
@@ -126,7 +147,7 @@ function applyLang() {
   $('themeToggle').setAttribute('aria-label', L('切换浅色/深色外观', 'Switch light/dark appearance'));
   $('protoNote').textContent = L('原型 · 固定样例数据', 'Prototype · fixture data');
   document.title = 'Troupe';
-  renderRecent(); renderChatHead(); renderThread(); renderMembers(); renderWatch(); renderLedger(); renderSettings();
+  renderRecent(); renderChatHead(); renderThread(); renderMembers(); renderWatch(); renderLedger(); renderApps(); renderSettings();
   setStatus(L('就绪', 'Ready'));
 }
 var darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
@@ -154,13 +175,14 @@ function syncThemeIcons() {
 })();
 
 // ---- navigation -----------------------------------------------------------------
-var VIEWS = ['chat', 'members', 'watch', 'ledger', 'settings'];
-var current = { view: 'chat', chat: 'digest', narrow: window.matchMedia('(max-width: 720px)').matches, open: false };
+var VIEWS = ['chat', 'members', 'watch', 'ledger', 'apps', 'settings'];
+var current = { view: 'chat', chat: 'digest', app: null, narrow: window.matchMedia('(max-width: 720px)').matches, open: false };
 function show(view, opts) {
   if (VIEWS.indexOf(view) < 0) view = 'chat';
   current.view = view;
   if (opts && opts.chat) { current.chat = opts.chat; current.open = true; }
   if (view === 'chat') current.open = true;
+  if (view === 'apps') { if (opts && opts.app) current.app = opts.app; if (!current.app || !appById(current.app)) { current.app = null; } current.open = true; }
   VIEWS.forEach(function (v) {
     var nav = document.querySelector('.nav-item[data-view="' + v + '"]');
     if (nav) { if (v === view) nav.setAttribute('aria-current', 'page'); else if (v !== 'settings' || view !== 'settings') nav.removeAttribute('aria-current'); }
@@ -169,6 +191,7 @@ function show(view, opts) {
   });
   syncLayout();
   if (view === 'chat') { renderChatHead(); renderThread(); }
+  if (view === 'apps') renderApps();
 }
 function syncLayout() {
   // Phone: the sidebar is the root; opening something pushes it away.
@@ -181,12 +204,12 @@ function syncLayout() {
 document.querySelectorAll('.nav-item[data-view]').forEach(function (b) {
   b.addEventListener('click', function () {
     var v = b.getAttribute('data-view');
-    if (v === 'chat') show('chat'); else { current.open = true; show(v); }
+    if (v === 'chat') show('chat'); else { if (v === 'apps') current.app = null; current.open = true; show(v); }
   });
 });
 $('backBtn').addEventListener('click', function () { current.open = false; syncLayout(); });
 // Phone back buttons on the other pages.
-[['viewMembers', 'mName'], ['viewWatch', 'h1'], ['viewLedger', 'h1'], ['viewSettings', 'h1']].forEach(function (p) {
+[['viewMembers', 'mName'], ['viewWatch', 'h1'], ['viewLedger', 'h1'], ['viewApps', 'h1'], ['viewSettings', 'h1']].forEach(function (p) {
   var head = $(p[0]).querySelector('.page-head');
   if (!head) return;
   var b = h('button', 'quiet icon-btn back'); b.setAttribute('aria-label', 'Back'); b.appendChild(icon('back'));
@@ -434,6 +457,7 @@ function openDetail(name) {
 function closeDetail() { detailOpen = false; $('detail').hidden = true; $('chat').classList.remove('with-detail'); $('detailBody').textContent = ''; }
 $('detailClose').addEventListener('click', closeDetail);
 document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && detailOpen) { closeDetail(); setStatus(L('已关闭预览', 'Preview closed')); } });
+document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && appHistoryOpen) { appHistoryOpen = false; if (current.view === 'apps') renderApps(); } });
 
 // ---- members ------------------------------------------------------------------------
 var selectedMember = 'stagehand';
@@ -461,7 +485,7 @@ function renderMembers() {
   Object.keys(CAPS).forEach(function (k) {
     var row = h('div', 'setting');
     var txt = h('span', 'txt'); txt.appendChild(h('div', 'l', CAPS[k][lang === 'zh' ? 'zh' : 'en']));
-    var d = { act: L('允许它在界面里替你操作（登录和密钥除外）。建议只给长期信任的成员打开。', 'Lets it act in the app on your behalf (sign-in and secrets excepted). Only for members you trust.'), apps: L('成员可以做出带后端的网页应用。', 'The member can build web apps, with a backend.'), 'make-agent': L('成员可以自己新建成员。', 'The member can create further members.') }[k];
+    var d = { act: L('允许它在界面里替你操作（登录和密钥除外）。建议只给长期信任的成员打开。', 'Lets it act in the app on your behalf (sign-in and secrets excepted). Only for members you trust.'), apps: L('成员可以为你制作网页应用，做好后直接在 Troupe 里打开。', 'The member can build web apps for you that open right inside Troupe.'), 'make-agent': L('成员可以自己新建成员。', 'The member can create further members.') }[k];
     if (d) txt.appendChild(h('div', 'd', d));
     row.appendChild(txt);
     var sw = h('label', 'switch'); var inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = a.caps[k]; inp.setAttribute('aria-label', CAPS[k].en);
@@ -553,6 +577,163 @@ $('ledgerSeg').querySelectorAll('button').forEach(function (b) {
     renderLedger();
   });
 });
+
+// ---- apps -------------------------------------------------------------------------------
+// An app is a static page a member built. Its frame is a separate origin in
+// the product: the page gets no bridge to the Core. Every change request is a
+// new version of the owning member's build conversation; older versions can
+// be restored.
+var appDraft = false, appHistoryOpen = false, appTimers = [];
+function appPill(a) {
+  if (a.state === 'building') return pill('working', L('制作中', 'Building'));
+  if (a.state === 'failed') return pill('failed', L('出错', 'Failed'));
+  return pill('idle', L('可用', 'Ready'));
+}
+function appOwner(a) { return agentById(a.owner); }
+function renderApps() {
+  $('nApps').textContent = String(apps.length);
+  var open = current.app && appById(current.app);
+  $('appsListPane').hidden = !!open; $('appsOpenPane').hidden = !open;
+  if (open) { renderAppOpen(open); return; }
+  renderAppsList();
+}
+function renderAppsList() {
+  var box = $('appsList');
+  box.querySelectorAll('.row-item').forEach(function (n) { n.remove(); });
+  $('appDraft').hidden = !appDraft;
+  if (appDraft) {
+    var sel = $('draftOwner'); sel.textContent = '';
+    agents.filter(function (a) { return a.caps.apps; }).forEach(function (a) {
+      var o = document.createElement('option'); o.value = a.id; o.textContent = a.name; sel.appendChild(o);
+    });
+    if (!sel.value) sel.appendChild(new Option(L('没有能做应用的成员', 'No member can build apps'), ''));
+    sel.querySelector('option[value="stagehand"]').selected = true;
+  }
+  apps.forEach(function (a) {
+    var o = appOwner(a);
+    var b = h('button', 'row-item'); b.setAttribute('aria-label', S(a.name));
+    b.appendChild(h('span', 'app-tile', S(a.glyph)));
+    var t = h('span', 't'); var l1 = h('span', 'l1'); l1.appendChild(h('span', 'name', S(a.name)));
+    if (a.state === 'building') l1.appendChild(h('span', 'pill working', L('制作中', 'Building')));
+    if (a.state === 'failed') l1.appendChild(h('span', 'pill failed', L('出错', 'Failed')));
+    t.appendChild(l1);
+    t.appendChild(h('span', 'l2', S(a.desc)));
+    if (a.state === 'failed') t.appendChild(h('span', 'l2 err', S(a.error)));
+    b.appendChild(t);
+    var side = h('span', 'side');
+    var ow = h('span', 'owner'); ow.title = L('负责的成员', 'Owning member');
+    ow.appendChild(h('span', 'avatar' + (o.builtIn ? ' accent' : ''), o.initial)); side.appendChild(ow);
+    if (a.state === 'building') side.appendChild(h('span', 'when', L('正在做第 ', 'making v') + a.v + L(' 版', '')));
+    else side.appendChild(h('span', 'when', (a.state === 'ready' ? 'v' + a.v + ' · ' : '') + (a.when || L('昨天', 'yesterday'))));
+    b.appendChild(side);
+    b.addEventListener('click', function () { current.app = a.id; renderApps(); });
+    box.appendChild(b);
+  });
+}
+$('addApp').addEventListener('click', function () { appDraft = !appDraft; renderAppsList(); if (appDraft) $('draftText').focus(); });
+$('draftCancel').addEventListener('click', function () { appDraft = false; renderAppsList(); });
+$('draftStart').addEventListener('click', function () {
+  var text = $('draftText').value.trim(); if (!text) { $('draftText').focus(); return; }
+  var owner = $('draftOwner').value || 'stagehand'; var o = agentById(owner);
+  var a = { id: 'app-' + Date.now(), name: { zh: text.length > 12 ? text.slice(0, 12) + '…' : text, en: text.length > 12 ? text.slice(0, 12) + '…' : text }, glyph: { zh: text.charAt(0), en: text.charAt(0) }, owner: owner, state: 'building', v: 1, when: '', desc: { zh: text, en: text }, history: [] };
+  apps.unshift(a); appDraft = false; $('draftText').value = '';
+  setStatus(L('已交给 ', 'Given to ') + o.name + L(' 制作', ' to build'));
+  current.app = a.id; renderApps();
+  appTimers.push(setTimeout(function () { finishApp(a, { zh: '第一版', en: 'First version' }); }, 2600));
+});
+function finishApp(a, note) {
+  a.state = 'ready'; a.when = L('刚刚', 'just now');
+  a.history.unshift({ v: a.v, when: { zh: '刚刚', en: 'just now' }, note: note }); delete a.error;
+  if (current.view === 'apps') renderApps();
+  setStatus(S(a.name) + L('：第 ', ': v') + a.v + L(' 版可以打开了', ' is ready to open'));
+}
+function elWeb(a) {
+  var w = h('div', 'web');
+  w.innerHTML = lang === 'zh'
+    ? '<h1>最近四周的合并</h1><p class="when">数据来自 main 分支，今天 14:00 更新</p><div class="stats"><div class="stat"><b>38</b><span>合并的 PR</span></div><div class="stat"><b>3</b><span>没过测试</span></div><div class="stat"><b>1 天 4 小时</b><span>从提出到合并，平均</span></div></div><h2>按周</h2><table><tr><th>周</th><th class="num">合并</th><th class="num">没过测试</th><th>趋势</th></tr><tr><td>12-15 至 12-21</td><td class="num">12</td><td class="num">0</td><td><div class="bar"><i style="width:86%"></i></div></td></tr><tr><td>12-08 至 12-14</td><td class="num">14</td><td class="num">2</td><td><div class="bar"><i style="width:100%"></i></div></td></tr><tr><td>12-01 至 12-07</td><td class="num">8</td><td class="num">1</td><td><div class="bar"><i style="width:57%"></i></div></td></tr><tr><td>11-24 至 11-30</td><td class="num">4</td><td class="num">0</td><td><div class="bar"><i style="width:29%"></i></div></td></tr></table>'
+    : '<h1>Merges, last four weeks</h1><p class="when">From the main branch, updated today at 14:00</p><div class="stats"><div class="stat"><b>38</b><span>PRs merged</span></div><div class="stat"><b>3</b><span>failed tests</span></div><div class="stat"><b>1d 4h</b><span>median time to merge</span></div></div><h2>By week</h2><table><tr><th>Week</th><th class="num">Merged</th><th class="num">Failed</th><th>Trend</th></tr><tr><td>Dec 15 to 21</td><td class="num">12</td><td class="num">0</td><td><div class="bar"><i style="width:86%"></i></div></td></tr><tr><td>Dec 8 to 14</td><td class="num">14</td><td class="num">2</td><td><div class="bar"><i style="width:100%"></i></div></td></tr><tr><td>Dec 1 to 7</td><td class="num">8</td><td class="num">1</td><td><div class="bar"><i style="width:57%"></i></div></td></tr><tr><td>Nov 24 to 30</td><td class="num">4</td><td class="num">0</td><td><div class="bar"><i style="width:29%"></i></div></td></tr></table>';
+  return w;
+}
+function renderAppOpen(a) {
+  var o = appOwner(a);
+  var head = $('appHead'); head.textContent = '';
+  var back = h('button', 'quiet icon-btn back'); back.setAttribute('aria-label', L('返回应用列表', 'Back to apps')); back.appendChild(icon('back'));
+  back.addEventListener('click', function () { appHistoryOpen = false; current.app = null; renderApps(); });
+  head.appendChild(back);
+  head.appendChild(h('span', 'app-tile lg', S(a.glyph)));
+  head.appendChild(h('span', 'name', S(a.name)));
+  head.appendChild(appPill(a));
+  head.appendChild(h('span', 'owner', L('负责：', 'Built by ') + o.name));
+  head.appendChild(h('span', 'grow'));
+  var hist = h('button', 'quiet sm'); hist.appendChild(icon('history'));
+  hist.appendChild(h('span', 'history-label', a.history.length ? L('历史 · ', 'History · ') + a.history.length + L(' 版', ' versions') : L('历史', 'History')));
+  hist.setAttribute('aria-expanded', appHistoryOpen ? 'true' : 'false');
+  hist.addEventListener('click', function (e) { e.stopPropagation(); appHistoryOpen = !appHistoryOpen; renderApps(); });
+  head.appendChild(hist);
+  if (appHistoryOpen) {
+    var pop = h('div', 'card app-history'); pop.addEventListener('click', function (e) { e.stopPropagation(); });
+    if (!a.history.length) pop.appendChild(h('div', 'empty', L('还没有完成的版本。', 'No finished version yet.')));
+    a.history.forEach(function (v) {
+      var r = h('div', 'row-item');
+      r.appendChild(h('span', 'v', 'v' + v.v));
+      var t = h('span', 't'); t.appendChild(h('span', 'l1', S(v.note))); t.appendChild(h('span', 'l2', S(v.when))); r.appendChild(t);
+      var side = h('span', 'side');
+      if (v.v === a.v) side.appendChild(h('span', 'pill idle', L('当前', 'current')));
+      else { var rb = h('button', 'sm', L('回到这一版', 'Restore')); rb.addEventListener('click', function () { a.v = v.v; a.state = 'ready'; a.when = L('刚刚', 'just now'); appHistoryOpen = false; setStatus(S(a.name) + L('：已回到第 ', ': restored v') + a.v); renderApps(); }); side.appendChild(rb); }
+      r.appendChild(side); pop.appendChild(r);
+    });
+    head.appendChild(pop);
+  }
+  var more = h('button', 'quiet icon-btn'); more.setAttribute('aria-label', L('更多操作', 'More')); more.appendChild(icon('more')); head.appendChild(more);
+  // Stage note: says where the page runs, in one line.
+  var note = $('appNote'); note.textContent = ''; note.hidden = a.state !== 'ready'; note.appendChild(icon('shield'));
+  note.appendChild(document.createTextNode(L('这个页面运行在独立环境里，接触不到 Troupe 的登录信息和你的对话。', 'This page runs on its own; it cannot reach your Troupe sign-in or your conversations.')));
+  var frame = $('appFrame'); frame.textContent = '';
+  if (a.state === 'building') {
+    var b = h('div', 'app-building');
+    b.appendChild(h('div', 't', o.name + L(' 正在做第 ', ' is making v') + a.v + L(' 版', '')));
+    [62, 88, 74, 50, 80].forEach(function (p) { var s = h('div', 'skel'); s.style.width = p + '%'; b.appendChild(s); });
+    frame.appendChild(b);
+  } else if (a.state === 'failed') {
+    var e = h('div', 'turn-error app-fail'); var t = h('div', 't'); t.appendChild(icon('alert')); t.appendChild(document.createTextNode(S(a.error))); e.appendChild(t);
+    e.appendChild(h('pre', null, a.log || ''));
+    var acts = h('div', 'actions'); var rb = h('button', 'sm', L('重试', 'Retry'));
+    rb.addEventListener('click', function () { requestAppChange(a, L('重试', 'Retry'), true); }); acts.appendChild(rb); e.appendChild(acts);
+    frame.appendChild(e);
+  } else frame.appendChild(elWeb(a));
+  // Composer: change requests go to the owning member as a new version.
+  $('appTo').textContent = o.name; $('appToAvatar').textContent = o.initial; $('appToAvatar').className = 'avatar' + (o.builtIn ? ' accent' : '');
+  var input = $('appInput'); var ph = L('告诉 ' + o.name + ' 怎么改', 'Tell ' + o.name + ' what to change');
+  input.setAttribute('aria-label', ph); input.placeholder = ph;
+  input.setAttribute('data-zh-placeholder', '告诉 ' + o.name + ' 怎么改'); input.setAttribute('data-en-placeholder', 'Tell ' + o.name + ' what to change');
+  input.disabled = a.state === 'building'; $('appSend').disabled = a.state === 'building';
+  $('appHint').textContent = a.state === 'building' ? L('正在制作，做完后可以继续提要求', 'Building; you can ask for changes once it is done') : a.state === 'ready' ? L('每次修改都会存成一个新版本', 'Each change is saved as a new version') : '';
+}
+function requestAppChange(a, text, silent) {
+  var o = appOwner(a); var next = a.v + 1;
+  a.state = 'building'; a.v = next; delete a.error;
+  if (silent) { a.history.unshift({ v: next, when: { zh: '刚刚', en: 'just now' }, note: { zh: '重试', en: 'Retried' } }); }
+  setStatus(L('已告诉 ', 'Told ') + o.name + L('：', ': ') + text);
+  if (current.view === 'apps') renderApps();
+  appTimers.push(setTimeout(function () {
+    a.v = Math.max(a.v, next);
+    if (!a.history.length || a.history[0].v !== next) a.history.unshift({ v: next, when: { zh: '刚刚', en: 'just now' }, note: { zh: text, en: text } });
+    a.state = 'ready'; a.when = L('刚刚', 'just now');
+    if (current.view === 'apps') renderApps();
+    setStatus(S(a.name) + L('：第 ', ': v') + a.v + L(' 版可以打开了', ' is ready to open'));
+  }, 2400));
+}
+$('appSend').addEventListener('click', function () {
+  var a = appById(current.app); if (!a || a.state === 'building') return;
+  var v = $('appInput').value.trim(); if (!v) return;
+  $('appInput').value = ''; $('appInput').style.height = '';
+  requestAppChange(a, v);
+});
+$('appInput').addEventListener('keydown', function (e) {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('appSend').click(); }
+});
+$('appInput').addEventListener('input', function () { var t = $('appInput'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 160) + 'px'; });
+document.addEventListener('click', function () { if (appHistoryOpen) { appHistoryOpen = false; if (current.view === 'apps') renderApps(); } });
 
 // ---- settings ---------------------------------------------------------------------------
 var settingsTab = 'engines';
@@ -648,6 +829,9 @@ $('langToggle').addEventListener('click', function () { lang = lang === 'zh' ? '
     syncThemeIcons();
   }
   if (q && q.get('chat')) current.chat = q.get('chat');
+  var app = q && q.get('app');
+  if (app === 'new') appDraft = true; else if (app && appById(app)) current.app = app;
+  if (q && q.get('history') === '1') appHistoryOpen = true;
   var demo = q && q.get('demo');
   if (demo === 'working') { convState[current.chat] = 'working'; convById(current.chat).state = 'working'; threads[current.chat].push({ type: 'tool', cmd: 'troupe run --conversation ' + current.chat, state: 'running', ms: '' }); }
   if (demo === 'offline') { $('offline').hidden = false; convState[current.chat] = 'offline'; }
