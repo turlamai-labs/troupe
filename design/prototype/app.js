@@ -288,6 +288,46 @@ function renderRecent() {
     box.appendChild(list);
   });
 }
+// Conversation menu (inside the shell): rename and delete, both stored by
+// the Core. Rename edits the title in place; delete moves the directory to
+// trash on the Core side and drops it from the list.
+var chatMenu = null;
+function closeChatMenu() { if (chatMenu) { chatMenu.remove(); chatMenu = null; } }
+function openChatMenu() {
+  closeChatMenu();
+  var c = convById(current.chat);
+  chatMenu = h('div', 'card'); chatMenu.id = 'chatMenu';
+  chatMenu.style.cssText = 'position:absolute;right:24px;top:56px;z-index:30;padding:6px;min-width:160px;display:flex;flex-direction:column';
+  function item(label, fn) { var b = h('button', 'row-item', label); b.style.padding = '8px 10px'; b.addEventListener('click', fn); chatMenu.appendChild(b); }
+  item(L('重命名', 'Rename'), function () { closeChatMenu(); renameChat(c); });
+  item(L('删除对话', 'Delete conversation'), function () {
+    closeChatMenu();
+    fetch('/api/conversations/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversation: c.id }) })
+      .then(function (r) { return r.json(); })
+      .then(function () { convs = convs.filter(function (x) { return x.id !== c.id; }); delete threads[c.id]; newChat(c.agent); setStatus(L('已删除对话', 'Conversation deleted')); })
+      .catch(function (e) { setStatus(L('删除失败：' + e.message, 'Could not delete: ' + e.message)); });
+  });
+  document.body.appendChild(chatMenu);
+  setTimeout(function () { document.addEventListener('click', closeChatMenu, { once: true }); }, 0);
+}
+function renameChat(c) {
+  var holder = $('chatName'), input = document.createElement('input');
+  input.type = 'text'; input.value = S(c.title); input.style.cssText = 'font:inherit;font-weight:600;width:min(420px,50vw);padding:2px 6px';
+  holder.replaceWith(input); input.focus(); input.select();
+  function done(save) {
+    var title = input.value.trim();
+    var name = document.createElement('h1'); name.id = 'chatName';
+    input.replaceWith(name);
+    if (save && title && title !== S(c.title)) {
+      fetch('/api/conversations/rename', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversation: c.id, title: title }) })
+        .then(function (r) { return r.json(); }).then(function (j) { c.title = j.title || title; renderChatHead(); renderRecent(); })
+        .catch(function (e) { setStatus(L('重命名失败：' + e.message, 'Could not rename: ' + e.message)); renderChatHead(); });
+    } else renderChatHead();
+  }
+  input.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); done(true); } else if (e.key === 'Escape') { e.preventDefault(); done(false); } });
+  input.addEventListener('blur', function () { done(false); });
+}
+$('chatMore').addEventListener('click', function (e) { e.stopPropagation(); if (chatMenu) closeChatMenu(); else openChatMenu(); });
 function stateLabel(s) {
   return { working: L('工作中', 'Working'), needs: L('等你回答', 'Waiting for you'), failed: L('上一轮失败', 'Last turn failed'), idle: L('空闲', 'Idle') }[s];
 }
@@ -298,6 +338,8 @@ function chatAgent() { return agentById(agentById(current.chat) && convById(curr
 function convById(id) { return convs.filter(function (c) { return c.id === id; })[0]; }
 function renderChatHead() {
   var c = convById(current.chat), a = agentById(c.agent);
+  $('chatMore').hidden = !live || /^new-/.test(c.id);
+  closeChatMenu();
   $('chatAvatar').textContent = a.initial; $('chatAvatar').className = 'avatar lg' + (a.builtIn ? ' accent' : '');
   $('chatName').textContent = S(a.name);
   $('chatEngine').textContent = a.engine + (a.model && a.model !== '—' ? ' · ' + a.model : '');

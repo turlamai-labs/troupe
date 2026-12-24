@@ -12,7 +12,7 @@
          (prefix-in members: "../../troupe/core/members.rkt")
          (only-in "../../troupe/core/chat.rkt" chat-turn! chat-cancel! chat-answer!)
          (only-in "../../troupe/core/connectors.rkt" load-connectors save-connectors! connector-value)
-         (only-in "../../troupe/core/history.rkt" history-entries history-summary history-load)
+         (only-in "../../troupe/core/history.rkt" history-entries history-summary history-load history-rename! history-delete!)
          (only-in "../../troupe/engines/status.rkt" engine-statuses)
          "../../troupe/core/ops.rkt"
          "updater.rkt")
@@ -143,7 +143,16 @@
   ;; The events of one stored conversation, oldest first, as written.
   [(POST "api/history" #:returns GValue)
    (history [conversation GString])
-   (hasheq 'ok #t 'events (history-load conversation))])
+   (hasheq 'ok #t 'events (history-load conversation))]
+
+  ;; The owner names or removes a conversation.
+  [(POST "api/conversations/rename" #:returns GValue)
+   (conversations-rename [conversation GString] [title GString])
+   (hasheq 'ok #t 'title (history-rename! conversation title))]
+
+  [(POST "api/conversations/delete" #:returns GValue)
+   (conversations-delete [conversation GString])
+   (hasheq 'ok #t 'deleted (history-delete! conversation))])
 
 ;; The page posts {key: [...]}; GValue may hand the object over with
 ;; symbol or string keys, so both spellings are accepted. A bare list is

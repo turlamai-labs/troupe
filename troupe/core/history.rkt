@@ -10,7 +10,10 @@
          history-load
          history-conversations
          history-entries
-         history-summary)
+         history-summary
+         history-rename!
+         history-title
+         history-delete!)
 
 (require json
          racket/file
@@ -86,6 +89,35 @@
 
 (define (history-conversations) (map car (history-entries)))
 
+;; A title the owner chose lives beside the history as title.txt; empty
+;; removes it so the first message names the conversation again.
+(define (history-title-file conversation)
+  (build-path (current-history-dir) conversation "title.txt"))
+
+(define (history-rename! conversation title)
+  (define file (history-title-file conversation))
+  (define t (string-trim title))
+  (if (string=? t "")
+      (when (file-exists? file) (delete-file file))
+      (with-output-to-file file #:exists 'replace (lambda () (display t))))
+  t)
+
+(define (history-title conversation)
+  (define file (history-title-file conversation))
+  (and (file-exists? file) (string-trim (file->string file))))
+
+;; Removes a conversation from the list without destroying anything: the
+;; directory moves under trash/ with a time suffix, so two deletions of
+;; the same id never collide. Answers #f when there was nothing to move.
+(define (history-delete! conversation)
+  (define from (build-path (current-history-dir) conversation))
+  (and (directory-exists? from)
+       (let ([to (build-path (current-history-dir) "trash"
+                             (format "~a-~a" conversation (current-inexact-milliseconds)))])
+         (make-directory* (path-only to))
+         (rename-file-or-directory from to #t)
+         #t)))
+
 ;; What the sidebar shows for a conversation: its id, a title cut from
 ;; the first thing the owner wrote, the engine that answered, and when
 ;; it last changed.
@@ -93,7 +125,8 @@
 (define (history-summary conversation)
   (define events (history-load conversation))
   (define first-user (for/or ([e (in-list events)] #:when (equal? (hash-ref e 'type #f) "user")) e))
-  (define text (if first-user (string-trim (hash-ref first-user 'text "")) ""))
+  (define text (or (history-title conversation)
+                   (if first-user (string-trim (hash-ref first-user 'text "")) "")))
   (define short (if (> (string-length text) history-title-length)
                     (string-append (substring text 0 history-title-length) "…")
                     text))
