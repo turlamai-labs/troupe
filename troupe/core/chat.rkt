@@ -151,13 +151,24 @@
 ;; as it arrives; on-question receives a permission question the engine
 ;; asks meanwhile (answered with chat-answer!, refused when no handler
 ;; is given). The result is the engine's final value (stopReason).
-(define (chat-turn! engine-id conversation text on-chunk [on-question #f] [on-tool #f])
+;; instructions is the member's standing text (role and rules); it goes
+;; in front of the first prompt of a conversation and is recorded once in
+;; the history, so the owner sees what the engine was told.
+(define (chat-turn! engine-id conversation text on-chunk [on-question #f] [on-tool #f] [instructions ""])
   (unless (non-empty-string? (string-trim text))
     (raise-argument-error 'chat-turn! "non-empty text" text))
   (define entry (open-session! engine-id conversation))
   (define headless? (eq? (car entry) 'headless))
   (define c (and (not headless?) (car entry)))
   (define sid (cadr entry))
+  (define rules (string-trim instructions))
+  (define told? (for/or ([e (in-list (history-load conversation))])
+                  (equal? (hash-ref e 'type #f) "instructions")))
+  (define lead (if (and (non-empty-string? rules) (not told?))
+                   (string-append rules "\n\n---\n\n")
+                   ""))
+  (when (non-empty-string? lead)
+    (history-append! conversation (hash 'type "instructions" 'text rules 'engine engine-id)))
   ;; The turn is written to the conversation's history as it happens:
   ;; the question first, the reply when the turn ends.
   (history-append! conversation (hash 'type "user" 'text text 'engine engine-id))
@@ -178,12 +189,12 @@
           ;; One process, one reply: the reply is whole when it arrives.
           (let ([cmd ((current-launcher) engine-id)])
             (unless cmd (raise (engine-unavailable engine-id)))
-            (define r (headless-turn! cmd text (conversation-dir conversation) sid (zcode-mode) (zcode-env) conversation))
+            (define r (headless-turn! cmd (string-append lead text) (conversation-dir conversation) sid (zcode-mode) (zcode-env) conversation))
             (hash-set! sessions (cons engine-id conversation) (list 'headless (hash-ref r 'sessionId sid)))
             (set! reply (hash-ref r 'text ""))
             (on-chunk reply)
             r)
-          (acp-prompt c sid text 0)))
+          (acp-prompt c sid (string-append lead text) 0)))
     (history-append! conversation (hash 'type "agent" 'text reply 'stopReason (hash-ref result 'stopReason "")))
     (when c (hash-remove! sinks c))
     (when c (hash-remove! question-sinks c))

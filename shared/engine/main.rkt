@@ -38,13 +38,19 @@
                 (car all)))
   (members:member-engine m))
 
+;; The member's standing text, or empty for an unknown member.
+(define (member-instructions id)
+  (define all (members-now))
+  (define m (for/first ([m (in-list all)] #:when (equal? (members:member-id m) id)) m))
+  (if m (members:member-instructions m) ""))
+
 ;; ---------- schedules ------------------------------------------------------
 ;; One runner for the whole app. A due schedule runs one turn in a
 ;; conversation of its own through the same chat path the page uses;
 ;; the reply lands in the history and the sidebar picks it up.
 (define schedule-run!
   (make-parameter (lambda (member conversation prompt)
-                    (chat-turn! (member-engine-id member) conversation prompt void))))
+                    (chat-turn! (member-engine-id member) conversation prompt void #f #f (member-instructions member)))))
 (define schedules-box (start-scheduler! (lambda (m c p) ((schedule-run!) m c p))))
 
 ;; ---------- shell appearance ------------------------------------------
@@ -128,7 +134,7 @@
         (define result (chat-turn! (member-engine-id agent) conversation text
                                    (lambda (piece) (send 'chunk (hasheq 'text piece)))
                                    (lambda (question) (send 'question question))
-                                   (lambda (tool) (send 'tool tool))))
+                                   (lambda (tool) (send 'tool tool)) (member-instructions agent)))
         (send 'done (hasheq 'stopReason (hash-ref result 'stopReason "end_turn"))))))]
 
   [(POST "api/chat/cancel" #:returns GValue)

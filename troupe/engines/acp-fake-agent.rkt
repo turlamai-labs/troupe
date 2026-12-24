@@ -5,7 +5,9 @@
 ;; permission request it waits on, and the end of the turn. Not a test
 ;; module; the test runs it as a subprocess the way the real engines run.
 
-(require json)
+(require json
+         racket/path
+         racket/string)
 
 (file-stream-buffer-mode (current-output-port) 'none)
 
@@ -17,6 +19,7 @@
 (define (answer id result)
   (send (hasheq 'jsonrpc "2.0" 'id id 'result result)))
 
+(define cwd (box (current-directory)))
 (let loop ()
   (define line (read-line (current-input-port) 'any))
   (when (string? line)
@@ -27,8 +30,15 @@
       [(equal? method "initialize")
        (answer id (hasheq 'protocolVersion 1 'agentCapabilities (hasheq 'loadSession #f)))]
       [(equal? method "session/new")
+       (set-box! cwd (hash-ref (hash-ref msg 'params (hasheq)) 'cwd (unbox cwd)))
        (answer id (hasheq 'sessionId "fake-session"))]
       [(equal? method "session/prompt")
+       ;; The prompt as received, kept beside the history so a test can
+       ;; see what the client sent (cwd is the conversation directory).
+       (let ([text (string-join (for/list ([b (in-list (hash-ref (hash-ref msg 'params (hasheq)) 'prompt '()))])
+                                   (hash-ref b 'text "")) "\n")])
+         (with-output-to-file (build-path (unbox cwd) "prompt.txt") #:exists 'append
+           (lambda () (displayln text))))
        (define (update u)
          (send (hasheq 'jsonrpc "2.0" 'method "session/update"
                        'params (hasheq 'sessionId "fake-session" 'update u))))
