@@ -81,7 +81,7 @@ jobs:
       # the updater verifies manifests through the crypto package (libcrypto
       # FFI bundled with the Racket distribution)
       - name: Install crypto
-        run: raco pkg install --auto --no-docs --skip-installed git+https://github.com/rmculpepper/crypto.git#713eaaf45a5e6c55bd3e97a32b2a90f61ef13c4f
+        run: raco pkg install --auto --no-docs --skip-installed git+https://github.com/rmculpepper/crypto.git?path=crypto#713eaaf45a5e6c55bd3e97a32b2a90f61ef13c4f
       # The installer toolchains glaze degrades across: dpkg-deb is stock
       # on ubuntu runners, rpmbuild comes from apt, appimagetool ships as
       # an AppImage (run with APPIMAGE_EXTRACT_AND_RUN=1 — no FUSE on CI),
@@ -237,7 +237,7 @@ jobs:
       # the updater verifies manifests through the crypto package (libcrypto
       # FFI bundled with the Racket distribution)
       - name: Install crypto
-        run: raco pkg install --auto --no-docs --skip-installed git+https://github.com/rmculpepper/crypto.git#713eaaf45a5e6c55bd3e97a32b2a90f61ef13c4f
+        run: raco pkg install --auto --no-docs --skip-installed git+https://github.com/rmculpepper/crypto.git?path=crypto#713eaaf45a5e6c55bd3e97a32b2a90f61ef13c4f
       - name: App icon (icns from icon-512.png)
         run: |
           ICONSET=dist/icon.iconset
@@ -419,7 +419,7 @@ jobs:
       # the updater verifies manifests through the crypto package (libcrypto
       # FFI bundled with the Racket distribution)
       - name: Install crypto
-        run: raco pkg install --auto --no-docs --skip-installed git+https://github.com/rmculpepper/crypto.git#713eaaf45a5e6c55bd3e97a32b2a90f61ef13c4f
+        run: raco pkg install --auto --no-docs --skip-installed git+https://github.com/rmculpepper/crypto.git?path=crypto#713eaaf45a5e6c55bd3e97a32b2a90f61ef13c4f
       # WiX pinned to v5.0.2 like the taskly/termpilot/bitsmith release
       # pipelines: v7 gates builds behind the OSMF EULA acceptance
       # (WIX7015). glaze falls back to NSIS, then zip, by tool
@@ -505,7 +505,7 @@ jobs:
 
       - name: Install glaze and crypto
         run: |
-          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai/glaze.git#efa18d4e1a5620060a500abaa89dfb12d86c44f2 git+https://github.com/turlamai/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404 git+https://github.com/rmculpepper/crypto.git#713eaaf45a5e6c55bd3e97a32b2a90f61ef13c4f
+          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai/glaze.git#efa18d4e1a5620060a500abaa89dfb12d86c44f2 git+https://github.com/turlamai/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404 git+https://github.com/rmculpepper/crypto.git?path=crypto#713eaaf45a5e6c55bd3e97a32b2a90f61ef13c4f
 
       - name: Download all artifacts
         uses: actions/download-artifact@v4
