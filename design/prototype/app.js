@@ -603,6 +603,7 @@ function finishTurn(c) {
   renderThread(); renderChatHead(); renderRecent();
   // The Core now has this conversation; list it where it belongs.
   refreshConversations();
+  if (current.view === 'apps') loadArtifacts(function () { renderAppsList(); });
 }
 // The engine asks before editing or running something: a confirmation
 // card in the thread, answered with the option the owner picks.
@@ -792,14 +793,59 @@ function appPill(a) {
 function appOwner(a) { return agentById(a.owner); }
 function renderApps() {
   $('nApps').textContent = String(apps.length);
+  // Inside the shell the apps are what engines produced: files in the
+  // conversation directories (POST /api/apps).
+  if (live) { loadArtifacts(function () { renderAppsList(); }); return; }
   var open = current.app && appById(current.app);
   $('appsListPane').hidden = !!open; $('appsOpenPane').hidden = !open;
   if (open) { renderAppOpen(open); return; }
   renderAppsList();
 }
+var liveArtifacts = null;
+function loadArtifacts(after) {
+  fetch('/api/apps', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
+    liveArtifacts = j.artifacts || []; $('nApps').textContent = String(liveArtifacts.length); if (after) after();
+  }).catch(function () { liveArtifacts = []; if (after) after(); });
+}
+function fmtSize(n) { return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB'; }
+function renderLiveArtifacts(box) {
+  $('appDraft').hidden = true;
+  if (!liveArtifacts.length) { box.appendChild(h('div', 'empty', L('还没有产物。让智能体在工作目录里生成文件，成品会出现在这里。', 'No artifacts yet. Ask an agent to write a file; results appear here.'))); return; }
+  liveArtifacts.forEach(function (f) {
+    var b = h('button', 'row-item');
+    var ext = (f.name.split('.').pop() || '').toUpperCase();
+    b.appendChild(h('span', 'app-tile', ext.slice(0, 3)));
+    var t = h('span', 't'); var l1 = h('span', 'l1'); l1.appendChild(h('span', 'name', f.name)); t.appendChild(l1);
+    var conv = convById(f.conversation);
+    t.appendChild(h('span', 'l2', (conv ? S(conv.title) : f.conversation) + ' · ' + ext));
+    b.appendChild(t);
+    b.appendChild(h('span', 'side', h('span', 'when', fmtSize(f.size))));
+    b.addEventListener('click', function () { openArtifact(f); });
+    box.appendChild(b);
+  });
+}
+function openArtifact(f) {
+  fetch('/api/apps/file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversation: f.conversation, name: f.name }) })
+    .then(function (r) { return r.json(); }).then(function (j) {
+      if (!j.file) { setStatus(L('读不到这个文件', 'Could not read the file')); return; }
+      var file = j.file;
+      detailOpen = true;
+      $('detail').hidden = false; $('chat').classList.add('with-detail'); $('detailName').textContent = f.name;
+      var body = $('detailBody'); body.textContent = '';
+      if (file.kind === 'text' && /\.(html?|svg)$/i.test(f.name)) {
+        // A produced page runs on its own: sandboxed, no access to the app.
+        var fr = document.createElement('iframe'); fr.setAttribute('sandbox', ''); fr.style.cssText = 'width:100%;height:100%;border:0;background:#fff';
+        fr.srcdoc = file.text; body.appendChild(fr); return;
+      }
+      if (file.kind === 'image') { var img = document.createElement('img'); img.style.maxWidth = '100%'; img.src = 'data:image/' + (f.name.split('.').pop() || 'png') + ';base64,' + file.data; body.appendChild(img); return; }
+      var pre = h('pre', null, file.text || L('这个文件不能预览（二进制，' + fmtSize(file.size) + '）', 'This file cannot be previewed (binary, ' + fmtSize(file.size) + ')'));
+      pre.style.cssText = 'white-space:pre-wrap;font-family:var(--mono);font-size:12.5px;line-height:1.6;user-select:text;-webkit-user-select:text'; body.appendChild(pre);
+    }).catch(function (e) { setStatus(L('打不开：' + e.message, 'Could not open: ' + e.message)); });
+}
 function renderAppsList() {
   var box = $('appsList');
   box.querySelectorAll('.row-item').forEach(function (n) { n.remove(); });
+  if (live) { renderLiveArtifacts(box); return; }
   $('appDraft').hidden = !appDraft;
   if (appDraft) {
     var sel = $('draftOwner'); sel.textContent = '';
@@ -830,7 +876,9 @@ function renderAppsList() {
     box.appendChild(b);
   });
 }
-$('addApp').addEventListener('click', function () { appDraft = !appDraft; renderAppsList(); if (appDraft) $('draftText').focus(); });
+$('addApp').addEventListener('click', function () {
+  if (live) { setStatus(L('告诉智能体要做什么，产出的文件会出现在这里', 'Tell an agent what to build; the files it writes appear here')); newChat('assistant'); return; }
+  appDraft = !appDraft; renderAppsList(); if (appDraft) $('draftText').focus(); });
 $('draftCancel').addEventListener('click', function () { appDraft = false; renderAppsList(); });
 $('draftStart').addEventListener('click', function () {
   var text = $('draftText').value.trim(); if (!text) { $('draftText').focus(); return; }

@@ -12,6 +12,7 @@
          (prefix-in members: "../../troupe/core/members.rkt")
          (only-in "../../troupe/core/chat.rkt" chat-turn! chat-cancel! chat-answer!)
          (only-in "../../troupe/core/connectors.rkt" load-connectors save-connectors! connector-value)
+         (only-in "../../troupe/core/artifacts.rkt" artifacts artifact-read)
          (only-in "../../troupe/core/history.rkt" history-entries history-summary history-load history-rename! history-delete!)
          (only-in "../../troupe/engines/status.rkt" engine-statuses)
          "../../troupe/core/ops.rkt"
@@ -152,7 +153,18 @@
 
   [(POST "api/conversations/delete" #:returns GValue)
    (conversations-delete [conversation GString])
-   (hasheq 'ok #t 'deleted (history-delete! conversation))])
+   (hasheq 'ok #t 'deleted (history-delete! conversation))]
+
+  ;; Files engines left in conversation directories, and one of them
+  ;; for the preview.
+  [(POST "api/apps" #:returns GValue)
+   (apps)
+   (hasheq 'ok #t 'artifacts (artifacts))]
+
+  [(POST "api/apps/file" #:returns GValue)
+   (apps-file [conversation GString] [name GString])
+   (define file (with-handlers ([exn:fail? (lambda (_) #f)]) (artifact-read conversation name)))
+   (if file (hasheq 'ok #t 'file file) (hasheq 'ok #f))])
 
 ;; The page posts {key: [...]}; GValue may hand the object over with
 ;; symbol or string keys, so both spellings are accepted. A bare list is
