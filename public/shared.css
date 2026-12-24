@@ -160,6 +160,40 @@ button, input, select, textarea { font: inherit; color: inherit; }
   overflow: auto;
 }
 
+/* Sidebar: each agent row with its own conversations underneath. */
+.side-agents { flex: 1; min-height: 0; overflow: auto; }
+.side-agent {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  height: 36px;
+  padding: 0 6px 0 8px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+  color: var(--text);
+}
+.side-agent:hover { background: var(--surface-2); }
+.side-agent[aria-current="true"] { background: var(--bg-selected); }
+.side-agent:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.side-agent .name { flex: 1; min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.side-agent .badge { margin-right: 2px; }
+.side-agent .chev {
+  width: 20px; height: 20px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+}
+.side-agent .chev:hover { background: var(--surface-2); color: var(--text); }
+.side-agent .chev svg { width: 14px; height: 14px; transform: rotate(90deg); transition: transform 0.15s; }
+.side-agent[aria-expanded="false"] .chev svg { transform: none; }
+.side-agents .recent { flex: none; overflow: visible; }
+.side-convs { margin-bottom: 2px; }
+.side-convs .conv { padding-left: 30px; }
+
 .recent .conv {
   display: flex;
   align-items: center;
@@ -192,6 +226,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
   border-top: 1px solid var(--border);
 }
 .sidebar-foot .grow { flex: 1; }
+.sidebar-foot .account { width: auto; padding: 0 8px; gap: var(--space-2); }
+.sidebar-foot .account .avatar { width: 22px; height: 22px; font-size: 12px; }
 .avatar {
   width: 24px;
   height: 24px;
@@ -639,6 +675,8 @@ td.files { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
 /* Settings */
 .settings { display: grid; grid-template-columns: 200px minmax(0, 1fr); flex: 1; min-height: 0; }
 .settings-nav { border-right: 1px solid var(--border); padding: var(--space-4) var(--space-2); display: flex; flex-direction: column; gap: 2px; }
+.settings-nav[hidden] { display: none; }
+.settings.no-tabs { grid-template-columns: minmax(0, 1fr); }
 .settings-body { overflow: auto; padding: var(--space-6) var(--space-8); }
 .settings-body .inner { max-width: 44rem; display: flex; flex-direction: column; gap: var(--space-6); }
 .setting { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-4) 0; border-bottom: 1px solid var(--border); }

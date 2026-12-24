@@ -22,17 +22,23 @@ builds a small tool for the user, it opens inside Troupe in its own frame, the
 user asks the owning agent for changes, and every change is a version that
 can be restored.
 
-Naming: the screens use plain names. Conversations, Agents, Schedules (its own
-screen, with background tasks), Apps and Settings. The built-in agent
-is Assistant.
+Naming: the screens use plain names. Agents, Schedules (its own screen,
+with background tasks), Apps, Manage (Schedules, Connectors, Channels,
+Engines) and the account pages. The built-in agent is Assistant.
+
+Sidebar: it follows Octopus. Every agent is a row with its own conversations
+underneath, so a conversation is found by who it belongs to. Schedules,
+Connectors, Channels and Engines sit in one Manage group; the account entry
+at the bottom opens Notifications, Access and Account and appearance.
+Channels is a page of its own now (it used to be a setting under Access).
 
 Agents no longer carry per-agent capability switches: file and command
 permissions follow the engine's own settings, and Troupe asks the owner
 before an action that cannot be taken back.
 
 The separate Needs you screen is gone. A question or a confirmation is
-answered in the conversation, and Conversations shows how many wait for the
-owner.
+answered in the conversation, and the agent's row in the sidebar shows how
+many of its conversations wait for the owner.
 
 The Files screen is gone too. Agents keep clear of each other's files as
 a rule the Core enforces, not as a screen.

@@ -173,10 +173,20 @@ function show(view, opts) {
   if (view === 'apps') { if (opts && opts.app) current.app = opts.app; if (!current.app || !appById(current.app)) { current.app = null; } current.open = true; }
   VIEWS.forEach(function (v) {
     var nav = document.querySelector('.nav-item[data-view="' + v + '"]');
-    if (nav) { if (v === view) nav.setAttribute('aria-current', 'page'); else if (v !== 'settings' || view !== 'settings') nav.removeAttribute('aria-current'); }
+    if (nav) { if (v === view) nav.setAttribute('aria-current', 'page'); else nav.removeAttribute('aria-current'); }
     var el = $('view' + v.charAt(0).toUpperCase() + v.slice(1));
     if (el) el.hidden = v !== view;
   });
+  // Manage items are tabs of the settings page; the account item is current on the others.
+  var manageTab = false;
+  document.querySelectorAll('.nav-item[data-manage]').forEach(function (n) {
+    var on = view === 'settings' && n.getAttribute('data-manage') === settingsTab;
+    if (on) manageTab = true;
+    if (on) n.setAttribute('aria-current', 'page'); else n.removeAttribute('aria-current');
+  });
+  var account = document.querySelector('.sidebar-foot .nav-item[data-view="settings"]');
+  if (account) { if (view === 'settings' && !manageTab) account.setAttribute('aria-current', 'page'); else account.removeAttribute('aria-current'); }
+  renderRecent();
   syncLayout();
   if (view === 'chat') { renderChatHead(); renderThread(); }
   if (view === 'apps') renderApps();
@@ -192,8 +202,12 @@ function syncLayout() {
 document.querySelectorAll('.nav-item[data-view]').forEach(function (b) {
   b.addEventListener('click', function () {
     var v = b.getAttribute('data-view');
+    if (v === 'settings' && /^(engines|connectors|channels)$/.test(settingsTab)) settingsTab = 'notify';
     if (v === 'chat') show('chat'); else { if (v === 'apps') current.app = null; current.open = true; show(v); }
   });
+});
+document.querySelectorAll('.nav-item[data-manage]').forEach(function (b) {
+  b.addEventListener('click', function () { settingsTab = b.getAttribute('data-manage'); current.open = true; show('settings'); });
 });
 $('backBtn').addEventListener('click', function () { current.open = false; syncLayout(); });
 // Phone back buttons on the other pages.
@@ -212,26 +226,43 @@ window.matchMedia('(max-width: 720px)').addEventListener('change', function (e) 
   document.head.appendChild(css);
 })();
 
-// ---- sidebar recent list ----------------------------------------------------------
+// ---- sidebar: every agent with its own conversations -----------------------------
+var sideClosed = {};
 function renderRecent() {
-  var box = $('recent'); box.textContent = '';
-  convs.forEach(function (c) {
-    var b = h('button', 'conv'); b.setAttribute('role', 'listitem');
-    b.setAttribute('aria-current', current.view === 'chat' && current.chat === c.id ? 'true' : 'false');
-    var a = agentById(c.agent);
-    b.appendChild(h('span', 'avatar' + (a.builtIn ? ' accent' : ''), a.initial));
-    b.appendChild(h('span', 'title', S(c.title)));
-    var st = h('span', 'state ' + (c.state === 'needs' ? 'needs' : ''));
-    st.title = stateLabel(c.state);
-    st.appendChild(icon(c.state === 'working' ? 'clock' : c.state === 'needs' ? 'dot' : c.state === 'failed' ? 'alert' : 'chevron'));
-    b.appendChild(st);
-    b.appendChild(h('span', 'time', c.time));
-    b.addEventListener('click', function () { show('chat', { chat: c.id }); });
-    box.appendChild(b);
+  var box = $('sideAgents'); box.textContent = '';
+  agents.forEach(function (a) {
+    var mine = convs.filter(function (c) { return c.agent === a.id; });
+    var waiting = mine.filter(function (c) { return c.state === 'needs'; }).length;
+    var closed = !!sideClosed[a.id];
+    var row = h('button', 'side-agent');
+    // Only the open conversation is marked; the agent row is marked on the agent page.
+    row.setAttribute('aria-current', current.view === 'agents' && selectedMember === a.id ? 'true' : 'false');
+    row.setAttribute('aria-expanded', closed ? 'false' : 'true');
+    row.appendChild(h('span', 'avatar' + (a.builtIn ? ' accent' : ''), a.initial));
+    row.appendChild(h('span', 'name', S(a.name)));
+    // The number on an agent counts its conversations that wait for the owner.
+    if (waiting) row.appendChild(h('span', 'badge', String(waiting)));
+    var chev = h('span', 'chev'); chev.setAttribute('role', 'button'); chev.title = L('收起或展开这个智能体的对话', 'Collapse or expand this agent\'s conversations'); chev.appendChild(icon('chevron')); row.appendChild(chev);
+    // The row opens the agent; the chevron only folds its conversations.
+    row.addEventListener('click', function () { selectedMember = a.id; current.open = true; show('agents'); });
+    chev.addEventListener('click', function (e) { e.stopPropagation(); sideClosed[a.id] = !closed; renderRecent(); });
+    box.appendChild(row);
+    if (closed) return;
+    var list = h('div', 'recent side-convs');
+    mine.forEach(function (c) {
+      var b = h('button', 'conv'); b.setAttribute('role', 'listitem');
+      b.setAttribute('aria-current', current.view === 'chat' && current.chat === c.id ? 'true' : 'false');
+      b.appendChild(h('span', 'title', S(c.title)));
+      var st = h('span', 'state ' + (c.state === 'needs' ? 'needs' : ''));
+      st.title = stateLabel(c.state);
+      st.appendChild(icon(c.state === 'working' ? 'clock' : c.state === 'needs' ? 'dot' : c.state === 'failed' ? 'alert' : 'chevron'));
+      b.appendChild(st);
+      b.appendChild(h('span', 'time', c.time));
+      b.addEventListener('click', function () { show('chat', { chat: c.id }); });
+      list.appendChild(b);
+    });
+    box.appendChild(list);
   });
-  var needs = convs.filter(function (c) { return c.state === 'needs'; }).length;
-  // Conversations carries the number waiting for the owner; it hides at zero.
-  var n = $('nActive'); n.textContent = String(needs); n.hidden = needs === 0;
 }
 function stateLabel(s) {
   return { working: L('工作中', 'Working'), needs: L('等你回答', 'Waiting for you'), failed: L('上一轮失败', 'Last turn failed'), idle: L('空闲', 'Idle') }[s];
@@ -682,6 +713,12 @@ var connectors = [
   { name: 'MCP 服务器', d: { zh: '按地址添加任意 MCP 服务器', en: 'Add any MCP server by address' }, on: null }
 ];
 function renderSettings() {
+  var TAB_TITLES = { engines: L('引擎', 'Engines'), connectors: L('连接', 'Connectors'), channels: L('渠道', 'Channels'), notify: L('通知', 'Notifications'), access: L('访问', 'Access'), account: L('账户与外观', 'Account and appearance') };
+  $('settingsTitle').textContent = TAB_TITLES[settingsTab] || '';
+  // Manage tabs are chosen in the sidebar; the inner tabs only cover account-side pages.
+  var manage = /^(engines|connectors|channels)$/.test(settingsTab);
+  $('settingsNav').hidden = manage;
+  $('settingsNav').parentNode.classList.toggle('no-tabs', manage);
   $('settingsNav').querySelectorAll('.nav-item').forEach(function (b) { if (b.getAttribute('data-s') === settingsTab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   var body = $('settingsBody'); body.textContent = '';
   function section(title, sub) { var s = h('div', 'section'); s.style.marginBottom = '0'; var hd = h('div', 'section-head'); hd.appendChild(h('h2', null, title)); if (sub) hd.appendChild(h('span', 'sub', sub)); s.appendChild(hd); return s; }
@@ -721,10 +758,15 @@ function renderSettings() {
     var c4 = h('div', 'card'); c4.style.padding = '0 16px';
     c4.appendChild(setting(L('局域网地址', 'Local address'), null, h('span', 'mono', 'http://192.168.1.10:8080')));
     c4.appendChild(setting(L('公网访问', 'Public address'), L('一个命令生成带 HTTPS 的公网地址，随时可以关掉。', 'One command gives an HTTPS address you can turn off at any time.'), toggle(true, function (v) { setStatus(v ? L('公网地址：https://ren.troupe.site', 'Public address: https://ren.troupe.site') : L('公网访问已关闭', 'Public access turned off')); })));
-    c4.appendChild(setting(L('外部渠道', 'Outside channels'), L('Claude、Gemini 或任何 MCP 客户端可以和你指定的智能体对话。', 'Claude, Gemini or any MCP client can talk to the Agents you choose.'), h('button', 'sm', L('管理', 'Manage'))));
     s4.appendChild(c4);
     var s5 = section(L('手机应用', 'Phone apps'), L('iPhone、iPad 和 Android 的原生应用是手机上唯一的入口；通知只带一句「有智能体在等你」，内容回到这台服务器上取。', 'Native apps on iPhone, iPad and Android are the only phone entry. A notification carries just "an agent needs you"; the content is fetched from this server.'));
     body.appendChild(s4); body.appendChild(s5);
+  } else if (settingsTab === 'channels') {
+    var s7 = section(L('渠道', 'Channels'), L('你已有的聊天工具和别的客户端，可以直接找到你的智能体。', 'The chat tools you already use, and other clients, can reach your agents.'));
+    var c7 = h('div', 'card'); c7.style.padding = '0 16px';
+    c7.appendChild(setting(L('外部渠道', 'Outside channels'), L('Claude、Gemini 或任何 MCP 客户端可以和你指定的智能体对话。', 'Claude, Gemini or any MCP client can talk to the agents you choose.'), h('button', 'sm', L('管理', 'Manage'))));
+    s7.appendChild(c7);
+    body.appendChild(s7);
   } else {
     var s6 = section(L('账户', 'Account'));
     var c6 = h('div', 'card'); c6.style.padding = '0 16px';
@@ -755,6 +797,7 @@ $('langToggle').addEventListener('click', function () { lang = lang === 'zh' ? '
 (function boot() {
   var q = null;
   try { q = new URLSearchParams(location.search); } catch (e) {}
+  if (q && q.get('tab')) settingsTab = q.get('tab');
   if (q && q.get('lang') === 'en') lang = 'en';
   if (q && (q.get('theme') === 'light' || q.get('theme') === 'dark')) {
     document.documentElement.setAttribute('data-theme', q.get('theme'));
@@ -770,6 +813,8 @@ $('langToggle').addEventListener('click', function () { lang = lang === 'zh' ? '
   if (demo === 'error') current.chat = 'build';
   applyLang();
   show((q && q.get('view')) || 'chat', { chat: current.chat });
+  // Phone: without an explicit page the sidebar is the landing screen.
+  if (current.narrow && !(q && (q.get('view') || q.get('chat')))) { current.open = false; syncLayout(); }
   if (q && q.get('panel') === '1') { var art = threads[current.chat].filter(function (i) { return i.type === 'artifact'; })[0]; if (art) openDetail(art.name); }
   if (q && q.get('lang') === 'en' && $('input').getAttribute('data-en-placeholder')) $('input').placeholder = $('input').getAttribute('data-en-placeholder');
   // Layout probe for review: lists what is wider than the viewport.
