@@ -779,7 +779,7 @@ if (live) {
 
 function renderSchedules() {
   var sb = $('scheduleTable').querySelector('tbody'); sb.textContent = '';
-  if (live) { renderLiveSchedules(sb); return; }
+  if (live) { $('bgTable').querySelector('tbody').textContent = ''; renderLiveSchedules(sb); return; }
   schedules.forEach(function (s) {
     var a = agentById(s.agent), tr = document.createElement('tr');
     function td(label, cls, node) { var td = document.createElement('td'); td.className = cls || ''; td.setAttribute('data-label', label); if (node) td.appendChild(node); else td.textContent = ''; return td; }
@@ -1092,6 +1092,12 @@ if (live) fetch('/api/engines', { method: 'POST' }).then(function (r) { return r
   liveEngines = {}; (j.engines || []).forEach(function (e) { liveEngines[e.id] = e; });
   if (current.view === 'settings' && settingsTab === 'engines') renderSettings();
 }).catch(function () {});
+// Owner preferences the Core keeps (notifications); the prototype has no Core.
+var liveSettings = {};
+if (live) fetch('/api/settings', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
+  liveSettings = j.settings || {};
+  if (current.view === 'settings' && settingsTab === 'notify') renderSettings();
+}).catch(function () {});
 var connectors = [
   { name: 'GitHub', d: { zh: '3 个智能体在用', en: 'Used by 3 agents' }, on: true },
   { name: { zh: '飞书', en: 'Lark' }, d: { zh: '助理在用', en: 'Used by the Assistant' }, on: true },
@@ -1177,6 +1183,9 @@ function renderSettings() {
     });
     s.appendChild(card); body.appendChild(s);
   } else if (settingsTab === 'connectors') {
+    // Inside the shell the only connectors are the MCP servers the owner
+    // registered; the service list below is the prototype's.
+    if (!live) {
     var s2 = section(L('连接', 'Connectors'), L('智能体可以使用的服务。每个智能体只能用你分配给它的连接。', 'Services agents may use. An agent only reaches the connectors you give it.'));
     var c2 = h('div', 'card'); c2.style.padding = '0 16px';
     connectors.forEach(function (c) {
@@ -1186,34 +1195,51 @@ function renderSettings() {
       c2.appendChild(setting(typeof c.name === 'string' ? c.name : S(c.name), S(c.d), control));
     });
     s2.appendChild(c2); body.appendChild(s2);
+    }
     if (live) renderMcp(body);
   } else if (settingsTab === 'notify') {
     var s3 = section(L('通知', 'Notifications'), L('只在智能体问你或等你确认时通知，其他时候不打扰。', 'Only when an agent asks or waits for you. Nothing else.'));
     var c3 = h('div', 'card'); c3.style.padding = '0 16px';
-    c3.appendChild(setting(L('这部设备', 'This device'), L('你正在使用的浏览器或桌面应用。', 'The browser or desktop app you are using now.'), toggle(true, null)));
-    c3.appendChild(setting('iPhone 与 iPad', L('原生应用，随移动端提供。通知里可以直接确认或拒绝。', 'Native app, delivered with the mobile phase. Confirm or decline right in the notification.'), toggle(false, null)));
-    c3.appendChild(setting('Android', L('原生应用，随移动端提供。', 'Native app, delivered with the mobile phase.'), toggle(false, null)));
-    c3.appendChild(setting(L('免打扰', 'Quiet hours'), L('23:00 到 08:00 之间不推送，等你确认的事照常等。', 'No push between 23:00 and 08:00; confirmations simply wait.'), toggle(false, null)));
+    function setPref(key, v) {
+      fetch('/api/settings/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: key, value: v }) })
+        .then(function (r) { return r.json(); }).then(function (j) { liveSettings = j.settings || {}; })
+        .catch(function (e) { setStatus(L('保存失败：' + e.message, 'Could not save: ' + e.message)); });
+    }
+    c3.appendChild(setting(L('这部设备', 'This device'), L('智能体提问或等你确认时，弹出系统通知；窗口开着时只在应用里标出来。', 'A system notification when an agent asks or waits for you; inside the app it is only marked.'), toggle(live ? liveSettings['notify.device'] !== false : true, function (v) { if (live) setPref('notify.device', v); })));
+    c3.appendChild(setting(L('免打扰', 'Quiet hours'), L('23:00 到 08:00 之间不弹出通知，等你确认的事照常等。', 'No notifications between 23:00 and 08:00; confirmations simply wait.'), toggle(live ? !!liveSettings['notify.quiet'] : false, function (v) { if (live) setPref('notify.quiet', v); })));
+    if (!live) {
+      c3.appendChild(setting('iPhone 与 iPad', L('原生应用，随移动端提供。通知里可以直接确认或拒绝。', 'Native app, delivered with the mobile phase. Confirm or decline right in the notification.'), toggle(false, null)));
+      c3.appendChild(setting('Android', L('原生应用，随移动端提供。', 'Native app, delivered with the mobile phase.'), toggle(false, null)));
+    } else {
+      c3.appendChild(setting(L('手机', 'Phone'), L('手机端随移动端阶段提供；现在智能体在等你时，只有这部电脑会收到通知。', 'Phone apps come with the mobile phase; for now only this computer is notified when an agent waits.'), h('span', 'pill offline', L('未提供', 'Not yet'))));
+    }
     s3.appendChild(c3); body.appendChild(s3);
   } else if (settingsTab === 'access') {
     var s4 = section(L('访问', 'Access'), L('从别的设备连接到这台服务器。', 'Reach this server from other devices.'));
-    var c4 = h('div', 'card'); c4.style.padding = '0 16px';
-    c4.appendChild(setting(L('局域网地址', 'Local address'), null, h('span', 'mono', 'http://192.168.1.10:8080')));
-    c4.appendChild(setting(L('公网访问', 'Public address'), L('一个命令生成带 HTTPS 的公网地址，随时可以关掉。', 'One command gives an HTTPS address you can turn off at any time.'), toggle(true, function (v) { setStatus(v ? L('公网地址：https://ren.troupe.site', 'Public address: https://ren.troupe.site') : L('公网访问已关闭', 'Public access turned off')); })));
-    s4.appendChild(c4);
+    if (live) {
+      var c4l = h('div', 'card'); c4l.style.padding = '0 16px';
+      c4l.appendChild(setting(L('局域网地址', 'Local address'), L('Troupe 现在是这台电脑上的应用，还没有开放局域网访问；开放后这里会显示地址。', 'Troupe is an app on this computer for now; no LAN access yet. The address will show here when it opens.'), h('span', 'pill offline', L('未开放', 'Not open'))));
+      c4l.appendChild(setting(L('公网访问', 'Public address'), L('公网地址随服务器版本提供。', 'A public address comes with the server version.'), h('span', 'pill offline', L('未开放', 'Not open'))));
+      s4.appendChild(c4l);
+    } else {
+      var c4 = h('div', 'card'); c4.style.padding = '0 16px';
+      c4.appendChild(setting(L('局域网地址', 'Local address'), null, h('span', 'mono', 'http://192.168.1.10:8080')));
+      c4.appendChild(setting(L('公网访问', 'Public address'), L('一个命令生成带 HTTPS 的公网地址，随时可以关掉。', 'One command gives an HTTPS address you can turn off at any time.'), toggle(true, function (v) { setStatus(v ? L('公网地址：https://ren.troupe.site', 'Public address: https://ren.troupe.site') : L('公网访问已关闭', 'Public access turned off')); })));
+      s4.appendChild(c4);
+    }
     var s5 = section(L('手机应用', 'Phone apps'), L('iPhone、iPad 和 Android 的原生应用是手机上唯一的入口；通知只带一句「有智能体在等你」，内容回到这台服务器上取。', 'Native apps on iPhone, iPad and Android are the only phone entry. A notification carries just "an agent needs you"; the content is fetched from this server.'));
     body.appendChild(s4); body.appendChild(s5);
   } else if (settingsTab === 'channels') {
     var s7 = section(L('渠道', 'Channels'), L('你已有的聊天工具和别的客户端，可以直接找到你的智能体。', 'The chat tools you already use, and other clients, can reach your agents.'));
     var c7 = h('div', 'card'); c7.style.padding = '0 16px';
-    c7.appendChild(setting(L('外部渠道', 'Outside channels'), L('Claude、Gemini 或任何 MCP 客户端可以和你指定的智能体对话。', 'Claude, Gemini or any MCP client can talk to the agents you choose.'), h('button', 'sm', L('管理', 'Manage'))));
+    c7.appendChild(setting(L('外部渠道', 'Outside channels'), live ? L('飞书等聊天工具的接入还没有做；做之前智能体只能在这个应用里对话。', 'Chat tools such as Lark are not connected yet; until then agents talk only inside this app.') : L('Claude、Gemini 或任何 MCP 客户端可以和你指定的智能体对话。', 'Claude, Gemini or any MCP client can talk to the agents you choose.'), live ? h('span', 'pill offline', L('未接入', 'Not connected')) : h('button', 'sm', L('管理', 'Manage'))));
     s7.appendChild(c7);
     body.appendChild(s7);
   } else {
     var s6 = section(L('账户', 'Account'));
     var c6 = h('div', 'card'); c6.style.padding = '0 16px';
     c6.appendChild(setting(L('管理员', 'Admin'), L('吉人 · ren.ji', '吉人 · ren.ji'), h('span', 'pill idle', L('本机', 'local'))));
-    c6.appendChild(setting(L('邀请', 'Invite'), L('新账户只能由管理员邀请加入。', 'New accounts join by invitation only.'), h('button', 'sm', L('邀请', 'Invite'))));
+    if (!live) c6.appendChild(setting(L('邀请', 'Invite'), L('新账户只能由管理员邀请加入。', 'New accounts join by invitation only.'), h('button', 'sm', L('邀请', 'Invite'))));
     s6.appendChild(c6);
     var s7 = section(L('外观', 'Appearance'));
     var c7 = h('div', 'card'); c7.style.padding = '0 16px';

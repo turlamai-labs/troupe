@@ -14,6 +14,8 @@
          (only-in "../../troupe/core/connectors.rkt" load-connectors save-connectors! connector-value)
          (only-in "../../troupe/core/artifacts.rkt" artifacts artifact-read)
          "../../troupe/core/schedules.rkt"
+         (prefix-in settings: "../../troupe/core/settings.rkt")
+         (prefix-in sys: glaze/sys/main)
          (only-in "../../troupe/core/history.rkt" history-entries history-summary history-load history-rename! history-delete!)
          (only-in "../../troupe/engines/status.rkt" engine-statuses)
          "../../troupe/core/ops.rkt"
@@ -43,6 +45,19 @@
   (define all (members-now))
   (define m (for/first ([m (in-list all)] #:when (equal? (members:member-id m) id)) m))
   (if m (members:member-instructions m) ""))
+
+;; ---------- notifications -----------------------------------------------------
+;; A question from an engine is the one thing worth a desktop
+;; notification. The owner can turn it off, and quiet hours (23:00 to
+;; 08:00 local) hold it back; the question still waits in the app.
+(define (notify-owner! member-id title)
+  (when (settings:setting-ref "notify.device" #t)
+    (define h (date-hour (seconds->date (current-seconds))))
+    (unless (and (settings:setting-ref "notify.quiet" #f) (or (>= h 23) (< h 8)))
+      (define m (for/first ([m (in-list (members-now))] #:when (equal? (members:member-id m) member-id)) m))
+      (with-handlers ([exn:fail? void])
+        (sys:notify! (format "Troupe · ~a" (if m (members:member-name m) member-id))
+                     (if (and (string? title) (> (string-length title) 0)) title "The agent waits for you"))))))
 
 ;; ---------- schedules ------------------------------------------------------
 ;; One runner for the whole app. A due schedule runs one turn in a
@@ -133,7 +148,7 @@
       (with-handlers ([exn:fail? (lambda (e) (send 'error (hasheq 'message (exn-message e))))])
         (define result (chat-turn! (member-engine-id agent) conversation text
                                    (lambda (piece) (send 'chunk (hasheq 'text piece)))
-                                   (lambda (question) (send 'question question))
+                                   (lambda (question) (notify-owner! agent (hash-ref question 'title "")) (send 'question question))
                                    (lambda (tool) (send 'tool tool)) (member-instructions agent)))
         (send 'done (hasheq 'stopReason (hash-ref result 'stopReason "end_turn"))))))]
 
@@ -198,7 +213,18 @@
        (if prev (struct-copy schedule s [last (schedule-last prev)] [last-state (schedule-last-state prev)]) s)))
    (set-box! schedules-box saved)
    (save-schedules! saved)
-   (hasheq 'ok #t 'schedules (map schedule-value saved))])
+   (hasheq 'ok #t 'schedules (map schedule-value saved))]
+
+  ;; Owner preferences the Core reads (notifications and their quiet
+  ;; hours); one key at a time.
+  [(POST "api/settings" #:returns GValue)
+   (settings)
+   (hasheq 'ok #t 'settings (settings:settings-value))]
+
+  [(POST "api/settings/save" #:returns GValue)
+   (settings-save [key GString] [value GValue])
+   (settings:setting-set! key value)
+   (hasheq 'ok #t 'settings (settings:settings-value))])
 
 ;; The page posts {key: [...]}; GValue may hand the object over with
 ;; symbol or string keys, so both spellings are accepted. A bare list is
