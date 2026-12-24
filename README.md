@@ -3,7 +3,7 @@
 A self-hosted team of long-lived AI agents that keep working while you are away. Agents run on schedules and background tasks, hand work to each other, and come to you only when a decision is needed. Your data stays on your own machine or server.
 
 - **Agents, not chat windows.** Each agent has a role, capabilities you switch on or off, skills and connectors.
-- **Needs you.** Everything an agent is waiting for you to answer or confirm is in one place.
+
 - **Schedules.** Schedules and background tasks keep running without a browser; the result lands in the conversation.
 - **Files.** See which files an agent is changing so agents do not overwrite each other.
 - **Apps.** Ask an agent for a small web tool, open it inside Troupe and ask for changes; every change is a version you can go back to.

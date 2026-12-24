@@ -29,7 +29,6 @@
     ("chat-working" "chat" "&demo=working")
     ("chat-error" "chat" "&demo=error")
     ("agents" "agents" "")
-    ("todo" "todo" "")
     ("files" "files" "")
     ("apps" "apps" "")
     ("app-open" "apps" "&app=board&history=1")

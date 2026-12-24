@@ -1,9 +1,9 @@
 'use strict';
 
 // Troupe prototype shell — fixture-driven and offline. It demonstrates the
-// interaction contract for the core screens (conversation, to do, agents,
+// interaction contract for the core screens (conversation, agents,
 // Files, apps, settings) on desktop and phone widths. Nothing here talks to a
-// network. Review entry: ?view=chat|todo|agents|schedules|files|apps|settings,
+// network. Review entry: ?view=chat|agents|schedules|files|apps|settings,
 // ?lang=en, ?theme=dark|light, ?chat=<id>, ?app=board|deps|standup|new,
 // ?demo=working|error|offline, ?panel=1. Tokens live in shared.css only.
 
@@ -147,7 +147,7 @@ function applyLang() {
   $('themeToggle').setAttribute('aria-label', L('切换浅色/深色外观', 'Switch light/dark appearance'));
   $('protoNote').textContent = L('原型 · 固定样例数据', 'Prototype · fixture data');
   document.title = 'Troupe';
-  renderRecent(); renderChatHead(); renderThread(); renderAgents(); renderNeeds(); renderSchedules(); renderFiles(); renderApps(); renderSettings();
+  renderRecent(); renderChatHead(); renderThread(); renderAgents(); renderSchedules(); renderFiles(); renderApps(); renderSettings();
   setStatus(L('就绪', 'Ready'));
 }
 var darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
@@ -175,7 +175,7 @@ function syncThemeIcons() {
 })();
 
 // ---- navigation -----------------------------------------------------------------
-var VIEWS = ['chat', 'todo', 'agents', 'schedules', 'files', 'apps', 'settings'];
+var VIEWS = ['chat', 'agents', 'schedules', 'files', 'apps', 'settings'];
 var current = { view: 'chat', chat: 'digest', app: null, narrow: window.matchMedia('(max-width: 720px)').matches, open: false };
 function show(view, opts) {
   if (VIEWS.indexOf(view) < 0) view = 'chat';
@@ -209,7 +209,7 @@ document.querySelectorAll('.nav-item[data-view]').forEach(function (b) {
 });
 $('backBtn').addEventListener('click', function () { current.open = false; syncLayout(); });
 // Phone back buttons on the other pages.
-[['viewAgents', 'mName'], ['viewTodo', 'h1'], ['viewSchedules', 'h1'], ['viewFiles', 'h1'], ['viewApps', 'h1'], ['viewSettings', 'h1']].forEach(function (p) {
+[['viewAgents', 'mName'], ['viewSchedules', 'h1'], ['viewFiles', 'h1'], ['viewApps', 'h1'], ['viewSettings', 'h1']].forEach(function (p) {
   var head = $(p[0]).querySelector('.page-head');
   if (!head) return;
   var b = h('button', 'quiet icon-btn back'); b.setAttribute('aria-label', 'Back'); b.appendChild(icon('back'));
@@ -242,9 +242,8 @@ function renderRecent() {
     box.appendChild(b);
   });
   var needs = convs.filter(function (c) { return c.state === 'needs'; }).length;
-  var active = convs.filter(function (c) { return c.state === 'working'; }).length + agents.filter(function (a) { return a.state === 'working'; }).length;
-  $('nNeeds').textContent = String(needs); $('nNeeds').hidden = needs === 0;
-  $('nActive').textContent = String(active);
+  // Conversations carries the number waiting for the owner; it hides at zero.
+  var n = $('nActive'); n.textContent = String(needs); n.hidden = needs === 0;
 }
 function stateLabel(s) {
   return { working: L('工作中', 'Working'), needs: L('等你回答', 'Waiting for you'), failed: L('上一轮失败', 'Last turn failed'), idle: L('空闲', 'Idle') }[s];
@@ -346,7 +345,7 @@ function answer(node, it, label) {
   var fresh = elDecision(it); node.replaceWith(fresh);
   var c = convById(current.chat); c.state = 'idle';
   setStatus(L('已回答：', 'Answered: ') + label);
-  renderRecent(); renderChatHead(); renderNeeds(); renderSchedules();
+  renderRecent(); renderChatHead(); renderSchedules();
 }
 function renderThread() {
   var box = $('thread'); box.textContent = '';
@@ -505,30 +504,6 @@ function agentLabel(a) { return a.state === 'working' ? L('工作中', 'Working'
 $('addMember').addEventListener('click', function () { setStatus(L('新建智能体：原型里不创建', 'New Agent: not created in the prototype')); });
 $('mTalk').addEventListener('click', function () { setStatus(L('打开与 ' + S(agentById(selectedMember).name) + ' 的对话', 'Opening a conversation with ' + S(agentById(selectedMember).name))); });
 
-// ---- Needs you ------------------------------------------------------------------------------
-function renderNeeds() {
-  var list = $('needsList'); list.textContent = '';
-  var pending = [];
-  convs.forEach(function (c) { threads[c.id].forEach(function (it) { if (it.type === 'decision' && !it.answered) pending.push({ conv: c, it: it }); }); });
-  $('needsSub').textContent = pending.length ? L('这些事在等你回答，其他工作照常进行。', 'These wait for you; everything else keeps running.') : '';
-  if (!pending.length) {
-    var e = h('div', 'card'); var inner = h('div', 'empty'); inner.style.padding = '24px 32px';
-    inner.appendChild(h('h3', null, L('现在没有等你决定的事。', 'Nothing waits for you right now.')));
-    inner.appendChild(h('p', null, L('智能体遇到需要你拍板的事，会出现在这里，并发到你的手机应用上。', 'When an agent needs a decision it shows up here and is sent to your phone app.')));
-    e.appendChild(inner); list.appendChild(e);
-  }
-  pending.forEach(function (p) {
-    var card = h('div', 'card'); var row = h('div', 'row-item');
-    var a = agentById(p.conv.agent);
-    row.appendChild(h('span', 'avatar lg' + (a.builtIn ? ' accent' : ''), a.initial));
-    var t = h('span', 't'); var l1 = h('span', 'l1'); l1.appendChild(h('span', 'name', S(a.name))); l1.appendChild(h('span', 'pill ' + (p.it.kind === 'confirm' ? 'needs' : ''), p.it.kind === 'confirm' ? L('确认', 'Confirm') : L('提问', 'Question')));
-    t.appendChild(l1); t.appendChild(h('span', 'l2', S(p.it.q)));
-    row.appendChild(t);
-    var side = h('span', 'side'); side.appendChild(h('span', null, L('已等 12 分钟', 'waiting 12 min'))).style.cssText = 'font-size:12px;color:var(--muted);white-space:nowrap';
-    var go = h('button', 'sm primary', L('去回答', 'Answer')); go.addEventListener('click', function () { show('chat', { chat: p.conv.id }); });
-    side.appendChild(go); row.appendChild(side); card.appendChild(row); list.appendChild(card);
-  });
-}
 function renderSchedules() {
   var sb = $('scheduleTable').querySelector('tbody'); sb.textContent = '';
   schedules.forEach(function (s) {

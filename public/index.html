@@ -47,8 +47,7 @@
 <div class="layout">
   <nav class="sidebar" id="sidebar" aria-label="主导航">
     <button type="button" class="new-chat" id="newChat"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg><span data-zh="新对话" data-en="New conversation"></span></button>
-    <button type="button" class="nav-item" data-view="chat" aria-current="page"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chat"/></svg><span class="grow" data-zh="对话" data-en="Conversations"></span><span class="count" id="nActive">2</span></button>
-    <button type="button" class="nav-item" data-view="todo"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-bell"/></svg><span class="grow" data-zh="待处理" data-en="Needs you"></span><span class="badge" id="nNeeds">1</span></button>
+    <button type="button" class="nav-item" data-view="chat" aria-current="page"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chat"/></svg><span class="grow" data-zh="对话" data-en="Conversations"></span><span class="badge" id="nActive" hidden></span></button>
     <button type="button" class="nav-item" data-view="agents"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-users"/></svg><span class="grow" data-zh="智能体" data-en="Agents"></span><span class="count">4</span></button>
     <button type="button" class="nav-item" data-view="schedules"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-calendar"/></svg><span class="grow" data-zh="日程" data-en="Schedules"></span></button>
     <button type="button" class="nav-item" data-view="files"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-book"/></svg><span class="grow" data-zh="文件" data-en="Files"></span></button>
@@ -143,17 +142,6 @@
           </div></div>
         </div>
       </div>
-    </section>
-
-    <!-- ===================== 待处理 ===================== -->
-    <section class="view" id="viewTodo" hidden>
-      <div class="page-head"><h1 data-zh="待处理" data-en="Needs you"></h1><span class="sub" data-zh="智能体等你回答或确认的事，都在这里。" data-en="Everything an agent is waiting for you to answer or confirm."></span></div>
-      <div class="page-body"><div class="page-body-inner narrow" style="max-width:52rem">
-        <div class="section">
-          <div class="section-head"><h2 data-zh="需要你" data-en="Needs you"></h2><span class="sub" id="needsSub"></span></div>
-          <div id="needsList"></div>
-        </div>
-      </div></div>
     </section>
 
     <!-- ===================== 日程 ===================== -->

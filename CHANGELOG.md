@@ -22,8 +22,12 @@ builds a small tool for the user, it opens inside Troupe in its own frame, the
 user asks the owning agent for changes, and every change is a version that
 can be restored.
 
-Naming: the screens use plain names. Conversations, Needs you (what waits
-for your answer), Agents, Schedules (now its own screen, with background
-tasks), Files, Apps and Settings. The built-in agent is Assistant.
+Naming: the screens use plain names. Conversations, Agents, Schedules (its own
+screen, with background tasks), Files, Apps and Settings. The built-in agent
+is Assistant.
+
+The separate Needs you screen is gone. A question or a confirmation is
+answered in the conversation, and Conversations shows how many wait for the
+owner.
 
 Core: the built-in agent's id is ssistant (was stagehand).
