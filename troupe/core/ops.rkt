@@ -9,6 +9,8 @@
 ;;   troupe-cli status             the whole troupe in one value
 ;;   troupe-cli members.list       every member
 ;;   troupe-cli members.get id=... one member, or not-found
+;;   troupe-cli chat member=assistant conversation=c1 text=...
+;;                                 one turn, the reply when the engine ends it
 ;;
 ;; Permissions are declared per operation ('read / 'write / 'sensitive)
 ;; and enforced by the adapter's authorization policy, not here.
@@ -18,6 +20,7 @@
          keel/value
          racket/format
          racket/string
+         (only-in "chat.rkt" chat-turn!)
          "members.rkt"
          "version.rkt")
 
@@ -45,7 +48,11 @@
                          (schema-record "Status"
                                         (list (schema-field "version" String)
                                               (schema-field "members" (list-type (reference-type "Member")))
-                                              (schema-field "needs-owner" Int64))))
+                                              (schema-field "needs-owner" Int64)))
+                         (schema-record "Reply"
+                                        (list (schema-field "conversation" String)
+                                              (schema-field "text" String)
+                                              (schema-field "stopReason" String))))
                    #:enums
                    (list (schema-enum "MemberState" '(idle working needs offline)))))
 
@@ -125,5 +132,29 @@
                     #:permission 'write
                     #:handler (lambda (input)
                                 (map member-record (members-save! (hash-ref input "members")))))
+    ;; One turn from the command line: the member's engine answers in the
+    ;; given conversation. Blocks until the turn ends.
+    (make-operation "chat"
+                    (list (schema-parameter "member" String)
+                          (schema-parameter "conversation" String)
+                          (schema-parameter "text" String))
+                    (reference-type "Reply")
+                    (list not-found)
+                    #:description "Send one message as a member and wait for the engine's reply."
+                    #:permission 'write
+                    #:handler
+                    (lambda (input)
+                      (define m (find-member (hash-ref input "member")))
+                      (if (not m)
+                          (make-app-error not-found
+                                          (format "no member named ~a" (hash-ref input "member"))
+                                          (hash "id" (hash-ref input "member")))
+                          (let* ([reply ""]
+                                 [result (chat-turn! (member-engine m) (hash-ref input "conversation") (hash-ref input "text")
+                                                     (lambda (piece) (set! reply (string-append reply piece)))
+                                                     #f #f (member-instructions m))])
+                            (hash "conversation" (hash-ref input "conversation")
+                                  "text" reply
+                                  "stopReason" (hash-ref result 'stopReason ""))))))
                     ) troupe-schema))
 

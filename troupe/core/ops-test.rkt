@@ -17,7 +17,7 @@
   (call-result-value result))
 
 (check-equal? (operation-table-names troupe-operations)
-              '("members.get" "members.list" "members.save" "status"))
+              '("chat" "members.get" "members.list" "members.save" "status"))
 
 (let ([status (ok-value "status")])
   (check-equal? (hash-ref status "version") "0.1.0")
