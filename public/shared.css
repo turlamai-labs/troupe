@@ -423,6 +423,18 @@ label { font-size: 13px; }
 .msg .body p { margin: 0 0 var(--space-3); }
 .msg .body p:last-child { margin: 0; }
 .msg .body code { font-family: var(--mono); font-size: 0.92em; background: var(--surface-2); padding: 1px 5px; border-radius: var(--radius-sm); }
+/* Agent text written in markdown: wrapped paragraphs, not one pre-wrapped block. */
+.msg .body.md { white-space: normal; }
+.msg .body.md pre { margin: 0 0 var(--space-3); padding: var(--space-2) var(--space-3); background: var(--surface-2); border-radius: var(--radius-md); overflow-x: auto; white-space: pre; font-size: 12.5px; line-height: 1.5; }
+.msg .body.md pre code { background: none; padding: 0; font-size: inherit; }
+.msg .body.md ul, .msg .body.md ol { margin: 0 0 var(--space-3); padding-left: 1.4em; }
+.msg .body.md li { margin: 2px 0; white-space: pre-wrap; }
+.msg .body.md h3, .msg .body.md h4, .msg .body.md h5, .msg .body.md h6 { margin: var(--space-4) 0 var(--space-2); font-size: 1em; font-weight: 600; }
+.msg .body.md h3 { font-size: 1.08em; }
+.msg .body.md blockquote { margin: 0 0 var(--space-3); padding: 0 var(--space-3); border-left: 3px solid var(--border); color: var(--muted); }
+.msg .body.md blockquote p { margin: 0; }
+.msg .body.md a { color: var(--accent); }
+.msg .body.md hr { border: 0; border-top: 1px solid var(--border); margin: var(--space-3) 0; }
 .msg.user { align-items: flex-end; }
 .msg.user .body { background: var(--user-bubble); padding: var(--space-2) var(--space-3); border-radius: var(--radius-lg); max-width: 85%; }
 

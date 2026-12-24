@@ -467,8 +467,74 @@ function elMsg(who, text, showName) {
     var w = h('div', 'who'); w.appendChild(h('span', 'avatar' + (showName.builtIn ? ' accent' : ''), showName.initial)); w.appendChild(document.createTextNode(showName.name));
     m.appendChild(w);
   }
-  m.appendChild(h('div', 'body', text));
+  var body = h('div', 'body');
+  if (who === 'agent' && /\S/.test(text)) { body.classList.add('md'); body.appendChild(mdNode(text)); }
+  else body.textContent = text;
+  m.appendChild(body);
   return m;
+}
+// Markdown an agent writes, as DOM (never innerHTML): paragraphs, headings
+// up to four levels, lists, fenced and inline code, bold, italic, quotes,
+// links. A text without any of these is one text node, as before.
+function mdNode(text) {
+  var frag = document.createDocumentFragment();
+  var lines = text.replace(/\r\n?/g, '\n').split('\n');
+  function inline(s) {
+    var out = document.createDocumentFragment();
+    var re = /(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\([^)\s]+\)|(?<!\*)\*[^*\n]+\*(?!\*))/g;
+    var last = 0, m;
+    while ((m = re.exec(s))) {
+      if (m.index > last) out.appendChild(document.createTextNode(s.slice(last, m.index)));
+      var t = m[0];
+      if (t.charCodeAt(0) === 96) { var c = document.createElement('code'); c.textContent = t.slice(1, -1); out.appendChild(c); }
+      else if (t.slice(0, 2) === '**') { var b = document.createElement('strong'); b.textContent = t.slice(2, -2); out.appendChild(b); }
+      else if (t.charCodeAt(0) === 91) { var mm = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(t); var a = document.createElement('a'); a.textContent = mm[1]; a.href = mm[2]; a.target = '_blank'; a.rel = 'noopener'; out.appendChild(a); }
+      else { var i = document.createElement('em'); i.textContent = t.slice(1, -1); out.appendChild(i); }
+      last = m.index + t.length;
+    }
+    if (last < s.length) out.appendChild(document.createTextNode(s.slice(last)));
+    return out;
+  }
+  var i = 0;
+  while (i < lines.length) {
+    var line = lines[i];
+    var fence = /^```(\w*)\s*$/.exec(line);
+    if (fence) {
+      var code = [];
+      i++;
+      while (i < lines.length && !/^```\s*$/.test(lines[i])) { code.push(lines[i]); i++; }
+      i++;
+      var pre = document.createElement('pre'); var cc = document.createElement('code'); if (fence[1]) cc.className = 'lang-' + fence[1]; cc.textContent = code.join('\n'); pre.appendChild(cc); frag.appendChild(pre);
+      continue;
+    }
+    var head = /^(#{1,4})\s+(.*)$/.exec(line);
+    if (head) { var level = Math.min(4, head[1].length + 2); var hh = document.createElement('h' + level); hh.appendChild(inline(head[2])); frag.appendChild(hh); i++; continue; }
+    if (/^(-{3,}|\*{3,})\s*$/.test(line)) { frag.appendChild(document.createElement('hr')); i++; continue; }
+    var list = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(line);
+    if (list) {
+      var ordered = /\d/.test(list[2][0]); var ul = document.createElement(ordered ? 'ol' : 'ul');
+      while (i < lines.length) {
+        var item = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(lines[i]);
+        if (!item) break;
+        var li = document.createElement('li'); li.appendChild(inline(item[3])); ul.appendChild(li); i++;
+        while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^(\s*)([-*+]|\d+[.)])\s+/.test(lines[i])) { li.appendChild(document.createTextNode('\n' + lines[i].trim())); i++; }
+      }
+      frag.appendChild(ul);
+      continue;
+    }
+    var quote = /^>\s?(.*)$/.exec(line);
+    if (quote) {
+      var bq = document.createElement('blockquote'); var q = [];
+      while (i < lines.length && /^>/.test(lines[i])) { q.push(lines[i].replace(/^>\s?/, '')); i++; }
+      var qp = document.createElement('p'); qp.appendChild(inline(q.join('\n'))); bq.appendChild(qp); frag.appendChild(bq);
+      continue;
+    }
+    if (!line.trim()) { i++; continue; }
+    var para = [];
+    while (i < lines.length && lines[i].trim() && !/^(#{1,4}\s|```|[-*+]\s|\d+[.)]\s|>)/.test(lines[i])) { para.push(lines[i]); i++; }
+    var p = document.createElement('p'); p.appendChild(inline(para.join('\n'))); frag.appendChild(p);
+  }
+  return frag;
 }
 function retry() {
   var c = convById(current.chat);
