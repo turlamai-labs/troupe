@@ -49,5 +49,8 @@ Engines: the adapter layer speaks ACP (JSON-RPC over the engine's stdio).
 One client, `troupe/engines/acp.rkt`, serves every engine that speaks it, so
 an engine is a launch command. It is tested against a stand-in engine
 process (handshake, session, a turn with streamed text, a permission
-request answered from the client) and has completed the handshake with the
-real Doubao CLI; `session/new` against Doubao is still being worked out.
+request answered from the client) and with the real Doubao CLI end to end
+(handshake, session, a turn whose reply streams back, `end_turn`). The
+engine's `session/new` needs `mcpServers` as an array even when empty, and
+the client now sends it. `scripts/acp-smoke.rkt` runs one turn against any
+installed engine: `racket scripts/acp-smoke.rkt <cwd> doubao acp serve`.

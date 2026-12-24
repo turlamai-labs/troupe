@@ -47,7 +47,7 @@
 
 | 引擎 | 启动命令 | 状态（2026-12-24） |
 | --- | --- | --- |
-| Doubao CLI | `doubao acp serve` | 本机实测：`initialize` 握手成功；`session/new` 的参数格式还在核对 |
+| Doubao CLI | `doubao acp serve` | 本机实测：握手、建会话、一轮对话（流式回复、`end_turn`）全部通过。`session/new` 必须带 `mcpServers` 数组（空数组也要带），客户端已处理 |
 | Antigravity CLI | `agy acp` | 未测 |
 | Gemini CLI | ACP 入口待核对 | 未测 |
 | Claude Code | ACP 适配器或 `claude -p --output-format stream-json` | 未测 |

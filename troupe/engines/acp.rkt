@@ -221,8 +221,13 @@
                        'clientCapabilities (hasheq 'fs (hasheq 'readTextFile #f 'writeTextFile #f)
                                                    'terminal #f))))
 
+;; mcpServers is an array in the ACP schema. Engines reject the request
+;; when it is missing (Doubao answers "Invalid params" with
+;; mcpServers._errors set), so an empty array is sent explicitly.
 (define (acp-new-session c cwd)
-  (hash-ref (acp-request c "session/new" (hasheq 'cwd (path->string (simplify-path cwd))))
+  (hash-ref (acp-request c "session/new"
+                         (hasheq 'cwd (path->string (simplify-path cwd))
+                                 'mcpServers '()))
             'sessionId
             (lambda () (raise (exn:fail "engine gave no session id" (current-continuation-marks))))))
 
