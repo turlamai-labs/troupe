@@ -14,7 +14,7 @@
 #   openssl pkey -in <key> -pubout -outform DER | openssl base64 -A \
 #     | ./keys set troupe UPDATE_ED25519_PUBLIC_KEY_B64 -
 #   ./keys set troupe UPDATE_KEY_ID troupe-2026-12
-#   gh secret set UPDATE_ED25519_PRIVATE_KEY_B64 --repo turlamai/troupe < <(openssl pkey -in <key> -outform DER | openssl base64 -A)
+#   gh secret set UPDATE_ED25519_PRIVATE_KEY_B64 --repo turlamai-labs/troupe < <(openssl pkey -in <key> -outform DER | openssl base64 -A)
 #   rm <key>          # 散件即到即收 — secrets.ini is the only long-term home
 #
 # The public key is printed as base64 (SubjectPublicKeyInfo DER) for

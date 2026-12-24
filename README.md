@@ -12,7 +12,7 @@ A self-hosted team of long-lived AI agents that keep working while you are away.
 
 ## Install
 
-No release has been published yet. When the first release ships, install it from the [releases page](https://github.com/turlamai/troupe/releases):
+No release has been published yet. When the first release ships, install it from the [releases page](https://github.com/turlamai-labs/troupe/releases):
 
 - download the package for your platform and the matching `.sha256` file;
 - verify it before installing (`sha256sum -c Troupe-<version>-<platform>.zip.sha256` on Linux, `shasum -a 256 -c ...` on macOS, `Get-FileHash` on Windows);
@@ -23,7 +23,7 @@ No release has been published yet. When the first release ships, install it from
 Requires Racket (full distribution) with the `glaze` and `crypto` packages:
 
 ```sh
-raco pkg install --auto git+https://github.com/turlamai/glaze.git crypto
+raco pkg install --auto git+https://github.com/turlamai-labs/glaze.git crypto
 racket main.rkt          # desktop shell over the current UI
 racket app/cli.rkt status
 ```
