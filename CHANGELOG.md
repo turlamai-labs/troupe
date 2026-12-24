@@ -23,7 +23,7 @@ user asks the owning agent for changes, and every change is a version that
 can be restored.
 
 Naming: the screens use plain names. Conversations, Agents, Schedules (its own
-screen, with background tasks), Files, Apps and Settings. The built-in agent
+screen, with background tasks), Apps and Settings. The built-in agent
 is Assistant.
 
 Agents no longer carry per-agent capability switches: file and command
@@ -34,4 +34,7 @@ The separate Needs you screen is gone. A question or a confirmation is
 answered in the conversation, and Conversations shows how many wait for the
 owner.
 
-Core: the built-in agent's id is ssistant (was stagehand).
+The Files screen is gone too. Agents keep clear of each other's files as
+a rule the Core enforces, not as a screen.
+
+Core: the built-in agent's id is now `assistant` (was `stagehand`).

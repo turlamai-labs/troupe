@@ -3,7 +3,7 @@
 // Troupe prototype shell — fixture-driven and offline. It demonstrates the
 // interaction contract for the core screens (conversation, agents,
 // Files, apps, settings) on desktop and phone widths. Nothing here talks to a
-// network. Review entry: ?view=chat|agents|schedules|files|apps|settings,
+// network. Review entry: ?view=chat|agents|schedules|apps|settings,
 // ?lang=en, ?theme=dark|light, ?chat=<id>, ?app=board|deps|standup|new,
 // ?demo=working|error|offline, ?panel=1. Tokens live in shared.css only.
 
@@ -125,11 +125,6 @@ var bgTasks = [
   { name: { zh: '跑完整测试套件', en: 'Run the full test suite' }, agent: 'reviewer', started: '14:02', state: 'working', note: { zh: '约 6 分钟', en: 'about 6 min' } },
   { name: { zh: '重建文档站', en: 'Rebuild the docs site' }, agent: 'assistant', started: '13:40', state: 'done' }
 ];
-var Files = [
-  { t: '14:03:12', agent: 'reviewer', conv: 'digest', doing: { zh: '运行 raco test', en: 'running raco test' }, files: ['shared/engine/updater-test.rkt', 'shared/engine/ops.rkt'], state: 'working' },
-  { t: '14:01:40', agent: 'assistant', conv: 'digest', doing: { zh: '写日报', en: 'writing the digest' }, files: ['notes/digest-2026-12-24.md'], state: 'working' },
-  { t: '13:52:08', agent: 'scout', conv: 'deps', doing: { zh: '读取依赖清单', en: 'reading the dependency list' }, files: ['VERSION'], state: 'done' }
-];
 
 // ---- language / theme ---------------------------------------------------------
 function applyLang() {
@@ -140,7 +135,7 @@ function applyLang() {
   $('themeToggle').setAttribute('aria-label', L('切换浅色/深色外观', 'Switch light/dark appearance'));
   $('protoNote').textContent = L('原型 · 固定样例数据', 'Prototype · fixture data');
   document.title = 'Troupe';
-  renderRecent(); renderChatHead(); renderThread(); renderAgents(); renderSchedules(); renderFiles(); renderApps(); renderSettings();
+  renderRecent(); renderChatHead(); renderThread(); renderAgents(); renderSchedules(); renderApps(); renderSettings();
   setStatus(L('就绪', 'Ready'));
 }
 var darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
@@ -168,7 +163,7 @@ function syncThemeIcons() {
 })();
 
 // ---- navigation -----------------------------------------------------------------
-var VIEWS = ['chat', 'agents', 'schedules', 'files', 'apps', 'settings'];
+var VIEWS = ['chat', 'agents', 'schedules', 'apps', 'settings'];
 var current = { view: 'chat', chat: 'digest', app: null, narrow: window.matchMedia('(max-width: 720px)').matches, open: false };
 function show(view, opts) {
   if (VIEWS.indexOf(view) < 0) view = 'chat';
@@ -202,7 +197,7 @@ document.querySelectorAll('.nav-item[data-view]').forEach(function (b) {
 });
 $('backBtn').addEventListener('click', function () { current.open = false; syncLayout(); });
 // Phone back buttons on the other pages.
-[['viewAgents', 'mName'], ['viewSchedules', 'h1'], ['viewFiles', 'h1'], ['viewApps', 'h1'], ['viewSettings', 'h1']].forEach(function (p) {
+[['viewAgents', 'mName'], ['viewSchedules', 'h1'], ['viewApps', 'h1'], ['viewSettings', 'h1']].forEach(function (p) {
   var head = $(p[0]).querySelector('.page-head');
   if (!head) return;
   var b = h('button', 'quiet icon-btn back'); b.setAttribute('aria-label', 'Back'); b.appendChild(icon('back'));
@@ -512,29 +507,6 @@ function renderSchedules() {
 $('addSchedule').addEventListener('click', function () { setStatus(L('新建日程：原型里不创建', 'New schedule: not created in the prototype')); });
 
 // ---- Files ---------------------------------------------------------------------------
-var ledgerFilter = 'active';
-function renderFiles() {
-  var tb = $('ledgerTable').querySelector('tbody'); tb.textContent = '';
-  var rows = Files.filter(function (r) { return ledgerFilter === 'all' || r.state === 'working'; });
-  rows.forEach(function (r) {
-    var a = agentById(r.agent), tr = document.createElement('tr');
-    tr.appendChild(h('td', 'mono', r.t));
-    var tdA = document.createElement('td'); tdA.appendChild(h('span', null, S(a.name))); tr.appendChild(tdA);
-    tr.appendChild(h('td', null, S(convById(r.conv).title)));
-    tr.appendChild(h('td', null, S(r.doing)));
-    var tdF = document.createElement('td'); tdF.className = 'files'; r.files.forEach(function (f) { tdF.appendChild(tag(f, true)); }); tr.appendChild(tdF);
-    var tdS = document.createElement('td'); tdS.appendChild(pill(r.state === 'working' ? 'working' : 'idle', r.state === 'working' ? L('进行中', 'Active') : L('已完成', 'Done'))); tr.appendChild(tdS);
-    tb.appendChild(tr);
-  });
-  $('ledgerEmpty').hidden = rows.length > 0;
-}
-$('ledgerSeg').querySelectorAll('button').forEach(function (b) {
-  b.addEventListener('click', function () {
-    ledgerFilter = b.getAttribute('data-k');
-    $('ledgerSeg').querySelectorAll('button').forEach(function (x) { x.setAttribute('aria-selected', x === b ? 'true' : 'false'); });
-    renderFiles();
-  });
-});
 
 // ---- apps -------------------------------------------------------------------------------
 // An app is a static page an agent built. Its frame is a separate origin in

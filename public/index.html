@@ -50,7 +50,6 @@
     <button type="button" class="nav-item" data-view="chat" aria-current="page"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chat"/></svg><span class="grow" data-zh="对话" data-en="Conversations"></span><span class="badge" id="nActive" hidden></span></button>
     <button type="button" class="nav-item" data-view="agents"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-users"/></svg><span class="grow" data-zh="智能体" data-en="Agents"></span><span class="count">4</span></button>
     <button type="button" class="nav-item" data-view="schedules"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-calendar"/></svg><span class="grow" data-zh="日程" data-en="Schedules"></span></button>
-    <button type="button" class="nav-item" data-view="files"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-book"/></svg><span class="grow" data-zh="文件" data-en="Files"></span></button>
     <button type="button" class="nav-item" data-view="apps"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-app"/></svg><span class="grow" data-zh="应用" data-en="Apps"></span><span class="count" id="nApps">3</span></button>
     <div class="section-label" data-zh="最近" data-en="Recent"></div>
     <div class="recent" id="recent" role="list"></div>
@@ -157,18 +156,6 @@
             <tbody></tbody></table></div></div>
         </div>
       </div></div>
-    </section>
-
-    <!-- ===================== 文件 ===================== -->
-    <section class="view" id="viewFiles" hidden>
-      <div class="page-head">
-        <h1 data-zh="文件" data-en="Files"></h1><span class="sub" data-zh="智能体正在改哪些文件，避免互相覆盖。" data-en="Which files agents are changing, so they do not overwrite each other."></span>
-        <div class="seg" role="tablist" id="ledgerSeg"><button type="button" role="tab" aria-selected="true" data-k="active" data-zh="进行中" data-en="Active"></button><button type="button" role="tab" aria-selected="false" data-k="all" data-zh="全部" data-en="All"></button></div>
-      </div>
-      <div class="table-scroll"><table class="data" id="ledgerTable">
-        <thead><tr><th class="mono" data-zh="时间" data-en="Time"></th><th data-zh="智能体" data-en="Agent"></th><th data-zh="对话" data-en="Conversation"></th><th data-zh="在做什么" data-en="Doing"></th><th data-zh="涉及的文件" data-en="Files"></th><th data-zh="状态" data-en="State"></th></tr></thead>
-        <tbody></tbody></table></div>
-      <div class="empty" id="ledgerEmpty" hidden><h3 data-zh="现在没有智能体在工作。" data-en="No agent is working right now."></h3><p data-zh="开始一个对话或等日程到点，这里会出现智能体正在改的文件，方便你和其他智能体避开它们。" data-en="Start a conversation or wait for a schedule; the files an agent is changing show up here so others can stay clear of them."></p></div>
     </section>
 
     <!-- ===================== 应用 ===================== -->

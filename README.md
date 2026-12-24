@@ -5,7 +5,6 @@ A self-hosted team of long-lived AI agents that keep working while you are away.
 - **Agents, not chat windows.** Each agent has a role, skills and connectors.
 
 - **Schedules.** Schedules and background tasks keep running without a browser; the result lands in the conversation.
-- **Files.** See which files an agent is changing so agents do not overwrite each other.
 - **Apps.** Ask an agent for a small web tool, open it inside Troupe and ask for changes; every change is a version you can go back to.
 - **Bring your own engine.** Drive Claude Code, Codex or Gemini CLI, or use the built-in engine with your own API key.
 - **One Core, many entry points.** The desktop app, the browser, `troupe-cli` and MCP all call the same Racket Core.
