@@ -112,10 +112,16 @@
            (find-executable-path n))
          (cached-engine name))]))
 
+;; cmd.exe itself may be off PATH in the same stripped environment.
+(define (cmd-exe)
+  (or (find-executable-path "cmd.exe")
+      (let ([p (build-path (or (getenv "SystemRoot") "C:\\Windows") "System32" "cmd.exe")])
+        (and (file-exists? p) p))))
+
 (define (launch-command exe args)
   (if (and (windows?)
            (member (path-get-extension exe) '(#".cmd" #".bat")))
-      (cons (path->string (find-executable-path "cmd.exe")) (cons "/c" (cons (path->string exe) args)))
+      (cons (path->string (cmd-exe)) (cons "/c" (cons (path->string exe) args)))
       (cons (path->string exe) args)))
 
 (define (acp-open cmd
