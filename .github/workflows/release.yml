@@ -239,16 +239,7 @@ jobs:
       - name: Install crypto
         run: raco pkg install --auto --no-docs --skip-installed git+https://github.com/rmculpepper/crypto.git?path=crypto#713eaaf45a5e6c55bd3e97a32b2a90f61ef13c4f
       - name: App icon (icns from icon-512.png)
-        run: |
-          ICONSET=dist/icon.iconset
-          mkdir -p "$ICONSET"
-          for spec in 16 32 128 256 512; do
-            sips -z $spec $spec assets/icon-512.png --out "$ICONSET/icon_${spec}x${spec}.png" >/dev/null
-            dbl=$((spec * 2))
-            sips -z $dbl $dbl assets/icon-512.png --out "$ICONSET/icon_${spec}x${spec}@2x.png" >/dev/null
-          done
-          iconutil -c icns "$ICONSET" -o dist/Troupe.icns
-          rm -rf "$ICONSET"
+        run: racket scripts/make-icons.rkt icns
 
       - name: Provision Developer ID certificate
         if: env.MACOS_SIGNING_CONFIGURED == 'true'
@@ -429,20 +420,8 @@ jobs:
         run: dotnet tool install --global wix --version 5.0.2
 
       - name: App icon (ico from icon-512.png)
-        shell: pwsh
-        run: |
-          Add-Type -AssemblyName System.Drawing
-          New-Item -ItemType Directory -Force dist | Out-Null
-          $src = [System.Drawing.Image]::FromFile("$PWD/assets/icon-512.png")
-          $bmp = New-Object System.Drawing.Bitmap 256, 256
-          $g = [System.Drawing.Graphics]::FromImage($bmp)
-          $g.InterpolationMode = 'HighQualityBicubic'
-          $g.DrawImage($src, 0, 0, 256, 256)
-          $icon = [System.Drawing.Icon]::FromHandle($bmp.GetHicon())
-          $fs = [System.IO.File]::Create("$PWD/dist/Troupe.ico")
-          $icon.Save($fs)
-          $fs.Close()
-          $g.Dispose(); $bmp.Dispose(); $src.Dispose()
+        shell: bash
+        run: racket scripts/make-icons.rkt ico
 
       - name: Package
         shell: bash

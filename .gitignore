@@ -12,3 +12,6 @@ design/prototype/shots/
 # OS
 .DS_Store
 Thumbs.db
+
+# Build output
+dist/
