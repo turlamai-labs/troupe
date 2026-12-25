@@ -8,6 +8,7 @@
          keel/operation
          rackunit
          racket/file
+         "history.rkt"
          "members.rkt"
          "ops.rkt")
 
@@ -58,3 +59,19 @@
   (check-equal? (hash-ref r "state") "idle")
   ;; The roster in memory follows the save, and the next list sees it.
   (check-equal? (length (ok-value "members.list")) 2))
+
+;; A conversation is read back as its spoken turns only: tool calls,
+;; questions and instructions stay out of what a delegating member sees.
+(let ([dir (make-temporary-file "troupe-history~a" 'directory)])
+  (parameterize ([current-history-dir dir])
+    (history-append! "c1" (hash 'type "instructions" 'text "be brief"))
+    (history-append! "c1" (hash 'type "user" 'text "ping"))
+    (history-append! "c1" (hash 'type "tool" 'title "search" 'status "completed"))
+    (history-append! "c1" (hash 'type "agent" 'text "pong"))
+    (history-append! "c1" (hash 'type "error" 'text "engine offline"))
+    (define c (ok-value "conversation.read" (hash "conversation" "c1")))
+    (check-equal? (hash-ref c "conversation") "c1")
+    (check-equal? (hash-ref c "state") "ended")
+    (check-equal? (map (lambda (m) (hash-ref m "role")) (hash-ref c "messages"))
+                  '("user" "agent" "error"))
+    (check-equal? (hash-ref (cadr (hash-ref c "messages")) "text") "pong")))

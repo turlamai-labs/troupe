@@ -110,10 +110,14 @@
   (define th (hash-ref started-turns conversation #f))
   (if (and th (thread-running? th)) "running" "ended"))
 
+;; The member struct shadows racket's `member`, so the test is spelled out.
+(define (spoken? e)
+  (ormap (lambda (t) (equal? (hash-ref e 'type #f) t)) '("user" "agent" "error")))
+
 (define (conversation-record conversation)
   (define messages
     (for/list ([e (in-list (history-load conversation))]
-               #:when (member (hash-ref e 'type #f) '("user" "agent" "error")))
+               #:when (spoken? e))
       (hash "role" (hash-ref e 'type "")
             "text" (hash-ref e 'text ""))))
   (hash "conversation" conversation
