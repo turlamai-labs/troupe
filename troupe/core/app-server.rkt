@@ -30,6 +30,7 @@
          app-url
          current-agent-api-handler
          current-notify-handler
+         (struct-out exn:fail:app-callback)
          mime-type
          static-path
          host-allowed?)
@@ -37,8 +38,11 @@
 ;; A loopback request from a backend to the agent API: (id path body)
 ;; answers a jsexpr or raises. Set by the shell; #f answers 404.
 (define current-agent-api-handler (make-parameter #f))
-;; (id body) for a notification; the same contract.
+;; (id method body) for a notification; the same contract.
 (define current-notify-handler (make-parameter #f))
+
+;; A handler's refusal with the status it wants answered (400, 404).
+(struct exn:fail:app-callback exn:fail (status) #:transparent)
 
 (define server-custodian (box #f))
 (define server-port (box #f))
@@ -187,11 +191,11 @@
                     (proxy! out id a (substring rest 4) headers (read-body in headers))
                     (respond out 405 '() #"GET or POST"))]
                [(or (string=? rest "agent") (string-prefix? rest "agent/"))
-                (if (string=? method "POST")
-                    (callback! out id "agent" (if (string=? rest "agent") "" (substring rest 6)) headers (read-body in headers))
-                    (respond out 405 '() #"POST only"))]
+                (if (member method '("GET" "POST" "DELETE"))
+                    (callback! out id "agent" method (if (string=? rest "agent") "" (substring rest 6)) headers (read-body in headers))
+                    (respond out 405 '() #"GET, POST or DELETE"))]
                [(string=? rest "notify")
-                (if (string=? method "POST") (callback! out id "notify" "" headers (read-body in headers)) (respond out 405 '() #"POST only"))]
+                (if (member method '("GET" "POST")) (callback! out id "notify" method "" headers (read-body in headers)) (respond out 405 '() #"GET or POST"))]
                [(string=? method "GET") (serve-static! out a rest)]
                [else (respond out 405 '() #"GET only")])]))
 
@@ -237,18 +241,20 @@
 
 ;; `/apps/<id>/agent/…` and `/apps/<id>/notify`: only the backend, and
 ;; only with its token.
-(define (callback! out id kind path headers body)
+(define (callback! out id kind method path headers body)
   (define token (or (header-ref headers "x-troupe-app-token") ""))
   (cond [(not (string=? token (app-token! id))) (respond-json out 403 (json-error "bad token"))]
         [(not body) (respond-json out 413 (json-error "body too large"))]
         [else
          (define handler (if (string=? kind "agent") (current-agent-api-handler) (current-notify-handler)))
-         (define value (with-handlers ([exn:fail? (lambda (_) #f)]) (string->jsexpr (bytes->string/utf-8 body))))
+         (define raw (bytes->string/utf-8 body))
+         (define value (if (string=? (string-trim raw) "") (hash) (with-handlers ([exn:fail? (lambda (_) #f)]) (string->jsexpr raw))))
          (cond [(not handler) (respond-json out 404 (json-error "not supported"))]
                [(not value) (respond-json out 400 (json-error "body must be JSON"))]
                [else
-                (with-handlers ([exn:fail? (lambda (e) (respond-json out 500 (json-error (exn-message e))))])
-                  (respond-json out 200 (if (string=? kind "agent") (handler id path value) (handler id value))))])]))
+                (with-handlers ([exn:fail:app-callback? (lambda (e) (respond-json out (exn:fail:app-callback-status e) (json-error (exn-message e))))]
+                                [exn:fail? (lambda (e) (respond-json out 500 (json-error (exn-message e))))])
+                  (respond-json out 200 (if (string=? kind "agent") (handler id method path value) (handler id method value))))])]))
 
 ;; ---------- the server ------------------------------------------------------------------------
 

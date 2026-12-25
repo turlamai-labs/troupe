@@ -362,7 +362,7 @@ The page reaches the backend through relative paths (fetch(\"api/name\")); same 
 A tool call arrives as POST /api/<name> with a JSON body {\"tool\", \"arguments\", \"card_id\", \"session_id\"} and the header X-Troupe-App-Token \
 (whose value is the environment variable TROUPE_APP_TOKEN; answer 403 when they differ); \
 the answer is JSON {\"text\": \"what the agent reads\", \"structuredContent\": {...}?, \"card\": {...}?}. \
-Keep files in APP_DATA_DIR (persists) and APP_RUNTIME_DIR (temporary), never anywhere else. \
+Keep files in APP_DATA_DIR (persists) and APP_RUNTIME_DIR (temporary), never anywhere else. A backend may also ask Troupe with the same token header: GET $TROUPE_AGENT_API/agents lists the agents it may address; POST $TROUPE_AGENT_API/ask {\"prompt\", \"agent\"?, \"conversation\"?} runs one turn and answers {\"conversation\", \"agent\", \"text\"}; GET or POST $TROUPE_NOTIFY_API {\"title\", \"body\"?, \"quiet\"?} tells the person, at most 10 times an hour. Agents it asks run with the owner's engines, so ask only for what the person would want asked. \
 An optional \"install.sh\" / \"install.cmd\" runs once before the first start; keep dependencies to what is already installed. \
 The page itself is still shown in a sandbox that cannot reach Troupe's own pages.")
 
