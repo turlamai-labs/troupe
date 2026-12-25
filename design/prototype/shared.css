@@ -780,6 +780,23 @@ td.files { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
   flex-direction: column;
 }
 .app-frame > .web { flex: 1; min-height: 0; }
+/* A card an app answered with, in the conversation: Troupe's look. */
+.app-card { margin: 6px 0 12px; max-width: 30rem; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-1); overflow: hidden; }
+.app-card-head { display: flex; align-items: center; gap: var(--space-2); padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--muted); }
+.app-card-head .glyph { width: 20px; height: 20px; border-radius: 6px; background: var(--bg-alt); display: inline-flex; align-items: center; justify-content: center; font-weight: 600; color: var(--fg); }
+.app-card-head .names { display: flex; flex-direction: column; min-width: 0; }
+.app-card-head .app { color: var(--fg); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-card-head .tool { font-family: var(--mono); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-card-body { padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.app-card-body .title { font-size: 15px; font-weight: 600; }
+.app-card-body .subtitle { color: var(--muted); font-size: 13px; }
+.app-card-body dl.fields { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 13px; }
+.app-card-body dl.fields dt { color: var(--muted); }
+.app-card-body dl.fields dd { margin: 0; }
+.app-card-body li { list-style: none; }
+.app-card-body li .t { font-weight: 600; margin-right: 6px; }
+.app-card-body li .x { color: var(--muted); }
+.app-card-body .empty { font-size: 13px; color: var(--muted); }
 /* The backend strip above an app's page: state, reason, log, stop. */
 .app-backend { flex: none; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); font-size: 12px; color: var(--muted); }
 .app-backend .l { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

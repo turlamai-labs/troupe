@@ -161,7 +161,13 @@
                                                           (current-continuation-marks))
                                                 err)))])
           (acp-initialize! c)
-          (define troupe (current-troupe-mcp))
+          ;; Troupe's own server is told which conversation this is, so
+          ;; a card an app answers with lands in that conversation.
+          (define troupe
+            (and (current-troupe-mcp)
+                 (hash-set (current-troupe-mcp) 'env
+                           (list (hasheq 'name "TROUPE_CONVERSATION" 'value conversation)
+                                 (hasheq 'name "TROUPE_HISTORY_DIR" 'value (path->string (current-history-dir)))))))
           (define servers (append (if troupe (list troupe) '())
                                   (connectors->mcp (load-connectors))))
           (define entry (list c (acp-new-session c (conversation-dir conversation) servers)))

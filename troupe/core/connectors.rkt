@@ -92,5 +92,7 @@
 
 ;; One stdio server in the shape above; used for the owner's connectors
 ;; and for Troupe's own server.
-(define (mcp-stdio-spec name command args)
-  (hasheq 'name name 'command command 'args args 'env '()))
+(define (mcp-stdio-spec name command args [env '()])
+  (hasheq 'name name 'command command 'args args
+          'env (for/list ([pair (in-list env)])
+                 (hasheq 'name (car pair) 'value (cdr pair)))))

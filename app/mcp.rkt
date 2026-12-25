@@ -23,6 +23,7 @@
          (prefix-in keel: keel/error)
          mcp-stdio
          "../troupe/core/ops.rkt"
+         (only-in "../troupe/core/history.rkt" current-history-dir history-append!)
          "../troupe/core/version.rkt"
          "../troupe/engines/acp.rkt")
 
@@ -100,7 +101,9 @@
           (define result
             (keel:call-operation troupe-operations (op-name operation) (canonical args)))
           (if (keel:call-result-ok? result)
-              (text-result (jsexpr->string (string-keys (keel:call-result-value result))))
+              (let ([v (keel:call-result-value result)])
+                (when (string=? (op-name operation) "apps.call") (keep-card! v))
+                (text-result (jsexpr->string (string-keys v))))
               (let ([e (keel:call-result-value result)])
                 (text-result (jsexpr->string
                               (hasheq 'error (hasheq 'code (keel:app-error-code e)
@@ -112,6 +115,21 @@
   (define v (getenv "TROUPE_DELEGATION_DEPTH"))
   (define n (and v (string->number v)))
   (if (exact-nonnegative-integer? n) n 0))
+
+;; A card an app answered a tool call with goes into the conversation
+;; the agent is working in (the shell told this server which one), so
+;; the page can show it where the conversation is. The agent reads
+;; the text; the card is for the person.
+(define (keep-card! v)
+  (define card (and (hash? v) (hash-ref v "card" #f)))
+  (define conversation (getenv "TROUPE_CONVERSATION"))
+  (define dir (getenv "TROUPE_HISTORY_DIR"))
+  (when (and (hash? card) (string? conversation) (string? dir))
+    (with-handlers ([exn:fail? void])
+      (parameterize ([current-history-dir dir])
+        (history-append! conversation
+                         (hash 'type "card" 'app (hash-ref v "app" "") 'tool (hash-ref v "tool" "")
+                               'card card))))))
 
 (define (troupe-tools)
   (define depth (delegation-depth))

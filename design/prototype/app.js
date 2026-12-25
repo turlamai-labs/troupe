@@ -381,6 +381,41 @@ function elTool(it) {
   if (it.out) d.appendChild(h('pre', null, it.out));
   return d;
 }
+// A card an application answered a tool call with: data the app gave,
+// drawn here in Troupe's own look (never HTML from the app). Fields:
+// title, subtitle, text, fields {k: v}, items [{title, text}], link
+// (a page of the app to open).
+function elCard(it) {
+  var c = it.card || {};
+  var d = h('div', 'app-card');
+  var head = h('div', 'app-card-head');
+  head.appendChild(h('span', 'glyph', S((it.app || '?').charAt(0).toUpperCase())));
+  var names = h('span', 'names'); names.appendChild(h('span', 'app', S(it.app || '')));
+  if (it.tool) names.appendChild(h('span', 'tool', S(it.tool))); head.appendChild(names);
+  d.appendChild(head);
+  var body = h('div', 'app-card-body');
+  function line(cls, v) { if (typeof v === 'string' || typeof v === 'number') { var x = h('div', cls); x.textContent = String(v); body.appendChild(x); } }
+  line('title', c.title); line('subtitle', c.subtitle); line('text', c.text);
+  if (c.fields && typeof c.fields === 'object' && !Array.isArray(c.fields)) {
+    var rows = h('dl', 'fields');
+    Object.keys(c.fields).forEach(function (k) { rows.appendChild(h('dt', null, S(k))); rows.appendChild(h('dd', null, S(String(c.fields[k])))); });
+    body.appendChild(rows);
+  }
+  if (Array.isArray(c.items)) c.items.forEach(function (it2) {
+    var li = h('li');
+    if (typeof it2 === 'string') li.textContent = it2;
+    else { if (it2 && it2.title) li.appendChild(h('span', 't', S(it2.title))); if (it2 && it2.text) li.appendChild(h('span', 'x', S(it2.text))); }
+    body.appendChild(li);
+  });
+  if (typeof c.link === 'string' && c.link) {
+    var open = h('button', 'sm', L('在应用里打开', 'Open in the app'));
+    open.addEventListener('click', function () { if (live) { current.app = it.app; show('apps', { app: it.app }); } });
+    body.appendChild(open);
+  }
+  if (!body.childNodes.length) body.appendChild(h('div', 'empty', L('这个应用没有给出可以显示的内容。', 'This app gave nothing to show.')));
+  d.appendChild(body);
+  return d;
+}
 function elArtifact(it) {
   var b = h('button', 'artifact');
   b.appendChild(icon('file'));
@@ -442,6 +477,7 @@ function renderThread() {
     if (it.type === 'agent') { box.appendChild(elMsg('agent', S(it.text), lastWho === 'user' ? a : null)); lastWho = 'agent'; return; }
     lastWho = it.type;
     if (it.type === 'tool') box.appendChild(elTool(it));
+    else if (it.type === 'card') box.appendChild(elCard(it));
     else if (it.type === 'artifact') box.appendChild(elArtifact(it));
     else if (it.type === 'handoff') {
       var ho = h('div', 'handoff'); ho.appendChild(icon('handoff'));
@@ -573,6 +609,7 @@ function fromEvent(e) {
   var t = function (s) { return { zh: s, en: s }; };
   if (e.type === 'user') return { type: 'user', text: t(e.text) };
   if (e.type === 'agent') return { type: 'agent', text: t(e.text || '') };
+  if (e.type === 'card') return { type: 'card', app: e.app || '', tool: e.tool || '', card: e.card || {} };
   if (e.type === 'tool') return { type: 'tool', id: e.toolCallId, cmd: e.title || e.kind, state: e.status === 'completed' ? 'done' : e.status === 'failed' ? 'fail' : 'done', ms: '' };
   if (e.type === 'question') {
     var chosen = e.answer === 'refused' ? L('已拒绝', 'refused') : e.answer;
