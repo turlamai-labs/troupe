@@ -15,7 +15,7 @@
 
 ## 安装
 
-还没有发布版本。第一个版本发布后，在 [releases 页面](https://github.com/turlamai/troupe/releases) 安装：
+还没有发布版本。第一个版本发布后，在 [releases 页面](https://github.com/turlamai-labs/troupe/releases) 安装：
 
 - 下载对应平台的安装包和同名 `.sha256` 文件；
 - 安装前校验（Linux 用 `sha256sum -c Troupe-<版本>-<平台>.zip.sha256`，macOS 用 `shasum -a 256 -c ...`，Windows 用 `Get-FileHash`）；
@@ -26,7 +26,7 @@
 需要 Racket（完整发行版）和 `glaze`、`crypto` 两个包：
 
 ```sh
-raco pkg install --auto git+https://github.com/turlamai/glaze.git crypto
+raco pkg install --auto git+https://github.com/turlamai-labs/glaze.git crypto
 racket main.rkt          # 桌面壳，加载当前界面
 racket app/cli.rkt status
 ```

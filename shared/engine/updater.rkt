@@ -56,7 +56,7 @@
 (define update-public-key-b64 "MCowBQYDK2VwAyEAgcijOcyDtEz9SONBvgDvVO9thTSw4q7Sa9xSj96m3vg=")
 
 (define release-page-base
-  "https://github.com/turlamai/troupe/releases")
+  "https://github.com/turlamai-labs/troupe/releases")
 
 ;; The release pipeline pins artifact URLs to the concrete tag; the
 ;; manifest itself lives at the moving "latest" location.
@@ -68,8 +68,8 @@
 ;; China. The edge is tried first and GitHub remains the fallback; nothing
 ;; about trust changes, because the manifest signature and the artifact
 ;; SHA-256 are verified whichever host delivered the bytes.
-(define edge-release-base "https://dl.jrtx.site/turlamai/troupe/releases")
-(define github-release-base "https://github.com/turlamai/troupe/releases")
+(define edge-release-base "https://dl.jrtx.site/turlamai-labs/troupe/releases")
+(define github-release-base "https://github.com/turlamai-labs/troupe/releases")
 
 (define (manifest-override)
   (define override (getenv "Troupe_UPDATE_MANIFEST"))
