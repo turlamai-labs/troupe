@@ -94,10 +94,16 @@
        (safe-path? (substring e 4))))
 
 (define (object-schema? schema)
-  (and (hash? schema) (equal? (hash-ref schema 'type (hash-ref schema "type" #f)) "object")))
+  (and (hash? schema) (equal? (hget schema "type") "object")))
 
+;; A key is looked up by symbol (the JSON reader's way) or by string
+;; (a hash built by hand); equal, not eq, so either kind of hash works.
 (define (hget h k [d #f])
-  (if (hash? h) (hash-ref h (string->symbol k) (lambda () (hash-ref h k d))) d))
+  (if (not (hash? h))
+      d
+      (let ([sym (if (string? k) (string->symbol k) k)])
+        (or (for/first ([(key v) (in-hash h)] #:when (or (eq? key sym) (equal? key k))) v)
+            d))))
 
 (define (parse-tool entry)
   (and (hash? entry)
@@ -107,18 +113,21 @@
               [endpoint (hget entry "endpoint")]
               [view (hget entry "view")]
               [page (and (hash? view) (hget view "page"))])
-         (and (tool-name-valid? name)
-              (string? description) (positive? (string-length (string-trim description)))
-              (<= (string-length description) max-tool-description)
-              (object-schema? schema)
-              (<= (string-length (jsexpr->string (normalize-keys schema))) max-tool-schema-bytes)
-              (string? endpoint) (endpoint-valid? endpoint)
-              ;; A view is optional; one that is there must name an html page.
-              (let ([page (and (hash? view) (hget view "page"))])
-                (or (not view)
-                    (and (string? page) (target-valid? page)
-                         (regexp-match? #px"(?i:[.]html?)$" page)
-                         (not (string-contains? page "?")) (not (string-contains? page "#")))))
+         (define (entry-valid?)
+           (and (tool-name-valid? name)
+                (string? description) (positive? (string-length (string-trim description)))
+                (<= (string-length description) max-tool-description)
+                (object-schema? schema)
+                (<= (string-length (jsexpr->string (normalize-keys schema))) max-tool-schema-bytes)
+                (string? endpoint) (endpoint-valid? endpoint)))
+         (define (view-valid?)
+           (let ([page (and (hash? view) (hget view "page"))])
+             (or (not view)
+                 (and (string? page) (target-valid? page)
+                      (regexp-match? #px"(?i:[.]html?)$" page)
+                      (not (string-contains? page "?")) (not (string-contains? page "#"))))))
+         (and (entry-valid?)
+              (view-valid?)
               (app-tool name (string-trim description) (normalize-keys schema) (string-trim endpoint)
                         (and (hash? view) (hget view "page")))))))
 
@@ -150,19 +159,23 @@
             (if (member v (hash-ref s 'enum) equal?) #f (format "~a should be one of ~a" where (hash-ref s 'enum)))]
            [else #f]))))
 
+;; Whether `v` has the key, spelled either way.
+(define (has? v k)
+  (not (eq? (hget v k 'missing) 'missing)))
+
 (define (required-problem s v where)
   (and (hash? v) (hash-ref s 'required #f)
        (let* ([required (hash-ref s 'required '())]
               [missing (for/list ([r (in-list required)]
-                                  #:unless (hash-has-key? v (if (string? r) (string->symbol r) r)))
+                                  #:unless (has? v r))
                          r)])
          (and (pair? missing) (format "~a is missing ~a" where (string-join (map ~a missing) ", "))))))
 
 (define (properties-problem s v where)
   (and (hash? v) (hash-ref s 'properties #f)
        (for/or ([(k sub) (in-hash (hash-ref s 'properties (hash)))]
-                #:when (hash-has-key? v k))
-         (or (schema-problem sub (hash-ref v k) (format "~a.~a" where k)) #f))))
+                #:when (has? v k))
+         (or (schema-problem sub (hget v k) (format "~a.~a" where k)) #f))))
 
 (define (items-problem s v where)
   (and (list? v) (hash-ref s 'items #f)

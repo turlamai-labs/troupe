@@ -12,9 +12,12 @@
          racket/format
          racket/list
          racket/port
-         racket/string)
+         racket/string
+         racket/tcp)
 
 (provide https-request
+         http-request
+         json-encode
          ws-connect
          ws?
          ws-send!
@@ -25,7 +28,6 @@
          ws-accept-key)
 
 ;; ---------- HTTPS -----------------------------------------------------------------
-
 (define (https-request method host path headers [body #f] [timeout 30])
   "One request over TLS. Answers (list status headers body-bytes);
  status 0 means the connection or the read failed."
@@ -55,29 +57,77 @@
             (list status (reverse hs) (read-body in (reverse hs)))
             (loop (cons l hs)))))))
 
+;; The body of a response: by Content-Length, by chunks, or to the end
+;; of a connection that closes.
 (define (read-body in headers)
-  (define chunked?
-    (for/or ([h (in-list headers)])
-      (define parts (string-split h ":"))
-      (and (>= (length parts) 2)
-           (string-ci=? (string-trim (car parts)) "Transfer-Encoding")
-           (regexp-match? #px"chunked" (string-trim (second parts))))))
-  (if chunked?
-      (with-output-to-bytes
-       (lambda ()
-         (let loop ()
-           (define l (read-line in 'any))
-           (define n (and (string? l) (string->number (car (string-split l ";")) 16)))
-           (when (and n (> n 0))
-             (write-bytes (read-bytes* in n))
-             (read-line in 'any)
-             (loop)))))
-      (or (port->bytes in) #"")))
+  (define (header name)
+    (for/first ([h (in-list headers)]
+                #:when (regexp-match? (pregexp (format "(?i:^~a:)" name)) h))
+      (string-trim (substring h (add1 (index-of (string->list h) #\:))))))
+  (define length (let ([v (header "Content-Length")]) (and v (string->number v))))
+  (define chunked? (let ([v (header "Transfer-Encoding")]) (and v (regexp-match? #px"chunked" v))))
+  (cond [chunked?
+         (with-output-to-bytes
+          (lambda ()
+            (let loop ()
+              (define l (read-line in 'any))
+              (define n (and (string? l) (string->number (car (string-split l ";")) 16)))
+              (when (and n (> n 0))
+                (write-bytes (read-bytes* in n))
+                (read-line in 'any)
+                (loop)))))]
+        [length (or (read-bytes* in length) #"")]
+        [else (or (port->bytes in) #"")]))
+
+;; One plain request to a loopback server: an app backend. The same
+;; answer shape as https-request.
+(define (http-request method host port path headers [body #f] [timeout 60])
+  (define cust (make-custodian))
+  (define timer
+    (thread (lambda ()
+              (sleep timeout)
+              (with-handlers ([exn:fail? void]) (custodian-shutdown-all cust)))))
+  (with-handlers ([exn:fail? (lambda (_) (list 0 '() #""))])
+    (parameterize ([current-custodian cust])
+      (define-values (in out) (tcp-connect host port))
+      (define body-bytes (if (bytes? body) body (if (string? body) (string->bytes/utf-8 body) #"")))
+      (fprintf out "~a ~a HTTP/1.1\r\n~aContent-Length: ~a\r\nConnection: close\r\n~a\r\n"
+               method path
+               (if (for/or ([k (in-hash-keys headers)]) (string-ci=? k "Host")) "" (format "Host: ~a:~a\r\n" host port))
+               (bytes-length body-bytes)
+               (apply string-append
+                      (for/list ([(k v) (in-hash headers)])
+                        (format "~a: ~a\r\n" k v))))
+      (when (> (bytes-length body-bytes) 0) (write-bytes body-bytes out))
+      (flush-output out)
+      (define status-line (read-line in 'any))
+      (unless (string? status-line) (error 'http-request "no response"))
+      (define status (string->number (second (string-split status-line))))
+      (let loop ([hs '()])
+        (define l (read-line in 'any))
+        (if (or (eof-object? l) (string=? l ""))
+            (let ([headers (reverse hs)])
+              (define body (read-body in headers))
+              (close-input-port in) (close-output-port out)
+              (list status headers body))
+            (loop (cons l hs)))))))
 
 (define (read-bytes* in n)
   (define b (make-bytes n))
-  (define got (read-bytes! b 0 n in))
+  (define got (read-bytes! b in 0 n))
   (if (and got (= got n)) b (subbytes b 0 (or got 0))))
+
+;; ---------- JSON ------------------------------------------------------------------------------
+
+;; Core values carry string keys; JSON wants symbol keys. Encodes any
+;; hash, at any depth, with either.
+(define (json-encode v)
+  (define (symbols x)
+    (cond [(hash? x) (for/hasheq ([(k y) (in-hash x)]) (values (if (string? k) (string->symbol k) k) (symbols y)))]
+          [(list? x) (map symbols x)]
+          [(pair? x) (map symbols x)]
+          [else x]))
+  (jsexpr->string (symbols v)))
 
 ;; ---------- WebSocket frames (pure, so they can be tested) ------------------------
 
@@ -191,7 +241,7 @@
   (define pending '())
   (define (fill!)
     (define more (make-bytes 65536))
-    (define got (read-bytes! more 0 65536 (ws-in w)))
+    (define got (read-bytes! more (ws-in w) 0 65536))
     (when (or (eof-object? got) (<= got 0)) (error 'ws-recv "connection closed"))
     (set! buffer (bytes-append buffer (subbytes more 0 got))))
   (define (next-frame!)

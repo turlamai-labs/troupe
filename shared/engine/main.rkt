@@ -17,6 +17,7 @@
          (only-in "../../troupe/core/connectors.rkt" load-connectors save-connectors! connector-value)
          (only-in "../../troupe/core/artifacts.rkt" artifacts artifact-read)
          (prefix-in apps: "../../troupe/core/apps.rkt")
+         (only-in "../../troupe/core/app-server.rkt" start-app-server! app-server-origin app-url)
          "../../troupe/core/schedules.rkt"
          (prefix-in settings: "../../troupe/core/settings.rkt")
          (prefix-in sys: glaze/sys/main)
@@ -80,6 +81,14 @@
 ;; settings at start and restarted whenever the Channels page saves.
 (lark-reload!)
 
+;; ---------- application pages -------------------------------------------
+;; One loopback server for the whole app: every application's page is
+;; served from it, so the page and its backend share an origin and the
+;; page's own `fetch("api/…")` reaches the backend. Bound to the
+;; loopback interface only; the Host check in app-server keeps a page
+;; on the network from reading an app through it.
+(start-app-server!)
+
 ;; ---------- shell appearance ------------------------------------------
 ;; The page's theme choice reaches the native title bar through this
 ;; setter so the two never disagree (design-standard §11).
@@ -113,7 +122,25 @@
 (define (app-outcome a)
   (if (symbol? a)
       (hasheq 'ok #f 'error (symbol->string a))
-      (hasheq 'ok #t 'application (string-keys->symbols (apps:application->value a)))))
+      (hasheq 'ok #t 'application (live-app-value a))))
+
+;; An application with the loopback URL its page loads from.
+(define (live-app-value a)
+  (define v (apps:application->value a))
+  (string-keys->symbols
+   (if (app-server-origin)
+       (hash-set v "url" (app-url (apps:application-id a)))
+       v)))
+
+;; An operation's result in the page's shape: the value under its
+;; operation's key, or the code and the reason it was refused.
+(define (op-result name input)
+  (define result (call-operation troupe-operations name input))
+  (if (call-result-ok? result)
+      (hasheq 'ok #t 'result (string-keys->symbols (call-result-value result)))
+      (hasheq 'ok #f
+              'error (app-error-code (call-result-value result))
+              'message (app-error-message (call-result-value result)))))
 
 (define-api-routes api
   [(GET "api/health" #:returns (grecord "Health" "ok" GBool
@@ -225,7 +252,7 @@
   ;; for the preview.
   [(POST "api/apps" #:returns GValue)
    (apps)
-   (hasheq 'ok #t 'artifacts (artifacts) 'applications (map string-keys->symbols (map apps:application->value (apps-now))))]
+   (hasheq 'ok #t 'artifacts (artifacts) 'applications (map live-app-value (apps-now)))]
 
   [(POST "api/apps/file" #:returns GValue)
    (apps-file [conversation GString] [name GString])
@@ -287,6 +314,25 @@
    (apps-archive [id GString])
    (define a (apps:find-app id))
    (if a (app-outcome (apps:application-set-archived! a #t)) (hasheq 'ok #f 'error "not-found"))]
+
+  ;; What an app's manifest offers and the state of its backend, both
+  ;; read live; the same operations the MCP server exposes, so a tool
+  ;; list the agent sees and the one the page shows cannot disagree.
+  [(POST "api/apps/tools" #:returns GValue)
+   (apps-tools [id GString])
+   (op-result "apps.tools" (hash "id" id))]
+
+  [(POST "api/apps/backend" #:returns GValue)
+   (apps-backend [id GString])
+   (op-result "apps.backend" (hash "id" id))]
+
+  [(POST "api/apps/backend/stop" #:returns GValue)
+   (apps-backend-stop [id GString])
+   (op-result "apps.backend.stop" (hash "id" id))]
+
+  [(POST "api/apps/call" #:returns GValue)
+   (apps-call [id GString] [tool GString] [arguments GValue])
+   (op-result "apps.call" (hash "id" id "tool" tool "arguments" (if (hash? arguments) (body-map arguments) (hash))))]
 
   ;; Schedules: the list the runner works from, replaced whole on save.
   ;; A kept id keeps its last run so saving does not re-run today's turn.

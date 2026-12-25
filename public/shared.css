@@ -776,7 +776,15 @@ td.files { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
   border-radius: var(--radius-lg);
   background: var(--surface-1);
   overflow: auto;
+  display: flex;
+  flex-direction: column;
 }
+.app-frame > .web { flex: 1; min-height: 0; }
+/* The backend strip above an app's page: state, reason, log, stop. */
+.app-backend { flex: none; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); font-size: 12px; color: var(--muted); }
+.app-backend .l { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.app-backend .err { color: light-dark(#b3261e, #ff8a80); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
+.app-frame pre.backend-log { flex: none; margin: 0; padding: var(--space-2) var(--space-3); max-height: 160px; overflow: auto; border-bottom: 1px solid var(--border); font-family: var(--mono); font-size: 11px; white-space: pre-wrap; background: var(--bg-alt); }
 /* The page inside the frame: plain HTML an agent would write. */
 .web { padding: 28px 32px; max-width: 60rem; margin: 0 auto; font-size: 14px; line-height: 1.6; color: light-dark(#222222, #e6e6e6); user-select: text; -webkit-user-select: text; }
 .web h1 { font-size: 20px; font-weight: 600; margin: 0 0 2px; }

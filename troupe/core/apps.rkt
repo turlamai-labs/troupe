@@ -22,9 +22,11 @@
          racket/path
          racket/string
          (only-in "artifacts.rkt" artifact-describe)
+         (only-in "app-manifest.rkt" read-manifest app-manifest-links app-manifest-tools app-link-target app-link-describe app-tool-name app-tool-description app-tool-input-schema app-tool-endpoint)
          (only-in "history.rkt" current-history-dir))
 
-(provide (struct-out application)
+(provide string-keys
+(struct-out application)
          application-states
          current-apps-file
          current-app-build-turn!
@@ -147,7 +149,40 @@
         "versions" (for/list ([v (in-list (application-versions a))])
                      (hash "v" (list-ref v 0) "at" (list-ref v 1) "note" (list-ref v 2)))
         "archived" (application-archived a)
-        "error" (application-error a)))
+        "error" (application-error a)
+        ;; What the app's troupe.json offers, read from the live files.
+        "links" (app-links-value a)
+        "tools" (app-tools-value a)))
+
+;; The manifest of the live files, or nothing when the directory is
+;; not there (yet): an app under construction has no files to read.
+(define (live-manifest a)
+  (define p (application-source-path a))
+  (and (directory-exists? p) (read-manifest p)))
+
+(define (app-links-value a)
+  (define m (live-manifest a))
+  (if m
+      (for/list ([l (in-list (app-manifest-links m))])
+        (hash "target" (app-link-target l) "describe" (app-link-describe l)))
+      '()))
+
+(define (app-tools-value a)
+  (define m (live-manifest a))
+  (if m
+      (for/list ([t (in-list (app-manifest-tools m))])
+        (hash "name" (app-tool-name t)
+              "description" (app-tool-description t)
+              "inputSchema" (string-keys (app-tool-input-schema t))
+              "endpoint" (app-tool-endpoint t)))
+      '()))
+
+;; The manifest is read with symbol keys; every Core value goes out
+;; with string keys.
+(define (string-keys v)
+  (cond [(hash? v) (for/hash ([(k x) (in-hash v)]) (values (if (symbol? k) (symbol->string k) k) (string-keys x)))]
+        [(list? v) (map string-keys v)]
+        [else v]))
 
 (define (apps-load)
   (define file (current-apps-file))
@@ -312,15 +347,35 @@
                   [else (entry-exists? a)]))
   (and p (file-exists? p) (artifact-describe p (path->string (file-name-from-path p)))))
 
+;; What an app may add beyond static pages: a small local backend and
+;; the tools it offers to agents, in Troupe's own contract (close to
+;; Octopus's, so a page written for either needs little change).
+(define backend-contract
+  "Optional backend, only when the app needs to keep state or do work a page cannot: \
+add \"troupe.json\" at the app root and a start script. troupe.json lists the tools: \
+{\"tools\": [{\"name\": \"snake_case_name\", \"description\": \"what it does\", \
+\"input_schema\": {\"type\": \"object\", \"properties\": {...}, \"required\": [...]}, \
+\"endpoint\": \"api/name\"}]} (at most 8; a link the page may open is {\"target\": \"page.html\", \"describe\": \"...\"} under \"links\"). \
+The start script is \"start.sh\" (macOS, Linux) or \"start.cmd\" (Windows), both when the app is for every platform: \
+it starts a plain HTTP server on 127.0.0.1 listening on the port in the environment variable PORT, and keeps running. \
+The page reaches the backend through relative paths (fetch(\"api/name\")); same origin, nothing else to configure. \
+A tool call arrives as POST /api/<name> with a JSON body {\"tool\", \"arguments\", \"card_id\", \"session_id\"} and the header X-Troupe-App-Token \
+(whose value is the environment variable TROUPE_APP_TOKEN; answer 403 when they differ); \
+the answer is JSON {\"text\": \"what the agent reads\", \"structuredContent\": {...}?, \"card\": {...}?}. \
+Keep files in APP_DATA_DIR (persists) and APP_RUNTIME_DIR (temporary), never anywhere else. \
+An optional \"install.sh\" / \"install.cmd\" runs once before the first start; keep dependencies to what is already installed. \
+The page itself is still shown in a sandbox that cannot reach Troupe's own pages.")
+
 (define (build-prompt a brief)
-  (format "Build the web application \"~a\" as a static site in the directory \"~a\" inside this working directory (create it if it does not exist). The entry page is \"~a/index.html\", self-contained: inline CSS and JavaScript, nothing loaded from the network.~a~aWhen it is done, reply with one line on what was built. Keep every file of the application inside that directory."
+  (format "Build the web application \"~a\" as a static site in the directory \"~a\" inside this working directory (create it if it does not exist). The entry page is \"~a/index.html\", self-contained: inline CSS and JavaScript, nothing loaded from the network.~a~a~a\n\nWhen it is done, reply with one line on what was built. Keep every file of the application inside that directory."
           (application-name a) (application-source a) (application-source a)
           (if (string=? (application-description a) "") "" (format "\nWhat it is for: ~a.\n" (application-description a)))
-          (if (string=? brief "") "" (format "\nThe request:\n~a\n" brief))))
+          (if (string=? brief "") "" (format "\nThe request:\n~a\n" brief))
+          backend-contract))
 
 (define (change-prompt a text)
-  (format "Change the web application \"~a\" whose files are in the directory \"~a\" inside this working directory (entry page \"~a/index.html\"). Keep it self-contained: inline CSS and JavaScript, nothing loaded from the network.\n\nThe request:\n~a\n\nWhen it is done, reply with one line on what changed. Keep every file of the application inside that directory."
-          (application-name a) (application-source a) (application-source a) text))
+  (format "Change the web application \"~a\" whose files are in the directory \"~a\" inside this working directory (entry page \"~a/index.html\"). Keep it self-contained: inline CSS and JavaScript, nothing loaded from the network.\n\nThe request:\n~a\n\n~a\n\nWhen it is done, reply with one line on what changed. Keep every file of the application inside that directory."
+          (application-name a) (application-source a) (application-source a) text backend-contract))
 
 ;; Runs a build or change turn on its own and finishes the app when the
 ;; turn ends: the files are the truth, so the result is read back from

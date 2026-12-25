@@ -109,6 +109,22 @@
     },
     {
       "method": "POST",
+      "path": "/api/apps/tools"
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/backend"
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/backend/stop"
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/call"
+    },
+    {
+      "method": "POST",
       "path": "/api/schedules"
     },
     {
@@ -261,6 +277,71 @@
       },
       {
         "errors": [],
+        "name": "appsBackend",
+        "parameters": [
+          {
+            "name": "id",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "appsBackendStop",
+        "parameters": [
+          {
+            "name": "id",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "appsCall",
+        "parameters": [
+          {
+            "name": "id",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "tool",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "arguments",
+            "type": {
+              "kind": "scalar",
+              "name": "Value"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
         "name": "appsChange",
         "parameters": [
           {
@@ -403,6 +484,23 @@
           },
           {
             "name": "version",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "appsTools",
+        "parameters": [
+          {
+            "name": "id",
             "type": {
               "kind": "scalar",
               "name": "String"

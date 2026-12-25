@@ -14,6 +14,7 @@
 (require racket/file
          racket/format
          racket/list
+         racket/path
          racket/string
          racket/sequence
          racket/system
@@ -38,6 +39,7 @@
          backend-ensure-running!
          backend-stop!
          backend-stop-all!
+         app-token!
          backends-reset!
          port-free?
          free-port)
@@ -132,6 +134,20 @@
 (define (backend-status id) (backend-state-status (state-for id "")))
 (define (backend-port id) (backend-state-port (state-for id "")))
 (define (backend-log id) (string-join (reverse (backend-state-log (state-for id ""))) "\n"))
+
+;; The token a backend shows when it calls back into Troupe, scoped to
+;; one app. Kept in a file so a backend that keeps running finds the
+;; same one after Troupe restarts.
+(define (app-token! id)
+  (define p (build-path (current-backends-dir) id "token"))
+  (define (fresh)
+    (define tok (string-append* (for/list ([_ 6]) (number->string (random (expt 2 28)) 16))))
+    (make-directory* (or (path-only p) "."))
+    (with-output-to-file p #:exists 'replace (lambda () (displayln tok)))
+    tok)
+  (or (with-handlers ([exn:fail? (lambda (_) #f)])
+        (and (file-exists? p) (string-trim (file->string p))))
+      (with-handlers ([exn:fail? (lambda (_) (number->string (random (expt 2 28)) 16))]) (fresh))))
 
 (define (set-status! st status [error ""])
   (set-backend-state-status! st status)
@@ -347,7 +363,7 @@
 ;; Starts the backend if it is not running and waits until it answers
 ;; (or fails to). The state after that.
 (define (backend-ensure-running! id dir [token ""])
-  (define st (backend-start! id dir token))
+  (define st (backend-start! id dir (if (string=? token "") (app-token! id) token)))
   (define deadline (+ (current-inexact-milliseconds) (+ (* ready-timeout-s 1000.0) (* install-timeout-s 1000.0))))
   (let loop ()
     (cond [(string=? (backend-state-status st) "running") st]

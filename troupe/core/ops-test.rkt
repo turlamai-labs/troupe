@@ -21,7 +21,8 @@
 
 (check-equal? (operation-table-names troupe-operations)
               '("agents.archive" "agents.create" "agents.get" "agents.list" "agents.update"
-                "apps.archive" "apps.change" "apps.create" "apps.get" "apps.list" "apps.restore" "apps.update"
+                "apps.archive" "apps.backend" "apps.backend.stop" "apps.call" "apps.change" "apps.create" "apps.get" "apps.list"
+                "apps.restore" "apps.tools" "apps.update"
                 "chat" "chat.send" "conversation.read" "status"))
 
 (let ([status (ok-value "status")])

@@ -24,6 +24,8 @@
          (only-in "history.rkt" history-append! history-load)
          "agents.rkt"
          "apps.rkt"
+         (only-in "app-backends.rkt" backend-state-value backend-stop! backend-has?)
+         (only-in "app-tools.rkt" call-app-tool!)
          "version.rkt")
 
 (provide troupe-schema
@@ -33,12 +35,13 @@
          agents-now
          agents-store!
          apps-now
+         application-value
          application-not-found)
 
 ;; The schema the operation types reference. Revision bumps whenever a
 ;; record, enum, parameter or result changes in a way adapters must notice.
 (define troupe-schema
-  (make-app-schema "io.turlamai.troupe.core" 6
+  (make-app-schema "io.turlamai.troupe.core" 7
                    #:records
                    (list (schema-record "Agent"
                                         (list (schema-field "id" String)
@@ -83,11 +86,35 @@
                                               (schema-field "version" Int64)
                                               (schema-field "versions" (list-type (reference-type "AppVersion")))
                                               (schema-field "archived" Bool)
-                                              (schema-field "error" String))))
+                                              (schema-field "error" String)
+                                              (schema-field "links" (list-type (reference-type "AppLink")))
+                                              (schema-field "tools" (list-type (reference-type "AppTool")))
+                                              (schema-field "backend" (reference-type "AppBackend"))))
+                         (schema-record "AppLink"
+                                        (list (schema-field "target" String)
+                                              (schema-field "describe" String)))
+                         (schema-record "AppTool"
+                                        (list (schema-field "name" String)
+                                              (schema-field "description" String)
+                                              (schema-field "inputSchema" Value)
+                                              (schema-field "endpoint" String)))
+                         (schema-record "AppBackend"
+                                        (list (schema-field "state" (reference-type "AppBackendState"))
+                                              (schema-field "port" (optional-type Int64))
+                                              (schema-field "error" String)
+                                              (schema-field "log" String)
+                                              (schema-field "startable" Bool)))
+                         (schema-record "ToolResult"
+                                        (list (schema-field "app" String)
+                                              (schema-field "tool" String)
+                                              (schema-field "text" String)
+                                              (schema-field "structuredContent" (optional-type Value))
+                                              (schema-field "card" (optional-type Value)))))
                    #:enums
                    (list (schema-enum "AgentState" '(idle working needs offline))
                          (schema-enum "ConversationState" '(running ended))
-                         (schema-enum "AppState" '(building ready failed)))))
+                         (schema-enum "AppState" '(building ready failed))
+                         (schema-enum "AppBackendState" '(absent installing stopped starting running failed)))))
 
 ;; Applications get their turns the same way the chat operation does:
 ;; through the owning agent's engine, in the app's conversation.
@@ -110,6 +137,22 @@
 
 (define (application-not-found id)
   (make-app-error not-found (format "no application named ~a" id) (hash "id" id)))
+
+;; An application as the operation table hands it out: the record plus
+;; what its backend is doing right now. An app that is not ready has
+;; no backend to look at.
+(define (application-value a)
+  (define src (application-source-path a))
+  (define ready (and (string=? (application-status a) "ready") (directory-exists? src)))
+  (define v (and ready (backend-state-value (application-id a) src)))
+  (define startable (and ready (backend-has? src) #t))
+  (define port (and v (hash-ref v 'port)))
+  (hash-set* (application->value a)
+             "backend" (hash "state" (if v (hash-ref v 'state) (if startable "stopped" "absent"))
+                             "port" (if port port app-null)
+                             "error" (if v (or (hash-ref v 'error) "") "")
+                             "log" (if v (or (hash-ref v 'log) "") "")
+                             "startable" (and startable #t))))
 
 ;; The agent store. The roster lives in a box so a save from a request
 ;; thread is seen by every thread; current-agents is only an override
@@ -196,6 +239,9 @@
 
 (define not-found "not-found")
 (define invalid-argument "invalid-argument")
+;; The app exists but cannot do what was asked right now: its backend
+;; failed to start or did not answer.
+(define unavailable "unavailable")
 
 (define troupe-operations
   (make-operation-table
@@ -349,7 +395,7 @@
                     '()
                     #:description "Every application, newest change first: name, what it is for, the agent that owns it, status, and its versions."
                     #:permission 'read
-                    #:handler (lambda (_input) (map application->value (apps-now))))
+                    #:handler (lambda (_input) (map application-value (apps-now))))
     (make-operation "apps.get"
                     (list (schema-parameter "id" String))
                     (reference-type "App")
@@ -359,7 +405,7 @@
                     #:handler
                     (lambda (input)
                       (define a (find-app (hash-ref input "id")))
-                      (if a (application->value a) (application-not-found (hash-ref input "id")))))
+                      (if a (application-value a) (application-not-found (hash-ref input "id")))))
     (make-operation "apps.create"
                     (list (schema-parameter "name" String)
                           (schema-parameter "agent" String)
@@ -390,7 +436,7 @@
                                                [(no-way) "give one of from or brief"]
                                                [(no-name) "an application needs a name"])
                                              (hash "name" (hash-ref input "name")))]
-                            [else (application->value outcome)])))
+                            [else (application-value outcome)])))
     (make-operation "apps.update"
                     (list (schema-parameter "id" String)
                           (schema-parameter "name" (optional-type String))
@@ -416,7 +462,7 @@
                                                  (if (eq? outcome 'name-taken) "an application with this name already exists"
                                                      "from must be a relative directory inside the conversation's working directory")
                                                  (hash "id" (hash-ref input "id")))
-                                 (application->value (or (find-app (application-id a)) a)))])))
+                                 (application-value (or (find-app (application-id a)) a)))])))
     (make-operation "apps.change"
                     (list (schema-parameter "id" String)
                           (schema-parameter "text" String))
@@ -428,7 +474,7 @@
                     (lambda (input)
                       (define a (find-app (hash-ref input "id")))
                       (if a
-                          (application->value (application-change! a (hash-ref input "text")))
+                          (application-value (application-change! a (hash-ref input "text")))
                           (application-not-found (hash-ref input "id")))))
     (make-operation "apps.restore"
                     (list (schema-parameter "id" String)
@@ -444,7 +490,7 @@
                       (cond [(not a) (application-not-found (hash-ref input "id"))]
                             [(eq? outcome 'not-found)
                              (make-app-error not-found (format "no version ~a" (hash-ref input "version")) (hash "version" (hash-ref input "version")))]
-                            [else (application->value (or (find-app (application-id a)) a))])))
+                            [else (application-value (or (find-app (application-id a)) a))])))
     (make-operation "apps.archive"
                     (list (schema-parameter "id" String)
                           (schema-parameter "archived" (optional-type Bool)))
@@ -456,7 +502,63 @@
                     (lambda (input)
                       (define a (find-app (hash-ref input "id")))
                       (if a
-                          (application->value (application-set-archived! a (hash-ref input "archived" #t)))
+                          (application-value (application-set-archived! a (hash-ref input "archived" #t)))
                           (application-not-found (hash-ref input "id")))))
+    ;; Tools and backend: what the app's troupe.json offers, and a
+    ;; call to one of them through the app's backend.
+    (make-operation "apps.tools"
+                    (list (schema-parameter "id" String))
+                    (list-type (reference-type "AppTool"))
+                    (list not-found)
+                    #:description "The tools an application offers (from its troupe.json): name, description, inputSchema and the endpoint they reach. Each is called with apps.call."
+                    #:permission 'read
+                    #:handler
+                    (lambda (input)
+                      (define a (find-app (hash-ref input "id")))
+                      (if a (hash-ref (application-value a) "tools") (application-not-found (hash-ref input "id")))))
+    (make-operation "apps.call"
+                    (list (schema-parameter "id" String)
+                          (schema-parameter "tool" String)
+                          (schema-parameter "arguments" (map-type Value))
+                          (schema-parameter "card_id" (optional-type String))
+                          (schema-parameter "session_id" (optional-type String)))
+                    (reference-type "ToolResult")
+                    (list not-found invalid-argument unavailable)
+                    #:description "Call one of an application's tools through its backend. Arguments are checked against the tool's inputSchema first. The backend is started if it is not running; the answer is the text for the agent, with optional structuredContent and a card the page shows."
+                    #:permission 'write
+                    #:handler
+                    (lambda (input)
+                      (define a (find-app (hash-ref input "id")))
+                      (cond [(not a) (application-not-found (hash-ref input "id"))]
+                            [(application-archived a) (application-not-found (hash-ref input "id"))]
+                            [else
+                             (with-handlers ([exn:fail? (lambda (e)
+                                                          (make-app-error unavailable (exn-message e)
+                                                                          (hash "id" (hash-ref input "id") "tool" (hash-ref input "tool"))))])
+                               (define arguments (hash-ref input "arguments" (hash)))
+                               (call-app-tool! a (hash-ref input "tool") arguments
+                                               (or (hash-ref input "card_id" #f) "")
+                                               (or (hash-ref input "session_id" #f) "")))])))
+    (make-operation "apps.backend"
+                    (list (schema-parameter "id" String))
+                    (reference-type "AppBackend")
+                    (list not-found)
+                    #:description "What an application's backend is doing: absent, stopped, starting, running or failed, with the port it answers on, the reason it failed and the last lines of its log."
+                    #:permission 'read
+                    #:handler
+                    (lambda (input)
+                      (define a (find-app (hash-ref input "id")))
+                      (if a (hash-ref (application-value a) "backend") (application-not-found (hash-ref input "id")))))
+    (make-operation "apps.backend.stop"
+                    (list (schema-parameter "id" String))
+                    (reference-type "AppBackend")
+                    (list not-found)
+                    #:description "Stop an application's backend. The next call to one of its tools starts it again."
+                    #:permission 'write
+                    #:handler
+                    (lambda (input)
+                      (define a (find-app (hash-ref input "id")))
+                      (cond [(not a) (application-not-found (hash-ref input "id"))]
+                            [else (backend-stop! (hash-ref input "id")) (hash-ref (application-value a) "backend")])))
                     ) troupe-schema))
 

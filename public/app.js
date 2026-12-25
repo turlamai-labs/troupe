@@ -966,6 +966,9 @@ function fromServerApp(a) {
   return {
     id: a.id, name: a.name, desc: a.description, glyph: a.icon || (a.name || '?').charAt(0).toUpperCase(),
     owner: a.agent, state: a.status, v: a.version, when: vs.length ? relWhen(vs[0].at) : '', error: a.error, log: '',
+    // The loopback URL the page loads from (served with its backend's
+    // api/ behind it), the backend's state and the tools it offers.
+    url: a.url || '', backend: a.backend || null, tools: a.tools || [],
     history: vs.map(function (v) { return { v: v.v, when: relWhen(v.at), note: v.note || (L('第 ', 'v') + v.v + L(' 版', '')) }; })
   };
 }
@@ -1178,7 +1181,13 @@ function renderAppOpen(a) {
     var acts = h('div', 'actions'); var rb = h('button', 'sm', L('重试', 'Retry'));
     rb.addEventListener('click', function () { requestAppChange(a, L('重试', 'Retry'), true); }); acts.appendChild(rb); e.appendChild(acts);
     frame.appendChild(e);
-  } else frame.appendChild(live ? liveAppFrame(a) : elWeb(a));
+  } else {
+    if (live && (a.backend || a.url)) {
+      frame.appendChild(appBackendStrip(a, a.backend));
+      pollAppBackend(a);
+    }
+    frame.appendChild(live ? liveAppFrame(a) : elWeb(a));
+  }
   // Composer: change requests go to the owning Agent as a new version.
   $('appTo').textContent = S(o.name); $('appToAvatar').textContent = o.initial; $('appToAvatar').className = 'avatar' + (o.builtIn ? ' accent' : '');
   var input = $('appInput'); var ph = L('告诉 ' + S(o.name) + ' 怎么改', 'Tell ' + S(o.name) + ' what to change');
@@ -1190,14 +1199,67 @@ function renderAppOpen(a) {
 function liveAppFrame(a) {
   var w = h('div', 'web'); w.style.padding = '0';
   var fr = document.createElement('iframe');
-  fr.setAttribute('sandbox', ''); fr.setAttribute('title', S(a.name));
+  fr.setAttribute('title', S(a.name));
   fr.style.cssText = 'width:100%;height:100%;border:0;background:#fff';
-  post('apps/open', { id: a.id, version: String(a.v) }, function (j) {
-    if (!j.file || j.file.kind !== 'text') { w.appendChild(h('div', 'empty', L('这一版没有可以显示的入口页。', 'This version has no page to show.'))); return; }
-    fr.srcdoc = j.file.text;
-  });
+  if (a.url) {
+    // Served from the loopback server: the page and its backend share
+    // one origin, so its own api/ fetches work; it still cannot reach
+    // the shell (another origin) or anything on the network.
+    fr.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups');
+    fr.src = a.url;
+  } else {
+    // No backend behind this version: the page is shown on its own.
+    fr.setAttribute('sandbox', 'allow-scripts');
+    post('apps/open', { id: a.id, version: String(a.v) }, function (j) {
+      if (!j.file || j.file.kind !== 'text') { w.appendChild(h('div', 'empty', L('这一版没有可以显示的入口页。', 'This version has no page to show.'))); return; }
+      fr.srcdoc = j.file.text;
+    });
+  }
   w.appendChild(fr);
   return w;
+}
+// The backend strip under an open app: what it is doing, its last
+// lines when it failed, and a way to stop it.
+function appBackendStrip(a, b) {
+  var bar = h('div', 'app-backend');
+  b = b || { state: 'absent' };
+  bar.setAttribute('data-state', b.state || 'absent');
+  bar.setAttribute('data-log', (b.log || []).join('\n'));
+  var label = { absent: L('没有后端，页面自己运行', 'No backend; the page runs on its own'), stopped: L('后端已停止，用到工具时会自动启动', 'Backend stopped; starts again when a tool is called'),
+    starting: L('后端正在启动…', 'Backend starting…'), running: L('后端运行中', 'Backend running'), failed: L('后端启动失败', 'Backend failed') }[b.state] || b.state;
+  bar.appendChild(h('span', 'pill ' + (b.state === 'running' ? 'ok' : (b.state === 'failed' ? 'err' : 'idle')), S(b.state || 'absent')));
+  bar.appendChild(h('span', 'l', label));
+  if (b.error) { var e = h('span', 'err'); e.textContent = b.error; bar.appendChild(e); }
+  bar.appendChild(h('span', 'grow'));
+  if (b.log && b.log.length) {
+    var lg = h('button', 'quiet sm', L('日志', 'Log')); lg.addEventListener('click', function () {
+      var box = $('appFrame'); var pre = box.querySelector('pre.backend-log');
+      if (pre) { pre.remove(); return; }
+      pre = document.createElement('pre'); pre.className = 'backend-log'; pre.textContent = b.log.join('\n'); box.insertBefore(pre, box.firstChild);
+    }); bar.appendChild(lg);
+  }
+  if (b.state === 'running' || b.state === 'starting') {
+    var st = h('button', 'sm', L('停止', 'Stop')); st.addEventListener('click', function () {
+      post('apps/backend/stop', { id: a.id }, function (j) { if (j.ok) { renderApps(); } else setStatus(appErrorText(j.error)); });
+    }); bar.appendChild(st);
+  }
+  return bar;
+}
+// The backend's state changes on its own (start, fail, idle stop); the
+// strip is replaced in place so the page itself is not reloaded.
+function pollAppBackend(a) {
+  appTimers.push(setTimeout(function () {
+    if (current.view !== 'apps' || current.app !== a.id) return;
+    post('apps/backend', { id: a.id }, function (j) {
+      if (!j.ok || !j.result) return;
+      var old = $('appFrame').querySelector('.app-backend');
+      if (!old) return;
+      var fresh = j.result;
+      var same = old.getAttribute('data-state') === (fresh.state || 'absent') && old.getAttribute('data-log') === (fresh.log || []).join('\n');
+      if (!same) old.replaceWith(appBackendStrip(a, fresh));
+      if (fresh.state === 'starting') pollAppBackend(a);
+    });
+  }, 2000));
 }
 function requestAppChange(a, text, silent) {
   var o = appOwner(a);
