@@ -23,6 +23,7 @@
          (only-in "chat.rkt" chat-turn!)
          (only-in "history.rkt" history-append! history-load)
          "agents.rkt"
+         "apps.rkt"
          "version.rkt")
 
 (provide troupe-schema
@@ -30,12 +31,14 @@
          troupe-status
          current-agents
          agents-now
-         agents-store!)
+         agents-store!
+         apps-now
+         application-not-found)
 
 ;; The schema the operation types reference. Revision bumps whenever a
 ;; record, enum, parameter or result changes in a way adapters must notice.
 (define troupe-schema
-  (make-app-schema "io.turlamai.troupe.core" 5
+  (make-app-schema "io.turlamai.troupe.core" 6
                    #:records
                    (list (schema-record "Agent"
                                         (list (schema-field "id" String)
@@ -63,10 +66,50 @@
                          (schema-record "Conversation"
                                         (list (schema-field "conversation" String)
                                               (schema-field "state" String)
-                                              (schema-field "messages" (list-type (reference-type "Message"))))))
+                                              (schema-field "messages" (list-type (reference-type "Message")))))
+                         (schema-record "AppVersion"
+                                        (list (schema-field "v" Int64)
+                                              (schema-field "at" Int64)
+                                              (schema-field "note" String)))
+                         (schema-record "App"
+                                        (list (schema-field "id" String)
+                                              (schema-field "name" String)
+                                              (schema-field "description" String)
+                                              (schema-field "icon" String)
+                                              (schema-field "agent" String)
+                                              (schema-field "conversation" String)
+                                              (schema-field "source" String)
+                                              (schema-field "status" (reference-type "AppState"))
+                                              (schema-field "version" Int64)
+                                              (schema-field "versions" (list-type (reference-type "AppVersion")))
+                                              (schema-field "archived" Bool)
+                                              (schema-field "error" String))))
                    #:enums
                    (list (schema-enum "AgentState" '(idle working needs offline))
-                         (schema-enum "ConversationState" '(running ended)))))
+                         (schema-enum "ConversationState" '(running ended))
+                         (schema-enum "AppState" '(building ready failed)))))
+
+;; Applications get their turns the same way the chat operation does:
+;; through the owning agent's engine, in the app's conversation.
+(current-app-build-turn!
+ (lambda (agent conversation text)
+   (define m (find-any-agent agent))
+   (unless m (error 'app-build "no agent named ~a" agent))
+   (chat-turn! (agent-engine m) conversation text void #f #f (agent-instructions m))))
+
+;; Every application the owner sees, each brought up to date with its
+;; files first; the one changed last comes first.
+(define (application-last a)
+  (for/fold ([t 0]) ([v (in-list (application-versions a))]) (max t (list-ref v 1))))
+
+(define (apps-now)
+  (define shown
+    (for/list ([a (in-list (apps-listed))])
+      (with-handlers ([exn:fail? (lambda (_) a)]) (application-sync! a))))
+  (sort shown > #:key application-last))
+
+(define (application-not-found id)
+  (make-app-error not-found (format "no application named ~a" id) (hash "id" id)))
 
 ;; The agent store. The roster lives in a box so a save from a request
 ;; thread is seen by every thread; current-agents is only an override
@@ -300,5 +343,120 @@
                     #:description "The messages of a conversation and whether a turn is still running."
                     #:permission 'read
                     #:handler (lambda (input) (conversation-record (hash-ref input "conversation"))))
+    ;; Applications. The files in the conversation's directory are the
+    ;; truth; a version is a copy kept when they change.
+    (make-operation "apps.list" '() (list-type (reference-type "App"))
+                    '()
+                    #:description "Every application, newest change first: name, what it is for, the agent that owns it, status, and its versions."
+                    #:permission 'read
+                    #:handler (lambda (_input) (map application->value (apps-now))))
+    (make-operation "apps.get"
+                    (list (schema-parameter "id" String))
+                    (reference-type "App")
+                    (list not-found)
+                    #:description "One application by id."
+                    #:permission 'read
+                    #:handler
+                    (lambda (input)
+                      (define a (find-app (hash-ref input "id")))
+                      (if a (application->value a) (application-not-found (hash-ref input "id")))))
+    (make-operation "apps.create"
+                    (list (schema-parameter "name" String)
+                          (schema-parameter "agent" String)
+                          (schema-parameter "conversation" String)
+                          (schema-parameter "description" (optional-type String))
+                          (schema-parameter "icon" (optional-type String))
+                          (schema-parameter "from" (optional-type String))
+                          (schema-parameter "brief" (optional-type String)))
+                    (reference-type "App")
+                    (list invalid-argument not-found)
+                    #:description "Make an application. Give exactly one of from (a directory you already wrote, relative to the conversation's working directory, with an index.html) or brief (what to build: the agent gets a turn in the conversation and builds it). The name must be new."
+                    #:permission 'write
+                    #:handler
+                    (lambda (input)
+                      (define agent-id (hash-ref input "agent"))
+                      (define outcome
+                        (and (find-agent agent-id)
+                             (application-create! (hash-ref input "name") (hash-ref input "description" #f) (hash-ref input "icon" #f)
+                                          agent-id (hash-ref input "conversation")
+                                          (hash-ref input "from" #f) (hash-ref input "brief" #f))))
+                      (cond [(not (find-agent agent-id))
+                             (make-app-error not-found (format "no agent named ~a" agent-id) (hash "agent" agent-id))]
+                            [(symbol? outcome)
+                             (make-app-error invalid-argument
+                                             (case outcome
+                                               [(name-taken) "an application with this name already exists"]
+                                               [(bad-source) "from must be a relative directory inside the conversation's working directory"]
+                                               [(no-way) "give one of from or brief"]
+                                               [(no-name) "an application needs a name"])
+                                             (hash "name" (hash-ref input "name")))]
+                            [else (application->value outcome)])))
+    (make-operation "apps.update"
+                    (list (schema-parameter "id" String)
+                          (schema-parameter "name" (optional-type String))
+                          (schema-parameter "description" (optional-type String))
+                          (schema-parameter "icon" (optional-type String))
+                          (schema-parameter "from" (optional-type String)))
+                    (reference-type "App")
+                    (list not-found invalid-argument)
+                    #:description "Change an application's name, description or icon, or point it at a new directory (from); a field left out keeps its value. A new directory is kept as a new version."
+                    #:permission 'write
+                    #:handler
+                    (lambda (input)
+                      (define a (find-app (hash-ref input "id")))
+                      (cond [(not a) (application-not-found (hash-ref input "id"))]
+                            [else
+                             (define outcome (application-update! a
+                                                          #:name (hash-ref input "name" #f)
+                                                          #:description (hash-ref input "description" #f)
+                                                          #:icon (hash-ref input "icon" #f)
+                                                          #:from (hash-ref input "from" #f)))
+                             (if (symbol? outcome)
+                                 (make-app-error invalid-argument
+                                                 (if (eq? outcome 'name-taken) "an application with this name already exists"
+                                                     "from must be a relative directory inside the conversation's working directory")
+                                                 (hash "id" (hash-ref input "id")))
+                                 (application->value (or (find-app (application-id a)) a)))])))
+    (make-operation "apps.change"
+                    (list (schema-parameter "id" String)
+                          (schema-parameter "text" String))
+                    (reference-type "App")
+                    (list not-found)
+                    #:description "Ask the owning agent to change an application. The turn starts at once; the application is building until it ends, and the files as they are then are kept as a new version. Read apps.get later for the result."
+                    #:permission 'write
+                    #:handler
+                    (lambda (input)
+                      (define a (find-app (hash-ref input "id")))
+                      (if a
+                          (application->value (application-change! a (hash-ref input "text")))
+                          (application-not-found (hash-ref input "id")))))
+    (make-operation "apps.restore"
+                    (list (schema-parameter "id" String)
+                          (schema-parameter "version" Int64))
+                    (reference-type "App")
+                    (list not-found)
+                    #:description "Put a kept version back as the application's files. The restored files are kept as the next version."
+                    #:permission 'write
+                    #:handler
+                    (lambda (input)
+                      (define a (find-app (hash-ref input "id")))
+                      (define outcome (and a (application-restore! a (hash-ref input "version"))))
+                      (cond [(not a) (application-not-found (hash-ref input "id"))]
+                            [(eq? outcome 'not-found)
+                             (make-app-error not-found (format "no version ~a" (hash-ref input "version")) (hash "version" (hash-ref input "version")))]
+                            [else (application->value (or (find-app (application-id a)) a))])))
+    (make-operation "apps.archive"
+                    (list (schema-parameter "id" String)
+                          (schema-parameter "archived" (optional-type Bool)))
+                    (reference-type "App")
+                    (list not-found)
+                    #:description "Archive an application, or bring it back with archived=false. Its files and versions stay either way."
+                    #:permission 'write
+                    #:handler
+                    (lambda (input)
+                      (define a (find-app (hash-ref input "id")))
+                      (if a
+                          (application->value (application-set-archived! a (hash-ref input "archived" #t)))
+                          (application-not-found (hash-ref input "id")))))
                     ) troupe-schema))
 

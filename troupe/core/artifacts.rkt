@@ -16,6 +16,7 @@
 
 (provide artifacts
          artifact-read
+         artifact-describe
          artifact-dir)
 
 (define artifact-text-extensions
@@ -52,7 +53,9 @@
       '()))
 
 ;; One artifact as the preview needs it: text files come as text, a
-;; picture as base64 data, anything else as its size only.
+;; picture as base64 data, anything else as its size only. The name is
+;; the one shown, which may differ from the file's own name (an app's
+;; entry page is shown under the app's name).
 (define (artifact-read conversation name)
   (unless (and (string? name)
                (equal? name (path->string (file-name-from-path name)))
@@ -62,14 +65,17 @@
     (raise-argument-error 'artifact-read "plain file name" name))
   (define p (build-path (artifact-dir conversation) name))
   (and (file-exists? p)
-       (let* ([ext (if (filename-extension name)
-                       (string-downcase (bytes->string/utf-8 (filename-extension name)))
-                       "")]
-              [text? (member ext artifact-text-extensions)]
-              [image? (member ext '("png" "jpg" "jpeg" "gif" "webp" "svg"))])
-         (hash 'conversation conversation
-               'name name
-               'size (file-size p)
-               'kind (cond [text? "text"] [image? "image"] [else "binary"])
-               'text (and text? (file->string p))
-               'data (and image? (bytes->string/utf-8 (base64-encode (file->bytes p) #"\n")))))))
+       (hash-set (artifact-describe p name) 'conversation conversation)))
+
+;; Any file already resolved by a caller that checked its path.
+(define (artifact-describe p name)
+  (let* ([ext (if (filename-extension name)
+                  (string-downcase (bytes->string/utf-8 (filename-extension name)))
+                  "")]
+         [text? (member ext artifact-text-extensions)]
+         [image? (member ext '("png" "jpg" "jpeg" "gif" "webp" "svg"))])
+    (hash 'name name
+          'size (file-size p)
+          'kind (cond [text? "text"] [image? "image"] [else "binary"])
+          'text (and text? (file->string p))
+          'data (and image? (bytes->string/utf-8 (base64-encode (file->bytes p) #"\n"))))))

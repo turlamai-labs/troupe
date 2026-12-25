@@ -11,6 +11,7 @@
          racket/file
          "history.rkt"
          "agents.rkt"
+         "apps.rkt"
          "ops.rkt")
 
 (define (ok-value name [input (hash)])
@@ -20,6 +21,7 @@
 
 (check-equal? (operation-table-names troupe-operations)
               '("agents.archive" "agents.create" "agents.get" "agents.list" "agents.update"
+                "apps.archive" "apps.change" "apps.create" "apps.get" "apps.list" "apps.restore" "apps.update"
                 "chat" "chat.send" "conversation.read" "status"))
 
 (let ([status (ok-value "status")])
@@ -102,4 +104,47 @@
     (check-equal? (hash-ref c "state") "ended")
     (check-equal? (map (lambda (m) (hash-ref m "role")) (hash-ref c "messages"))
                   '("user" "agent" "error"))
-    (check-equal? (hash-ref (cadr (hash-ref c "messages")) "text") "pong")))
+    (check-equal? (hash-ref (cadr (hash-ref c "messages")) "text") "pong"))
+
+;; Applications through the table: a directory the agent already wrote
+;; becomes an application; a brief starts a turn through the owning
+;; agent; errors are declared codes, not exceptions.
+(let ([dir (make-temporary-file "troupe-apps~a" 'directory)]
+      [apps-file (make-temporary-file "troupe-apps-json~a")])
+  (make-directory* (build-path dir "c1" "site"))
+  (with-output-to-file (build-path dir "c1" "site" "index.html") #:exists 'replace
+    (lambda () (display "<p>one</p>")))
+  (define built '())
+  (parameterize ([current-history-dir dir]
+                 [current-apps-file apps-file]
+                 [current-app-build-turn!
+                  (lambda (agent conversation text)
+                    (set! built (list agent conversation text))
+                    (make-directory* (build-path dir "c1" "apps" "brief-one"))
+                    (with-output-to-file (build-path dir "c1" "apps" "brief-one" "index.html") #:exists 'replace
+                      (lambda () (display "<p>brief</p>"))))])
+    (apps-reset!)
+    (check-equal? (ok-value "apps.list") '())
+    (define site (ok-value "apps.create" (hash "name" "Site" "agent" "assistant" "conversation" "c1" "from" "site")))
+    (check-equal? (hash-ref site "status") "ready")
+    (check-equal? (hash-ref site "version") 1)
+    (check-equal? (hash-ref (ok-value "apps.get" (hash "id" (hash-ref site "id"))) "id") "site")
+    (check-equal? (app-error-code (call-result-value
+                                  (call-operation troupe-operations "apps.create"
+                                                  (hash "name" "Site" "agent" "assistant" "conversation" "c1" "from" "site"))))
+                 "invalid-argument")
+    (check-equal? (app-error-code (call-result-value
+                                  (call-operation troupe-operations "apps.create"
+                                                  (hash "name" "Nobody" "agent" "nobody" "conversation" "c1" "from" "site"))))
+                 "not-found")
+    (define brief (ok-value "apps.create" (hash "name" "Brief One" "agent" "assistant" "conversation" "c1" "brief" "make it")))
+    (check-equal? (hash-ref brief "status") "building")
+    (let loop ([n 0])
+      (when (and (< n 100) (string=? (hash-ref (ok-value "apps.get" (hash "id" (hash-ref brief "id"))) "status") "building"))
+        (sleep 0.1)
+        (loop (add1 n))))
+    (check-equal? built (list "assistant" "c1" (list-ref built 2)))
+    (check-regexp-match #rx"apps/brief-one" (list-ref built 2))
+    (check-equal? (length (ok-value "apps.list")) 2)
+    (check-equal? (hash-ref (ok-value "apps.archive" (hash "id" (hash-ref site "id"))) "archived") #t)
+    (check-equal? (length (ok-value "apps.list")) 1))))

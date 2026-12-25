@@ -1,0 +1,411 @@
+#lang racket/base
+
+;; An application is a web page or small site an agent built for the
+;; owner: a record with a name, what it is for, the agent that owns it,
+;; the conversation it was built in and the directory it lives in. The
+;; files in the conversation's working directory stay the truth; a
+;; version is a copy kept when they change, so the owner can go back.
+;;
+;; Two ways to make one, as Octopus does: register a directory the agent
+;; already wrote (`from`), or hand a brief to the owning agent and let
+;; it build in its own turn (`brief`). A change request is the same
+;; turn with the app's directory named.
+;;
+;; This module is domain state only. The turn it starts goes through a
+;; parameter so nothing here knows which engine runs or how it is
+;; logged in; the operation table (ops.rkt) supplies it.
+
+(require json
+         racket/file
+         racket/format
+         racket/list
+         racket/path
+         racket/string
+         (only-in "artifacts.rkt" artifact-describe)
+         (only-in "history.rkt" current-history-dir))
+
+(provide (struct-out application)
+         application-states
+         current-apps-file
+         current-app-build-turn!
+         apps-load
+         apps-store!
+         apps-listed
+         apps-all
+         apps-reset!
+         find-app
+         application->value
+         application-source-path
+         application-entry-path
+         application-read
+         application-sync!
+         application-create!
+         application-change!
+         application-update!
+         application-restore!
+         application-set-archived!
+         application-slug
+         source-valid?)
+
+(struct application (id name description icon agent conversation source status version versions stamp [archived #:mutable] error)
+  #:transparent
+  #:guard
+  (lambda (id name description icon agent conversation source status version versions stamp archived error who)
+    (for ([value (in-list (list id name agent conversation source status))]
+          [label (in-list '("id" "name" "agent" "conversation" "source" "status"))])
+      (unless (string? value)
+        (raise-argument-error who (format "string for ~a" label) value)))
+    (for ([value (in-list (list id name agent conversation source))]
+          [label (in-list '("id" "name" "agent" "conversation" "source"))])
+      (unless (positive? (string-length value))
+        (raise-argument-error who (format "non-empty string for ~a" label) value)))
+    (unless (member status application-states)
+      (raise-argument-error who "(or/c \"building\" \"ready\" \"failed\")" status))
+    (unless (exact-nonnegative-integer? version)
+      (raise-argument-error who "non-negative integer" version))
+    (unless (list? versions)
+      (raise-argument-error who "list of versions" versions))
+    (values id name description icon agent conversation source status version versions stamp archived error)))
+
+;; building: a turn that writes the files is running; ready: the entry
+;; page exists; failed: nothing to open (the turn ended without one).
+(define application-states '("building" "ready" "failed"))
+
+;; Where the records live; one file for the whole troupe, next to the
+;; roster. Version copies live beside it under apps/<id>/v<n>/.
+(define current-apps-file
+  (make-parameter (build-path (find-system-path 'pref-dir) "Troupe" "apps.json")))
+
+;; Runs one turn for an agent in a conversation: (agent-id conversation
+;; text). The operation table sets it to the chat path; nothing here
+;; starts an engine.
+(define current-app-build-turn!
+  (make-parameter (lambda (agent conversation text)
+                    (error 'app-build "no turn runner is configured"))))
+
+(define stored-apps (box '()))
+
+(define (apps-dir)
+  (build-path (path-only (current-apps-file)) "apps"))
+
+;; A stored record back into an app; a missing or damaged field falls
+;; back to a safe value so one bad line never hides the others.
+(define (record->app r)
+  (define (get key [default #f])
+    (if (hash? r)
+        (hash-ref r (string->symbol key) (lambda () (hash-ref r key default)))
+        default))
+  (define (get-string key [default ""]) (let ([v (get key)]) (if (string? v) v default)))
+  (define (num v [default 0]) (if (exact-nonnegative-integer? v) v default))
+  (define (field h key [default #f])
+    (hash-ref h (string->symbol key) (lambda () (hash-ref h key default))))
+  (application (get-string "id" "app")
+       (get-string "name" "App")
+       (get-string "description")
+       (get-string "icon")
+       (get-string "agent")
+       (get-string "conversation")
+       (get-string "source" "index.html")
+       (let ([s (get-string "status")]) (if (member s application-states) s "failed"))
+       (num (get "version"))
+       (for/list ([v (in-list (let ([vs (get "versions")]) (if (list? vs) vs '())))]
+                  #:when (hash? v))
+         (list (num (field v "v" 1) 1)
+               (num (field v "at"))
+               (let ([note (field v "note" "")]) (if (string? note) note ""))))
+       (get-string "stamp")
+       (and (get "archived" #f) #t)
+       (let ([v (get "error" "")]) (if (string? v) v ""))))
+
+(define (application->record a)
+  (hash 'id (application-id a)
+        'name (application-name a)
+        'description (application-description a)
+        'icon (application-icon a)
+        'agent (application-agent a)
+        'conversation (application-conversation a)
+        'source (application-source a)
+        'status (application-status a)
+        'version (application-version a)
+        'versions (for/list ([v (in-list (application-versions a))])
+                    (hash 'v (list-ref v 0) 'at (list-ref v 1) 'note (list-ref v 2)))
+        'stamp (application-stamp a)
+        'archived (application-archived a)
+        'error (application-error a)))
+
+;; The canonical wire value, with string keys.
+(define (application->value a)
+  (hash "id" (application-id a)
+        "name" (application-name a)
+        "description" (application-description a)
+        "icon" (application-icon a)
+        "agent" (application-agent a)
+        "conversation" (application-conversation a)
+        "source" (application-source a)
+        "status" (application-status a)
+        "version" (application-version a)
+        "versions" (for/list ([v (in-list (application-versions a))])
+                     (hash "v" (list-ref v 0) "at" (list-ref v 1) "note" (list-ref v 2)))
+        "archived" (application-archived a)
+        "error" (application-error a)))
+
+(define (apps-load)
+  (define file (current-apps-file))
+  (and (file-exists? file)
+       (with-handlers ([exn:fail? (lambda (_) #f)])
+         (define j (string->jsexpr (file->string file)))
+         (and (list? j) (for/list ([r (in-list j)] #:when (hash? r)) (record->app r))))))
+
+;; The file is replaced whole after the new content is complete.
+(define (save-apps! apps)
+  (define file (current-apps-file))
+  (make-directory* (path-only file))
+  (define tmp (path-add-extension file ".tmp"))
+  (with-output-to-file tmp #:exists 'replace
+    (lambda () (display (jsexpr->string (map application->record apps)))))
+  (rename-file-or-directory tmp file #t))
+
+;; The record store: every change replaces one app in the box and
+;; writes the whole file, so two surfaces editing different apps never
+;; overwrite each other's app.
+(define (apps-store! a)
+  (define others (for/list ([o (in-list (unbox stored-apps))] #:unless (string=? (application-id o) (application-id a))) o))
+  (set-box! stored-apps (append others (list a)))
+  (save-apps! (unbox stored-apps))
+  a)
+
+(define (apps-all)
+  (when (null? (unbox stored-apps))
+    (define loaded (apps-load))
+    (when loaded (set-box! stored-apps loaded)))
+  (unbox stored-apps))
+
+;; Forgets what was loaded, so the next read loads the stored records
+;; again; tests use it to start from their own file.
+(define (apps-reset!)
+  (set-box! stored-apps '()))
+
+(define (apps-listed)
+  (filter (lambda (a) (not (application-archived a))) (apps-all)))
+
+(define (find-app id)
+  (for/first ([a (in-list (apps-all))] #:when (string=? (application-id a) id)) a))
+
+;; The directory part of a name for ids and for the directory a brief
+;; builds in: lower-case letters and digits joined by dashes.
+(define (application-slug name)
+  (define parts (regexp-match* #rx"[a-z0-9]+" (string-downcase name)))
+  (if (null? parts) "app" (string-join parts "-")))
+
+(define (fresh-application-id name taken)
+  (let loop ([candidate (application-slug name)] [n 2])
+    (if (member candidate taken)
+        (loop (format "~a-~a" (application-slug name) n) (add1 n))
+        candidate)))
+
+;; A source is a relative path inside the conversation's directory:
+;; no absolute path, no "..", no empty part.
+(define (source-valid? source)
+  (and (string? source)
+       (positive? (string-length (string-trim source)))
+       (not (string-prefix? source "/"))
+       (not (string-prefix? source "\\"))
+       (not (regexp-match? #rx"^[A-Za-z]:" source))
+       (for/and ([part (in-list (regexp-split #rx"[/\\]" source))])
+         (and (not (member part '("" "." "..")))
+              (not (string=? part ""))))))
+
+(define (application-source-path a)
+  (build-path (current-history-dir) (application-conversation a)
+              (apply build-path (regexp-split #rx"[/\\]" (application-source a)))))
+
+;; The page that opens: index.html inside a directory, or the file
+;; itself when the source is one.
+(define (application-entry-path a)
+  (define p (application-source-path a))
+  (cond [(directory-exists? p) (build-path p "index.html")]
+        [(file-exists? p) p]
+        [else #f]))
+
+(define (entry-exists? a)
+  (define p (application-entry-path a))
+  (and p (file-exists? p) p))
+
+;; What the files look like right now: every file under the source
+;; with its size and time, in a fixed order, so a change anywhere in
+;; the site is seen. Capped so a huge tree cannot stall a listing.
+(define max-stamp-files 500)
+
+(define (files-under p)
+  (if (directory-exists? p)
+      (let loop ([dir p] [acc '()])
+        (define entries
+          (with-handlers ([exn:fail? (lambda (_) '())]) (directory-list dir)))
+        (for/fold ([acc acc]) ([e (in-list entries)])
+          (define q (build-path dir e))
+          (cond [(>= (length acc) max-stamp-files) acc]
+                [(directory-exists? q) (loop q acc)]
+                [(file-exists? q) (cons (cons (find-relative-path p q) q) acc)]
+                [else acc])))
+      (if (file-exists? p) (list (cons (string->path ".") p)) '())))
+
+(define (source-stamp a)
+  (define p (application-source-path a))
+  (string-join
+   (sort (for/list ([pair (in-list (files-under p))])
+           (format "~a:~a:~a" (path->string (car pair))
+                   (with-handlers ([exn:fail? (lambda (_) 0)]) (file-size (cdr pair)))
+                   (with-handlers ([exn:fail? (lambda (_) 0)]) (file-or-directory-modify-seconds (cdr pair)))))
+         string<?)
+   "|"))
+
+;; The copy of one version: the whole source tree under
+;; apps/<id>/v<n>/, made once and never changed after.
+(define (snapshot! a)
+  (define dest (build-path (apps-dir) (application-id a) (format "v~a" (application-version a))))
+  (define src (application-source-path a))
+  (with-handlers ([exn:fail? void])
+    (make-directory* dest)
+    (cond [(directory-exists? src)
+           (for ([pair (in-list (files-under src))])
+             (define to (build-path dest (car pair)))
+             (make-directory* (path-only to))
+             (copy-file (cdr pair) to #t))]
+          [(file-exists? src) (copy-file src (build-path dest (path->string (file-name-from-path src))) #t)]))
+  dest)
+
+(define (version-dir a v)
+  (build-path (apps-dir) (application-id a) (format "v~a" v)))
+
+;; Brings one app up to date with its files: a change since the last
+;; look is kept as a new version; a missing entry page is a failure.
+;; An app under construction is left alone, its turn finishes it.
+(define (application-sync! a [note ""])
+  (cond [(application-archived a) a]
+        [(string=? (application-status a) "building") a]
+        [else
+         (define entry (entry-exists? a))
+         (if (not entry)
+             (apps-store! (struct-copy application a [status "failed"]
+                                       [error (format "no entry page in ~a" (application-source a))]))
+             (let ([stamp (source-stamp a)])
+               (if (string=? stamp (application-stamp a))
+                   (if (string=? (application-status a) "ready") a (apps-store! (struct-copy application a [status "ready"] [error ""])))
+                   (let* ([n (add1 (application-version a))]
+                          [next (struct-copy application a
+                                             [status "ready"] [error ""]
+                                             [version n] [stamp stamp]
+                                             [versions (cons (list n (current-seconds) note) (application-versions a))])])
+                     (snapshot! next)
+                     (apps-store! next)))))]))
+
+;; The file the owner opens: the live entry page, or one kept version.
+(define (application-read a [version #f])
+  (define (kept-entry d)
+    (define index (build-path d "index.html"))
+    (if (file-exists? index)
+        index
+        (let ([live (application-entry-path a)])
+          (and live (build-path d (file-name-from-path live))))))
+  (define p (cond [(exact-positive-integer? version) (let ([d (version-dir a version)])
+                                                       (and (directory-exists? d) (kept-entry d)))]
+                  [else (entry-exists? a)]))
+  (and p (file-exists? p) (artifact-describe p (path->string (file-name-from-path p)))))
+
+(define (build-prompt a brief)
+  (format "Build the web application \"~a\" as a static site in the directory \"~a\" inside this working directory (create it if it does not exist). The entry page is \"~a/index.html\", self-contained: inline CSS and JavaScript, nothing loaded from the network.~a~aWhen it is done, reply with one line on what was built. Keep every file of the application inside that directory."
+          (application-name a) (application-source a) (application-source a)
+          (if (string=? (application-description a) "") "" (format "\nWhat it is for: ~a.\n" (application-description a)))
+          (if (string=? brief "") "" (format "\nThe request:\n~a\n" brief))))
+
+(define (change-prompt a text)
+  (format "Change the web application \"~a\" whose files are in the directory \"~a\" inside this working directory (entry page \"~a/index.html\"). Keep it self-contained: inline CSS and JavaScript, nothing loaded from the network.\n\nThe request:\n~a\n\nWhen it is done, reply with one line on what changed. Keep every file of the application inside that directory."
+          (application-name a) (application-source a) (application-source a) text))
+
+;; Runs a build or change turn on its own and finishes the app when the
+;; turn ends: the files are the truth, so the result is read back from
+;; the directory. Errors of the turn are kept on the app for the page.
+(define (run-application-turn! a text note)
+  (define id (application-id a))
+  (thread
+   (lambda ()
+     (define outcome
+       (with-handlers ([exn:fail? (lambda (e) (exn-message e))])
+         ((current-app-build-turn!) (application-agent a) (application-conversation a) text)
+         #f))
+     (define current (find-app id))
+     (when (and current (not (application-archived current)))
+       (cond [outcome (apps-store! (struct-copy application current [status "failed"] [error outcome]))]
+             [else
+              ;; The turn may have left the files as they were; then
+              ;; nothing new is kept.
+              (define synced (application-sync! (struct-copy application current [status "ready"]) note))
+              (when (string=? (application-status synced) "failed")
+                (apps-store! (struct-copy application synced [error (format "the turn ended without an entry page in ~a" (application-source a))])))])))))
+
+;; A new application. Exactly one of `from` (a directory the agent
+;; already wrote, relative to the conversation's directory) and `brief`
+;; (what to build, handed to the owning agent). Returns the app or an
+;; error symbol: 'name-taken, 'bad-source, 'no-way.
+(define (application-create! name description icon agent conversation from brief)
+  (define taken (map application-name (apps-all)))
+  (cond [(string=? (string-trim name) "") 'no-name]
+        [(for/or ([n (in-list taken)]) (string-ci=? (string-trim n) (string-trim name))) 'name-taken]
+        [(and from (not (source-valid? from))) 'bad-source]
+        [(and (not from) (not brief)) 'no-way]
+        [else
+         (define source (or from (format "apps/~a" (application-slug (string-trim name)))))
+         (define id (fresh-application-id (string-trim name) (map application-id (apps-all))))
+         (define a (application id (string-trim name) (or description "") (or icon "") agent conversation source
+                               (if from "ready" "building") 0 '() "" #f ""))
+         (define stored (if from (application-sync! (apps-store! a)) (apps-store! a)))
+         (when brief (run-application-turn! stored (build-prompt stored brief) "built from the brief"))
+         stored]))
+
+;; A change request: the owning agent gets one turn in the app's
+;; conversation with the request and the directory named.
+(define (application-change! a text)
+  (define building (apps-store! (struct-copy application a [status "building"] [error ""])))
+  (run-application-turn! building (change-prompt building text) "")
+  building)
+
+;; New settings, and optionally a new source directory: the live files
+;; are then kept as a version before the new ones are looked at.
+(define (application-update! a #:name [name #f] #:description [description #f] #:icon [icon #f] #:from [from #f])
+  (cond [(and from (not (source-valid? from))) 'bad-source]
+        [(and name
+              (for/or ([o (in-list (apps-all))]
+                       #:unless (string=? (application-id o) (application-id a)))
+                (string-ci=? (application-name o) (string-trim name))))
+         'name-taken]
+        [else
+         (define current (if (and from (not (string=? from (application-source a))))
+                             (begin (application-sync! a) (find-app (application-id a)))
+                             a))
+         (application-sync! (apps-store!
+                     (struct-copy application current
+                                  [name (or name (application-name current))]
+                                  [description (if description description (application-description current))]
+                                  [icon (if icon icon (application-icon current))]
+                                  [source (if from from (application-source current))]
+                                  ;; A new source is looked at afresh.
+                                  [stamp (if from "" (application-stamp current))])))]))
+
+;; Puts a kept version back as the live files; the restored state is
+;; itself kept as the next version.
+(define (application-restore! a version)
+  (define src (version-dir a version))
+  (define dest (application-source-path a))
+  (cond [(not (directory-exists? src)) 'not-found]
+        [else
+         (with-handlers ([exn:fail:filesystem? (lambda (e) 'bad-source)])
+           (make-directory* dest)
+           (for ([pair (in-list (files-under src))])
+             (define to (build-path dest (car pair)))
+             (make-directory* (path-only to))
+             (copy-file (cdr pair) to #t))
+           (application-sync! (apps-store! (struct-copy application (find-app (application-id a)) [stamp ""]))
+                      (format "restored from v~a" version)))]))
+
+(define (application-set-archived! a archived)
+  (apps-store! (struct-copy application a [archived archived])))
