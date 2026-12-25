@@ -243,6 +243,18 @@ from the [releases page](https://github.com/turlamai-labs/troupe/releases):
   on Linux, `shasum -a 256 -c ...` on macOS, `Get-FileHash` on Windows);
 - the app checks for updates itself against an Ed25519-signed manifest.
 
+The package carries two more programs next to the app; all three share one
+data directory:
+
+| Program | Where | What it is |
+| --- | --- | --- |
+| `troupe-cli` | Windows: top of the install directory; macOS: `Troupe.app/Contents/MacOS/`; Linux: the install directory | the command line, JSON output (`troupe-cli status`, `troupe-cli agents.list`) |
+| `troupe-server` | same | the browser entry: `troupe-server [port]` prints a token URL to open in a browser on the same machine |
+
+The desktop app and the browser entry are the same interface over the same
+data; the installer and the portable archive (`.zip` / `.tar.gz`) carry the
+same files.
+
 ## License
 
 AGPL-3.0. Third-party licenses are listed in `THIRD-PARTY.md` when applicable.

@@ -15,6 +15,15 @@
 
 (provide troupe-serve!)
 
+;; The page directory: next to the program (portable and installer
+;; layouts), or Contents/Resources/public when the program sits inside a
+;; macOS bundle's Contents/MacOS.
+(define (page-dir)
+  (define in-bundle (build-path public 'up "Resources" "public"))
+  (if (and (not (directory-exists? public)) (directory-exists? in-bundle))
+      in-bundle
+      public))
+
 ;; A fresh token on every start: whoever can read this process's output
 ;; (or the URL it printed) is the owner. The browser exchanges it once for
 ;; an HttpOnly cookie, so the token itself never reaches the page's script.
@@ -29,7 +38,7 @@
 (define (troupe-serve! #:port [port 8087])
   (define token (random-token))
   (define-values (p shutdown)
-    (start-server #:public-dir public
+    (start-server #:public-dir (page-dir)
                   #:api api
                   #:port port
                   #:api-token token))

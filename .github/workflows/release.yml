@@ -99,6 +99,18 @@ jobs:
           chmod +x /usr/local/bin/appimagetool
           appimagetool --version || true
 
+      - name: Companion programs (troupe-cli, troupe-server)
+        run: |
+          # Standalone builds placed in dist before glaze's installer step,
+          # so every package (installer and portable) carries them next to
+          # the app: the command line and the self-hosted service use the
+          # app's data directory. Each is run once here.
+          mkdir -p dist
+          raco exe -o dist/troupe-cli app/cli.rkt
+          raco exe -o dist/troupe-server server.rkt
+          chmod u+w dist/troupe-cli dist/troupe-server
+          ./dist/troupe-cli status > /dev/null
+
       - name: Package
         run: |
           # --installer runs glaze's native installer chain (it silently
@@ -305,11 +317,26 @@ jobs:
           echo "::error::Tag releases must be production-signed: set the macOS signing secrets (DEVELOPER_ID_P12_B64, DEVELOPER_ID_P12_PASSWORD, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8_B64) on this repository before tagging."
           exit 1
 
+      - name: Companion programs (troupe-cli, troupe-server)
+        run: |
+          # Standalone builds moved into the bundle below (before the
+          # re-seal), so the command line and the self-hosted service ship
+          # inside the app, as the family's installer contract requires.
+          mkdir -p build
+          raco exe -o build/troupe-cli app/cli.rkt
+          raco exe -o build/troupe-server server.rkt
+          chmod u+w build/troupe-cli build/troupe-server
+          ./build/troupe-cli status > /dev/null
+
       - name: Inject app icon (raco exe --icns does not reach the .app wrapper)
         run: |
           APP=dist/Troupe.app
           cp dist/Troupe.icns "$APP/Contents/Resources/Troupe.icns"
           /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string Troupe" "$APP/Contents/Info.plist"
+          # The companion programs live in Contents/MacOS (family contract);
+          # the page they serve stays next to the app's own copy.
+          cp build/troupe-cli build/troupe-server "$APP/Contents/MacOS/"
+          "$APP/Contents/MacOS/troupe-cli" status > /dev/null
           # The Resources copy invalidated the previous seal: re-sign the
           # outer bundle (nested signatures stay); hardened runtime and a
           # secure timestamp are what notarization needs from a real identity.
@@ -422,6 +449,18 @@ jobs:
       - name: App icon (ico from icon-512.png)
         shell: bash
         run: racket scripts/make-icons.rkt ico
+
+      - name: Companion programs (troupe-cli.exe, troupe-server.exe)
+        shell: bash
+        run: |
+          # Standalone builds placed in dist before glaze's installer step,
+          # so the MSI and the portable zip both carry them at the top of
+          # the install directory (the family's installer contract).
+          mkdir -p dist
+          raco exe -o dist/troupe-cli.exe app/cli.rkt
+          raco exe -o dist/troupe-server.exe server.rkt
+          chmod u+w dist/troupe-cli.exe dist/troupe-server.exe
+          ./dist/troupe-cli.exe status > /dev/null
 
       - name: Package
         shell: bash

@@ -177,6 +177,15 @@ CI 在 Linux、Windows 和 macOS 上跑同一套门禁，`public/shared.css` 和
 - 安装前校验（Linux 用 `sha256sum -c Troupe-<版本>-<平台>.zip.sha256`，macOS 用 `shasum -a 256 -c ...`，Windows 用 `Get-FileHash`）；
 - 应用自己会按 Ed25519 签名的更新清单检查更新。
 
+安装包里除了应用还有两个程序，和应用共用同一份数据：
+
+| 程序 | 位置 | 用途 |
+| --- | --- | --- |
+| `troupe-cli` | Windows：安装目录顶层；macOS：`Troupe.app/Contents/MacOS/`；Linux：安装目录 | 命令行入口，输出 JSON（`troupe-cli status`、`troupe-cli agents.list`） |
+| `troupe-server` | 同上 | 浏览器入口：`troupe-server [端口]` 打印一个带令牌的本机地址，在同一台机器的浏览器里打开 |
+
+桌面应用和浏览器入口是同一套界面、同一份数据；桌面包和便携包（`.zip` / `.tar.gz`）里的文件相同。
+
 ## 许可证
 
 AGPL-3.0。涉及第三方许可时列在 `THIRD-PARTY.md`。
