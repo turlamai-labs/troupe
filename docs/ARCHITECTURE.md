@@ -62,6 +62,8 @@ Doubao CLI 2.40.2 以 `--permission-mode bypass_permissions` 启动。原因（�
 
 会话级 MCP 服务器由 `session/new` 的 `mcpServers` 传入（Doubao 只接受 stdio、绝对路径、`env` 为空数组），这就是 Doubao CLI 的官方接入方式；它没有 `mcp add` 之类的注册命令。Troupe 的 MCP 服务器（`app/mcp.rkt`）在引擎和 mcp-stdio 之间做协议网关：Doubao 的客户端（rmcp 3.2）先发 `server/discover`，网关按 MCP 2026-07-28 回 `DiscoverResult`（含必填的 `ttlMs`、`cacheScope`，缺了会被判为握手失败），再自己完成 mcp-stdio 的旧式握手。
 
+Doubao 还给这个 MCP 服务器一个空环境（没有 PATH、APPDATA、SystemRoot），所以它再启动的引擎会立刻退出。Troupe 在解析到引擎时把进程基础变量记到数据目录的 `environment.json`（只有 PATH、APPDATA 这类启动所需的名字，不记令牌），MCP 服务器启动时只补自己缺的那几项，已有的值不动；引擎路径同样记在 `engines.json`，PATH 里找不到时按它找。
+
 ## 手机原生应用（Rivet 伴随端）
 
 手机是客户端，上面不跑 Racket。iPhone 和 iPad 的界面用 SwiftUI，Android 的界面用 Kotlin；手机调用的操作由 Rivet 从同一份操作表生成类型化客户端，手机能调哪些操作由服务端的白名单决定，不是「连得上就什么都能调」。Rivet 把 Racket 嵌进手机的那条线还在实验阶段（只到 iOS 模拟器，Android 没有生成路径），Troupe 不依赖它。
