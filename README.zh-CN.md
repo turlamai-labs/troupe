@@ -20,7 +20,7 @@ Troupe 把你已经付费的编程命令行变成一队常驻的智能体。你�
 - 每个工作日早上，日程给你的运营智能体发起一轮。它读前一天的变化，把笔记写进 `notes/`，你坐下时结果已经在对话里。
 - 你让一个智能体做代码评审。它通过 Troupe 自带的 MCP 服务器把测试交给第二个智能体，两份回复都落在你的对话里。
 - 你在手机上给飞书里的机器人发消息。渠道页选定的智能体在话题里回复；它要你决定时，问题变成带编号的选项，你回复编号就行。
-- 智能体在工作目录里写了一个 HTML 小工具。应用页列出这个文件，并且就地打开。
+- 你在应用页写一句话说明要什么，选一个智能体。它在自己的构建对话里做出第一版；之后每次修改都是一个版本，旧版本可以恢复。智能体在对话里写好的页面也能登记成一个应用。
 
 ## 几个概念
 
@@ -31,7 +31,7 @@ Troupe 把你已经付费的编程命令行变成一队常驻的智能体。你�
 | **对话（Conversation）** | 一个智能体加一个工作目录的会话。回复流式到达，工具调用实时显示，历史落盘。 |
 | **委托（Delegation）** | 智能体通过 Troupe 自带的 MCP 服务器把一轮交给另一个智能体并读取回复。被智能体叫起来的智能体拿不到这个工具，所以链不会循环。 |
 | **连接（Connector）** | 一个 MCP 服务器（stdio 命令或 HTTP 地址），会传给每一个接受它的引擎会话。 |
-| **应用（Application）** | 对话产出的文件，跨对话列出，就地预览。 |
+| **应用（Application）** | 智能体做出来的一组文件，有一个入口页。两种来路：登记智能体在对话里已经写好的目录，或者给一句简述让所属智能体构建。文件有变化就是一个新版本，旧版本可以恢复；页面在独立环境里打开，碰不到 Troupe 的登录信息和对话。 |
 | **日程（Schedule）** | 一条定时重复的提示词，到点给某个智能体发起一轮。 |
 | **渠道（Channel）** | 从外面和智能体说话的入口：飞书（一条出站长连接），或任何 MCP 客户端。 |
 | **`troupe-cli`** | 应用用的同一份操作表的命令行：`troupe-cli agents.list`、`troupe-cli chat`、`troupe-cli chat.send`。 |
@@ -45,7 +45,7 @@ flowchart TB
     outside["任何 MCP 客户端<br/>Claude Code · Codex · …"]
 
     subgraph core["Troupe Core —— Racket"]
-        ops["操作表（keel）<br/>agents · chat · conversation.read · status"]
+        ops["操作表（keel）<br/>agents · chat · apps · status"]
         sched["日程"]
         larkc["飞书渠道"]
         conn["连接<br/>MCP 服务器"]
@@ -89,9 +89,9 @@ flowchart TB
 - **对话。** 流式回复、工具调用实时显示、重命名和删除、智能体提问时的桌面通知。
 - **委托。** 两个 Doubao 会话之间已验证：一个智能体通过 `troupe_chat` 调用另一个并拿到回复。
 - **连接。** MCP 服务器会传给接受它的引擎。
-- **应用。** 对话产出的文件被列出并预览。
+- **应用。** 从一句简述构建（所属智能体在自己的构建对话里做），或登记对话里已写好的目录；文件变化自动出新版本，可恢复、可归档；页面在沙箱里打开。对话里写出的其他文件仍列出并可预览。
 - **日程。** 应用开着的时候，定时提示词到点给智能体跑一轮。
-- **命令行。** `troupe-cli` 输出 JSON：`status`、`agents.list`、`agents.get`、`agents.create`、`agents.update`、`agents.archive`、`chat`（阻塞一轮）、`chat.send` + `conversation.read`（后台发起一轮，结束后读取）。
+- **命令行。** `troupe-cli` 输出 JSON：`status`、`agents.list`、`agents.get`、`agents.create`、`agents.update`、`agents.archive`、`chat`（阻塞一轮）、`chat.send` + `conversation.read`（后台发起一轮，结束后读取）、`apps.list`、`apps.create`（`from=` 已有目录或 `brief=` 简述）、`apps.change`、`apps.restore`、`apps.archive`。
 - **飞书渠道。** 一条出站长连接（不需要公网地址，不需要回调服务器）。所有人私聊机器人或在群里 @ 它，渠道页选定的智能体在话题里回复。第一个私聊的人被绑定为所有人，可以在渠道页解绑。
 
 **已知限制：**

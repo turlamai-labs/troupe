@@ -36,14 +36,15 @@ flowchart TB
     ops --- work
 ```
 
-图里今天已经落地的是：桌面应用、`troupe-cli`、MCP 服务器、飞书渠道（协议层）、日程、连接和产出文件。自托管服务（浏览器入口）和手机原生应用是下面的设计，还没有实现。
+图里今天已经落地的是：桌面应用、`troupe-cli`、MCP 服务器、飞书渠道（协议层）、日程、连接、产出文件和应用。自托管服务（浏览器入口）和手机原生应用是下面的设计，还没有实现。
 
 ## Core
 
 - 位置：`troupe/core/`。不依赖 WebView、HTTP、WebSocket 或任何操作系统接口。
 - 操作表：`troupe/core/ops.rkt`。每条用例是一条记录（名字、输入结构、输出结构、所需权限、处理函数）。CLI、MCP、HTTP 路由、界面都只是它的适配层。
 - 权限：读文件、改文件、运行命令的权限由引擎自己的设置管（Claude Code、Codex 等各自有权限配置），Troupe 不再给每个智能体加一层开关。发消息、发布这类做了就收不回来的动作，Troupe 在执行前让用户确认。
-- 持久化：Core 持有数据目录（`%APPDATA%\Racket\Troupe\` 一类的平台位置；名册 `agents.json`、每个对话一个 `work/<对话>/history.jsonl`、`settings`、`engines.json`、`environment.json`），都是普通 JSON / JSONL 文件，桌面应用、命令行和 MCP 服务器共用同一份。
+- 持久化：Core 持有数据目录（`%APPDATA%\Racket\Troupe\` 一类的平台位置；名册 `agents.json`、每个对话一个 `work/<对话>/history.jsonl`、应用 `apps.json` 和每个应用的版本快照 `apps/<应用>/v<版本>/`、`settings`、`engines.json`、`environment.json`），都是普通 JSON / JSONL 文件，桌面应用、命令行和 MCP 服务器共用同一份。
+- 应用：`troupe/core/apps.rkt`。应用是 Core 里的记录（名字大小写不敏感唯一、所属智能体、状态 building / ready / failed、版本列表），真源仍是文件。两种来路：`from` 登记对话工作目录里已写好的目录；`brief` 给所属智能体一轮，让它在 `apps/<slug>/index.html` 构建（`run-application-turn!` 走和普通对话一样的 `chat-turn!`）。文件的时间戳和大小变了就算一个新版本，旧版本整份复制到数据目录，可以复制回去。入口页由带 `sandbox` 的 iframe 打开，拿不到 Troupe 的登录信息和对话。
 - 渠道：`troupe/core/lark.rkt` 是 Core 里唯一主动出网的部分——飞书长连接（出站 WebSocket，protobuf 帧）收事件，REST 回消息。它只调用对话（`chat-turn!`）和智能体，不认识界面；`troupe/core/net.rkt` 是它用的最小 HTTPS 与 WebSocket 客户端，协议编解码单独可测。
 
 ## 桌面壳（Glaze）

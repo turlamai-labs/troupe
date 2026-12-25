@@ -36,8 +36,11 @@ the terminal:
 - From your phone you write to the bot in Lark. The agent chosen on the
   Channels page answers in the thread, and a question comes back as numbered
   options you answer by reply number.
-- An agent writes a small HTML tool into its working directory. The file is
-  listed on the Apps page and opens in place.
+- On the Apps page you write one sentence about what you want and pick an
+  agent. It builds the first version in a build conversation of its own;
+  every change you ask for is a new version, and an older version can be
+  restored. A page an agent already wrote in a conversation can be registered
+  as an app too.
 
 ## The ideas
 
@@ -48,7 +51,7 @@ the terminal:
 | **Conversation** | A session with one agent and a working directory. Replies stream in, tool calls are shown as they happen, and the history is kept on disk. |
 | **Delegation** | An agent hands a turn to another agent through Troupe's own MCP server and reads the reply. An agent that was itself called by an agent does not get this tool, so a chain cannot loop. |
 | **Connector** | An MCP server (stdio command or HTTP URL) that is passed to every engine session that accepts one. |
-| **Application** | A file a conversation produced, listed across conversations and previewed in place. |
+| **Application** | A set of files an agent built, with an entry page. Two ways in: register a directory the agent already wrote in a conversation, or give a one-line brief and the owning agent builds it. Any change to the files is a new version; an older version can be restored. The page opens in its own sandbox and cannot reach your Troupe sign-in or your conversations. |
 | **Schedule** | A repeating prompt that starts one turn for an agent at the set time. |
 | **Channel** | An outside app that talks to the agents: Lark (Feishu) over one outbound long connection, or any MCP client. |
 | **`troupe-cli`** | The command line over the same operation table the app uses: `troupe-cli agents.list`, `troupe-cli chat`, `troupe-cli chat.send`. |
@@ -62,7 +65,7 @@ flowchart TB
     outside["Any MCP client<br/>Claude Code · Codex · …"]
 
     subgraph core["Troupe Core — Racket"]
-        ops["Operation table (keel)<br/>agents · chat · conversation.read · status"]
+        ops["Operation table (keel)<br/>agents · chat · apps · status"]
         sched["Schedules"]
         larkc["Lark channel"]
         conn["Connectors<br/>MCP servers"]
@@ -117,13 +120,19 @@ What works today, end to end with Doubao CLI and ZCode:
 - **Delegation.** Verified between two Doubao sessions: one agent calls the
   other through `troupe_chat` and gets its reply.
 - **Connectors.** MCP servers are passed to engines that accept them.
-- **Applications.** Files a conversation produced are listed and previewed.
+- **Applications.** Built from a brief (the owning agent builds it in a
+  conversation of its own) or registered from a directory written in a
+  conversation; a change to the files makes a new version; versions can be
+  restored and the app archived; the page opens in a sandbox. Other files a
+  conversation wrote are still listed and previewed.
 - **Schedules.** A repeating prompt runs for an agent at the set time while
   the app is open.
 - **Command line.** `troupe-cli` with JSON output: `status`, `agents.list`,
   `agents.get`, `agents.create`, `agents.update`, `agents.archive`, `chat`
   (one blocking turn), `chat.send` + `conversation.read` (a turn started in
-  the background and read when it ends).
+  the background and read when it ends), `apps.list`, `apps.create`
+  (`from=` an existing directory or `brief=` a one-line brief), `apps.change`,
+  `apps.restore`, `apps.archive`.
 - **Lark channel.** One outbound long connection (no public address, no
   callback server). The owner writes to the bot privately or names it in a
   group, and the agent chosen on the Channels page replies in the thread.

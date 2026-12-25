@@ -16,6 +16,7 @@
          (only-in "../../troupe/core/chat.rkt" chat-turn! chat-cancel! chat-answer!)
          (only-in "../../troupe/core/connectors.rkt" load-connectors save-connectors! connector-value)
          (only-in "../../troupe/core/artifacts.rkt" artifacts artifact-read)
+         (prefix-in apps: "../../troupe/core/apps.rkt")
          "../../troupe/core/schedules.rkt"
          (prefix-in settings: "../../troupe/core/settings.rkt")
          (prefix-in sys: glaze/sys/main)
@@ -98,6 +99,21 @@
       (hasheq 'ok #f 'error "unknown mode" 'mode mode)))
 
 ;; ---------- routes -----------------------------------------------------
+
+;; An application result for the page: the application, or the code of
+;; the reason it was refused (name-taken, bad-source, no-way, not-found).
+;; The Core hands out string keys (the MCP and CLI shape); the bridge
+;; wants symbol keys at every level.
+(define (string-keys->symbols v)
+  (cond [(hash? v) (for/hasheq ([(k x) (in-hash v)])
+                     (values (if (string? k) (string->symbol k) k) (string-keys->symbols x)))]
+        [(list? v) (map string-keys->symbols v)]
+        [else v]))
+
+(define (app-outcome a)
+  (if (symbol? a)
+      (hasheq 'ok #f 'error (symbol->string a))
+      (hasheq 'ok #t 'application (string-keys->symbols (apps:application->value a)))))
 
 (define-api-routes api
   [(GET "api/health" #:returns (grecord "Health" "ok" GBool
@@ -209,12 +225,68 @@
   ;; for the preview.
   [(POST "api/apps" #:returns GValue)
    (apps)
-   (hasheq 'ok #t 'artifacts (artifacts))]
+   (hasheq 'ok #t 'artifacts (artifacts) 'applications (map string-keys->symbols (map apps:application->value (apps-now))))]
 
   [(POST "api/apps/file" #:returns GValue)
    (apps-file [conversation GString] [name GString])
    (define file (with-handlers ([exn:fail? (lambda (_) #f)]) (artifact-read conversation name)))
    (if file (hasheq 'ok #t 'file file) (hasheq 'ok #f))]
+
+  ;; Applications: the record, built from a directory the agent wrote
+  ;; or from a brief the owning agent builds in a turn of its own.
+  [(POST "api/apps/create" #:returns GValue)
+   (apps-create [name GString] [description GString] [icon GString] [agent GString]
+                [conversation GString] [from GString] [brief GString])
+   ;; An application built from the Apps page gets a conversation of
+   ;; its own, named after it, so its build and changes are one thread
+   ;; in the sidebar.
+   (define conv
+     (if (string=? (string-trim conversation) "")
+         (format "app~a" (number->string (inexact->exact (floor (current-inexact-milliseconds))) 16))
+         conversation))
+   (define outcome
+     (apps:application-create! name description icon agent conv
+                               (if (string=? from "") #f from)
+                               (if (string=? brief "") #f brief)))
+   (when (and (apps:application? outcome) (string=? (string-trim conversation) ""))
+     (with-handlers ([exn:fail? void]) (history-rename! conv (format "App: ~a" (apps:application-name outcome)))))
+   (app-outcome outcome)]
+
+  [(POST "api/apps/open" #:returns GValue)
+   (apps-open [id GString] [version GString])
+   (define a (apps:find-app id))
+   (define v (string->number version))
+   (define file (and a (with-handlers ([exn:fail? (lambda (_) #f)]) (apps:application-read a (and v (exact-positive-integer? v) v)))))
+   (if file (hasheq 'ok #t 'file file) (hasheq 'ok #f))]
+
+  [(POST "api/apps/change" #:returns GValue)
+   (apps-change [id GString] [text GString])
+   (define a (apps:find-app id))
+   (if a (app-outcome (apps:application-change! a text)) (hasheq 'ok #f 'error "not-found"))]
+
+  [(POST "api/apps/update" #:returns GValue)
+   (apps-update [id GString] [name GString] [description GString] [icon GString] [from GString])
+   (define a (apps:find-app id))
+   (if a
+       (app-outcome (apps:application-update! a
+                                             #:name (if (string=? name "") #f name)
+                                             #:description (if (string=? description "") #f description)
+                                             #:icon (if (string=? icon "") #f icon)
+                                             #:from (if (string=? from "") #f from)))
+       (hasheq 'ok #f 'error "not-found"))]
+
+  [(POST "api/apps/restore" #:returns GValue)
+   (apps-restore [id GString] [version GString])
+   (define a (apps:find-app id))
+   (define v (string->number version))
+   (if (and a v)
+       (app-outcome (apps:application-restore! a v))
+       (hasheq 'ok #f 'error "not-found"))]
+
+  [(POST "api/apps/archive" #:returns GValue)
+   (apps-archive [id GString])
+   (define a (apps:find-app id))
+   (if a (app-outcome (apps:application-set-archived! a #t)) (hasheq 'ok #f 'error "not-found"))]
 
   ;; Schedules: the list the runner works from, replaced whole on save.
   ;; A kept id keeps its last run so saving does not re-run today's turn.
