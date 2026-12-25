@@ -8,6 +8,8 @@
 (require glaze
          glaze/api-macros
          glaze/types
+         keel/error
+         keel/operation
          racket/string
          (prefix-in core: "../../troupe/core/version.rkt")
          (prefix-in members: "../../troupe/core/members.rkt")
@@ -33,7 +35,9 @@
 (define troupe-app-id "io.glaze.Troupe")
 (define app-version core:app-version)
 
-(define (troupe-members) (map members:member->app-value (members-now)))
+;; The members the shell shows; archived ones stay in the file only.
+(define (troupe-members)
+  (map members:member->app-value (members:active-members (members-now))))
 
 ;; The engine a member thinks with; unknown ids fall back to the first member.
 (define (member-engine-id id)
@@ -124,12 +128,20 @@
    (connectors-save [connectors GValue])
    (hasheq 'ok #t 'connectors (map connector-value (save-connectors! (body-list connectors 'connectors "connectors"))))]
 
-  ;; The owner edited the roster: names, engines, instructions. The
-  ;; whole roster is replaced and stored.
-  [(POST "api/members/save" #:returns GValue)
-   (members-save [members GValue])
-   (define saved (members-save! (body-list members 'members "members")))
-   (hasheq 'ok #t 'members (map members:member->app-value saved))]
+  ;; One member at a time: create, change settings, archive. These call
+  ;; the same operations the CLI and the MCP server call, so two surfaces
+  ;; editing different members never overwrite each other.
+  [(POST "api/members/create" #:returns GValue)
+   (members-create [fields GValue])
+   (member-result (call-operation troupe-operations "members.create" (body-map fields)))]
+
+  [(POST "api/members/update" #:returns GValue)
+   (members-update [fields GValue])
+   (member-result (call-operation troupe-operations "members.update" (body-map fields)))]
+
+  [(POST "api/members/archive" #:returns GValue)
+   (members-archive [id GString])
+   (member-result (call-operation troupe-operations "members.archive" (hash "id" id)))]
 
   [(POST "api/app/set-appearance" #:returns GValue)
    (app-set-appearance [mode GString "system"])
@@ -253,11 +265,28 @@
    (lark-unbind)
    (hasheq 'ok #t 'lark (lark-unbind!))])
 
+;; An object from the page with every key spelled as a string, which is
+;; what the operation table's handlers read.
+(define (body-map v)
+  (if (hash? v)
+      (for/hash ([(k value) (in-hash v)])
+        (values (if (symbol? k) (symbol->string k) k) value))
+      (hash)))
+
+;; A member operation's result for the page: the member and the roster
+;; it now shows, or the error code and message.
+(define (member-result result)
+  (if (call-result-ok? result)
+      (hasheq 'ok #t 'member (call-result-value result) 'members (troupe-members))
+      (hasheq 'ok #f
+              'error (app-error-code (call-result-value result))
+              'message (app-error-message (call-result-value result))
+              'members (troupe-members))))
+
 ;; The page posts {key: [...]}; GValue may hand the object over with
 ;; symbol or string keys, so both spellings are accepted. A bare list is
 ;; taken as is.
-(define (body-list v . keys)
-  (cond [(list? v) v]
+(define (body-list v . keys)  (cond [(list? v) v]
         [(hash? v)
          (or (for/first ([k (in-list keys)] #:when (hash-has-key? v k))
                (define l (hash-ref v k))

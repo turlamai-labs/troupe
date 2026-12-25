@@ -30,12 +30,12 @@
          troupe-status
          current-members
          members-now
-         members-save!)
+         members-store!)
 
 ;; The schema the operation types reference. Revision bumps whenever a
 ;; record, enum, parameter or result changes in a way adapters must notice.
 (define troupe-schema
-  (make-app-schema "io.turlamai.troupe.core" 3
+  (make-app-schema "io.turlamai.troupe.core" 4
                    #:records
                    (list (schema-record "Member"
                                         (list (schema-field "id" String)
@@ -44,8 +44,9 @@
                                               (schema-field "model" String)
                                               (schema-field "state" (reference-type "MemberState"))
                                               (schema-field "capabilities" (list-type String))
-                                              (schema-field "role" String)
-                                              (schema-field "instructions" String)))
+                                              (schema-field "description" String)
+                                              (schema-field "instructions" String)
+                                              (schema-field "archived" Bool)))
                          (schema-record "Status"
                                         (list (schema-field "version" String)
                                               (schema-field "members" (list-type (reference-type "Member")))
@@ -76,20 +77,34 @@
 (define current-members (make-parameter #f))
 (define (members-now) (or (current-members) (unbox stored-roster)))
 
-;; Replaces the roster with records from the interface and stores it.
-;; Ids and engines are kept as given; an unknown engine only shows as
-;; not installed on the engine page.
-(define (members-save! records)
-  (define current (members-now))
-  (define members
-    (for/list ([r (in-list records)])
-      (record->member r (for/first ([m (in-list current)] #:when (equal? (hash-ref r 'id #f) (member-id m))) m))))
+;; The roster store. Every change replaces one member in the box and
+;; writes the whole file, so two surfaces editing different members
+;; never overwrite each other's member.
+(define (members-store! m)
+  (define others (for/list ([o (in-list (members-now))] #:unless (string=? (member-id o) (member-id m))) o))
+  (define members (append others (list m)))
   (set-box! stored-roster members)
   (save-members! members)
-  members)
+  m)
 
+(define (members-create! m) (members-store! m))
+
+;; The ids the owner addresses: members that are not archived.
 (define (find-member id)
+  (for/first ([m (in-list (members-now))]
+              #:unless (member-archived m)
+              #:when (string=? (member-id m) id))
+    m))
+
+;; Archive and restore address the archived ones too.
+(define (find-any-member id)
   (for/first ([m (in-list (members-now))] #:when (string=? (member-id m) id)) m))
+
+;; Capability names from the wire; an unknown name is dropped, not an
+;; error, so a capability removed in a later version does not break a
+;; stored roster.
+(define (capabilities-from names)
+  (if (list? names) (filter capability? (map string->symbol (filter string? names))) '()))
 
 ;; Turns started with chat.send, by conversation: the thread running
 ;; them. The turn runs on its own so the caller (an engine with a tool
@@ -131,16 +146,21 @@
         "model" (member-model m)
         "state" (symbol->string (member-state m))
         "capabilities" (map symbol->string (member-capabilities m))
-        "role" (member-role m)
-        "instructions" (member-instructions m)))
+        "description" (member-description m)
+        "instructions" (member-instructions m)
+        "archived" (member-archived m)))
+
+;; The members every read surface shows: those not archived.
+(define (members-shown) (active-members (members-now)))
 
 (define (troupe-status)
-  (define members (members-now))
+  (define members (members-shown))
   (hash "version" app-version
         "members" (map member-record members)
         "needs-owner" (length (members-needing-owner members))))
 
 (define not-found "not-found")
+(define invalid-argument "invalid-argument")
 
 (define troupe-operations
   (make-operation-table
@@ -152,9 +172,9 @@
                     #:handler (lambda (_input) (troupe-status)))
     (make-operation "members.list" '() (list-type (reference-type "Member"))
                     '()
-                    #:description "Every member with its engine, state and capabilities."
+                    #:description "Every member with its engine, state and capabilities; archived members are not listed."
                     #:permission 'read
-                    #:handler (lambda (_input) (map member-record (members-now))))
+                    #:handler (lambda (_input) (map member-record (members-shown))))
     (make-operation "members.get"
                     (list (schema-parameter "id" String))
                     (reference-type "Member")
@@ -169,14 +189,82 @@
                           (make-app-error not-found
                                           (format "no member named ~a" (hash-ref input "id"))
                                           (hash "id" (hash-ref input "id"))))))
-    (make-operation "members.save"
-                    (list (schema-parameter "members" (list-type (reference-type "Member"))))
-                    (list-type (reference-type "Member"))
-                    '()
-                    #:description "Replace the roster with the given members and store it."
+    (make-operation "members.create"
+                    (list (schema-parameter "name" String)
+                          (schema-parameter "engine" String)
+                          (schema-parameter "model" (optional-type String))
+                          (schema-parameter "description" (optional-type String))
+                          (schema-parameter "instructions" (optional-type String))
+                          (schema-parameter "capabilities" (optional-type (list-type String))))
+                    (reference-type "Member")
+                    (list invalid-argument)
+                    #:description "Add a member to the troupe and store it. The id is made from the name."
                     #:permission 'write
-                    #:handler (lambda (input)
-                                (map member-record (members-save! (hash-ref input "members")))))
+                    #:handler
+                    (lambda (input)
+                      (define name (string-trim (hash-ref input "name")))
+                      (if (string=? name "")
+                          (make-app-error invalid-argument "a member needs a name" (hash "name" ""))
+                          (let ([taken (map member-id (members-now))])
+                            (member-record
+                             (members-create!
+                              (member (fresh-member-id name taken)
+                                      name
+                                      (hash-ref input "engine")
+                                      (or (hash-ref input "model" #f) "default")
+                                      'idle
+                                      (let ([given (hash-ref input "capabilities" #f)])
+                                        (if given (capabilities-from given) '(ask-user artifacts)))
+                                      (or (hash-ref input "description" #f) "")
+                                      (or (hash-ref input "instructions" #f) "")
+                                      #f)))))))
+    (make-operation "members.update"
+                    (list (schema-parameter "id" String)
+                          (schema-parameter "name" (optional-type String))
+                          (schema-parameter "engine" (optional-type String))
+                          (schema-parameter "model" (optional-type String))
+                          (schema-parameter "description" (optional-type String))
+                          (schema-parameter "instructions" (optional-type String))
+                          (schema-parameter "capabilities" (optional-type (list-type String)))
+                          (schema-parameter "archived" (optional-type Bool)))
+                    (reference-type "Member")
+                    (list not-found invalid-argument)
+                    #:description "Change the stored settings of a member; a field left out keeps its value."
+                    #:permission 'write
+                    #:handler
+                    (lambda (input)
+                      (define m (find-any-member (hash-ref input "id")))
+                      (define given-name (hash-ref input "name" #f))
+                      (cond [(not m)
+                             (make-app-error not-found (format "no member named ~a" (hash-ref input "id"))
+                                             (hash "id" (hash-ref input "id")))]
+                            [(and given-name (string=? (string-trim given-name) ""))
+                             (make-app-error invalid-argument "a member needs a name" (hash "id" (hash-ref input "id")))]
+                            [else
+                             (member-record
+                              (members-store!
+                               (member-change m
+                                              #:name (or given-name (member-name m))
+                                              #:engine (hash-ref input "engine" (member-engine m))
+                                           #:model (hash-ref input "model" (member-model m))
+                                           #:capabilities (let ([given (hash-ref input "capabilities" #f)])
+                                                            (if given (capabilities-from given) (member-capabilities m)))
+                                           #:description (hash-ref input "description" (member-description m))
+                                           #:instructions (hash-ref input "instructions" (member-instructions m))
+                                           #:archived (hash-ref input "archived" (member-archived m)))))])))
+    (make-operation "members.archive"
+                    (list (schema-parameter "id" String))
+                    (reference-type "Member")
+                    (list not-found)
+                    #:description "Archive a member. It leaves every list but keeps its conversations; members.update with archived=false brings it back."
+                    #:permission 'write
+                    #:handler
+                    (lambda (input)
+                      (define m (find-any-member (hash-ref input "id")))
+                      (if (not m)
+                          (make-app-error not-found (format "no member named ~a" (hash-ref input "id"))
+                                          (hash "id" (hash-ref input "id")))
+                          (member-record (members-store! (member-change m #:archived #t))))))
     ;; One turn from the command line: the member's engine answers in the
     ;; given conversation. Blocks until the turn ends.
     (make-operation "chat"

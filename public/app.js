@@ -34,22 +34,22 @@ function setStatus(text) { $('statusBar').textContent = text; }
 // ---- fixtures ----------------------------------------------------------------
 var agents = [
   { id: 'assistant', name: { zh: '助理', en: 'Assistant' }, initial: '助', builtIn: true, engine: 'Doubao CLI', model: 'Doubao', state: 'needs',
-    role: { zh: '运营：日程、日报、发布', en: 'Operations: schedules, digests, releases' },
+    description: { zh: '运营：日程、日报、发布', en: 'Operations: schedules, digests, releases' },
     instructions: { zh: '你负责日常运转：每个工作日早上整理前一天的进展；发布前检查测试结果，切换流量前必须等用户确认。文件统一放在 notes/ 目录。', en: 'You keep things running: every weekday morning compile the previous day\'s progress; before a release check the test results and always wait for the user to confirm before switching traffic. Files go under notes/.' },
     
     skills: ['gh', 'git', 'daily-digest'], conns: ['GitHub', '飞书'], memory: '~/.local/share/troupe/assistant/memory' },
   { id: 'reviewer', name: 'Reviewer', initial: 'R', engine: 'Claude Code', model: 'Sonnet', state: 'working',
-    role: { zh: '代码评审与测试', en: 'Code review and tests' },
+    description: { zh: '代码评审与测试', en: 'Code review and tests' },
     instructions: { zh: '收到评审请求后只读代码并运行测试，不修改文件；结论写成通过、不通过或需要人决定，并说明依据。', en: 'On a review request read the code and run the tests without changing files; conclude with pass, fail or needs a human, and say why.' },
     
     skills: ['raco-test', 'gh'], conns: ['GitHub'], memory: '~/.local/share/troupe/reviewer/memory' },
   { id: 'scout', name: 'Scout', initial: 'C', engine: 'ZCode', model: 'GLM', state: 'idle',
-    role: { zh: '调研：依赖、资料、对比', en: 'Research: dependencies, sources, comparisons' },
+    description: { zh: '调研：依赖、资料、对比', en: 'Research: dependencies, sources, comparisons' },
     instructions: { zh: '查资料先找一手来源，结论附链接；找不到可靠来源就直说，不猜。', en: 'Look for primary sources first and attach links; when none is reliable say so instead of guessing.' },
     
     skills: ['web-search', 'deps'], conns: [], memory: '~/.local/share/troupe/scout/memory' },
   { id: 'writer', name: 'Writer', initial: 'W', engine: 'Codex', model: '—', state: 'offline',
-    role: { zh: '文案与发布', en: 'Copy and publishing' },
+    description: { zh: '文案与发布', en: 'Copy and publishing' },
     instructions: { zh: '把文档改写给外部读者看；发布前给用户看一遍。', en: 'Rewrite documents for outside readers; show the user before publishing.' },
     
     skills: [], conns: [], memory: '~/.local/share/troupe/writer/memory' }
@@ -65,7 +65,7 @@ function applyLiveMembers(list) {
   agents = list.map(function (m) {
     var old = agentById(m.id) || {};
     return { id: m.id, name: m.name, initial: (m.name || '?').slice(0, 1), builtIn: !!old.builtIn, engine: engineName(m.engine), engineId: m.engine,
-      model: m.model || '—', state: m.state || 'idle', role: m.role || '', instructions: m.instructions || '',
+      model: m.model || '—', state: m.state || 'idle', description: m.description || '', instructions: m.instructions || '',
       capabilities: m.capabilities || [], skills: m.capabilities || [], conns: old.conns || [], memory: old.memory || '' };
   });
   if (!agentById(selectedMember)) selectedMember = agents.length ? agents[0].id : '';
@@ -759,7 +759,7 @@ function renderAgents() {
     var b = h('button', 'row-item'); b.setAttribute('aria-current', a.id === selectedMember ? 'true' : 'false');
     b.appendChild(h('span', 'avatar lg' + (a.builtIn ? ' accent' : ''), a.initial));
     var t = h('span', 't'); var l1 = h('span', 'l1'); l1.appendChild(h('span', 'name', S(a.name))); if (a.builtIn) l1.appendChild(tag(L('内置', 'built-in')));
-    t.appendChild(l1); t.appendChild(h('span', 'l2', S(a.role) + ' · ' + a.engine));
+    t.appendChild(l1); t.appendChild(h('span', 'l2', S(a.description) + ' · ' + a.engine));
     b.appendChild(t);
     var side = h('span', 'side');
     side.appendChild(pill(a.state === 'needs' ? 'needs' : a.state === 'working' ? 'working' : a.state === 'offline' ? 'offline' : 'idle', agentLabel(a)));
@@ -786,9 +786,10 @@ $('mTalk').addEventListener('click', function () {
   if (live) newChat(selectedMember);
   else setStatus(L('打开与 ' + S(agentById(selectedMember).name) + ' 的对话', 'Opening a conversation with ' + S(agentById(selectedMember).name)));
 });
-// Edit the selected member: name, role, instructions and engine. The Core
-// stores the whole roster; the page sends every member with this one
-// changed. The edit form only exists inside the shell.
+// Edit the selected member: name, description, instructions and engine.
+// Each change is one operation on the Core side (members.update); the
+// page never sends the whole roster. The edit form only exists inside
+// the shell.
 var editing = false;
 function openEdit(open) {
   if (open && !live) { setStatus(L('成员设置只在应用里可改', 'Member settings are editable in the app')); return; }
@@ -796,7 +797,7 @@ function openEdit(open) {
   if (!open) return;
   var a = agentById(selectedMember), sel = $('eEngine'); sel.textContent = '';
   engines.forEach(function (e) { var o = document.createElement('option'); o.value = e.id; o.textContent = e.name; sel.appendChild(o); });
-  $('eName').value = S(a.name); $('eRole').value = S(a.role); $('eInstructions').value = S(a.instructions);
+  $('eName').value = S(a.name); $('eRole').value = S(a.description); $('eInstructions').value = S(a.instructions);
   $('eModel').value = a.model === '—' ? '' : a.model;
   sel.value = a.engineId || engines.map(function (e) { return e.id; }).filter(function (id) { return engineName(id) === a.engine; })[0] || 'doubao';
 }
@@ -804,40 +805,48 @@ $('mEdit').addEventListener('click', function () { openEdit(!editing); });
 $('eCancel').addEventListener('click', function () { openEdit(false); });
 $('eSave').addEventListener('click', function () {
   var a = agentById(selectedMember);
-  var records = (liveMembers || []).map(function (m) {
-    return m.id !== a.id ? m : Object.assign({}, m, {
-      name: $('eName').value.trim() || m.name, role: $('eRole').value.trim(), instructions: $('eInstructions').value.trim(),
-      engine: $('eEngine').value, model: $('eModel').value.trim() || 'default' });
-  });
-  saveMembers(records, L('已保存 ' + S(agentById(selectedMember).name) + ' 的设置', 'Saved settings for ' + S(agentById(selectedMember).name)));
+  memberAction('/api/members/update', {
+    id: a.id, name: $('eName').value.trim() || a.name, description: $('eRole').value.trim(), instructions: $('eInstructions').value.trim(),
+    engine: $('eEngine').value, model: $('eModel').value.trim() || 'default'
+  }, L('已保存 ' + S(a.name) + ' 的设置', 'Saved settings for ' + S(a.name)), false);
 });
-// Replaces the roster on the Core side; the page then shows what is stored.
-function saveMembers(records, zh, en, edit) {
-  fetch('/api/members/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ members: records }) })
+// Calls one member operation; the answer carries the member and the
+// roster the page then shows.
+function memberAction(url, body, zh, en, keepEditing) {
+  fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
     .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(function (j) {
-      openEdit(false);
+      if (!j.ok) throw new Error(j.message || j.error || 'failed');
       applyLiveMembers(j.members || []);
-      refreshMembers();
+      openEdit(false); refreshMembers();
       if (zh) setStatus(L(zh, en));
-      if (edit) { renderAgents(); openEdit(true); }
+      if (keepEditing) { renderAgents(); openEdit(true); }
     })
-    .catch(function (e) { setStatus(L('保存失败：' + e.message, 'Could not save: ' + e.message)); });
+    .catch(function (e) { setStatus(L('没有保存：' + e.message, 'Not saved: ' + e.message)); });
 }
-// New member: a blank record is stored first so the edit form has
-// something real to change; removing keeps at least one member.
+// New member: the Core creates it from a name and an engine, then the
+// edit form opens for the rest. Removing archives: conversations stay.
 $('addMember').addEventListener('click', function () {
   if (!live) { setStatus(L('新建智能体：原型里不创建', 'New Agent: not created in the prototype')); return; }
-  var rec = { id: 'm' + Date.now().toString(36), name: L('新智能体', 'New agent'), engine: 'doubao', model: 'default', state: 'idle', capabilities: [], role: '', instructions: '' };
-  saveMembers((liveMembers || []).concat([rec]), '', '', true);
-  selectedMember = rec.id;
+  var name = L('新智能体', 'New agent');
+  fetch('/api/members/create', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: name, engine: 'doubao', model: 'default' }) })
+    .then(function (r) { return r.json(); })
+    .then(function (j) {
+      if (!j.ok) throw new Error(j.message || 'failed');
+      applyLiveMembers(j.members || []);
+      selectedMember = j.member.id;
+      setStatus(L('已创建 ' + S(name) + '，补上说明和指令', 'Created ' + S(name) + '; add a description and instructions'));
+      renderAgents(); openEdit(true);
+    })
+    .catch(function (e) { setStatus(L('没有创建：' + e.message, 'Not created: ' + e.message)); });
 });
 if (live) {
-  var rm = h('button', 'quiet sm', L('移除成员', 'Remove')); rm.style.color = 'var(--danger, #b42318)';
+  var rm = h('button', 'quiet sm', L('归档成员', 'Archive')); rm.style.color = 'var(--danger, #b42318)';
   rm.addEventListener('click', function () {
     var a = agentById(selectedMember);
     if ((liveMembers || []).length < 2) { setStatus(L('至少保留一个成员', 'Keep at least one member')); return; }
-    saveMembers((liveMembers || []).filter(function (m) { return m.id !== a.id; }), L('已移除 ' + S(a.name), 'Removed ' + S(a.name)), L('已移除 ' + S(a.name), 'Removed ' + S(a.name)));
+    memberAction('/api/members/archive', { id: a.id }, L('已归档 ' + S(a.name) + '，对话记录保留', 'Archived ' + S(a.name) + '; its conversations stay'), false);
     selectedMember = 'assistant';
   });
   $('eCancel').parentNode.insertBefore(rm, $('eCancel'));

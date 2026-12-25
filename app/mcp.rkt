@@ -36,12 +36,12 @@
 ;; call has a timeout a full nested turn can exceed.
 (define max-depth 1)
 
-;; Tool names stay within [A-Za-z0-9_-]: members.save becomes members_save.
+;; Tool names stay within [A-Za-z0-9_-]: members.create becomes members_create.
 (define (op-name operation)
   (keel:schema-command-name (keel:operation-command operation)))
 
-;; Tool names are prefixed and stay within [A-Za-z0-9_]: members.save
-;; becomes troupe_members_save, so an engine never confuses them with
+;; Tool names are prefixed and stay within [A-Za-z0-9_]: members.create
+;; becomes troupe_members_create, so an engine never confuses them with
 ;; its own tools or another server's.
 (define (troupe-tool-name operation-name)
   (string-append "troupe_" (string-replace operation-name "." "_")))
