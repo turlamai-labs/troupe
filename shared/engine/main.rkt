@@ -335,6 +335,17 @@
    (define a (apps:find-app id))
    (if a (app-outcome (apps:application-set-archived! a #t)) (hasheq 'ok #f 'error "not-found"))]
 
+  ;; Undoing an archive, and pinning an app to the sidebar.
+  [(POST "api/apps/unarchive" #:returns GValue)
+   (apps-unarchive [id GString])
+   (define a (apps:find-app id))
+   (if a (app-outcome (apps:application-set-archived! a #f)) (hasheq 'ok #f 'error "not-found"))]
+
+  [(POST "api/apps/pin" #:returns GValue)
+   (apps-pin [id GString] [pinned GBool])
+   (define a (apps:find-app id))
+   (if a (app-outcome (apps:application-set-pinned! a (if pinned (current-seconds) #f))) (hasheq 'ok #f 'error "not-found"))]
+
   ;; What an app's manifest offers and the state of its backend, both
   ;; read live; the same operations the MCP server exposes, so a tool
   ;; list the agent sees and the one the page shows cannot disagree.

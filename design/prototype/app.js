@@ -30,6 +30,14 @@ function icon(name) {
 function pill(state, label) { var p = h('span', 'pill ' + state); p.appendChild(document.createTextNode(label)); return p; }
 function tag(text, mono) { return h('span', 'tag' + (mono ? ' mono' : ''), text); }
 function setStatus(text) { $('statusBar').textContent = text; }
+// The status line with one action the owner may take instead of just
+// reading it, such as undoing an archive.
+function setStatusAction(text, label, action) {
+  var bar = $('statusBar'); bar.textContent = '';
+  bar.appendChild(document.createTextNode(text + ' '));
+  var b = h('button', 'quiet sm', label); b.addEventListener('click', function () { action(); setStatus(''); });
+  bar.appendChild(b);
+}
 
 // ---- fixtures ----------------------------------------------------------------
 var agents = [
@@ -253,6 +261,7 @@ window.matchMedia('(max-width: 720px)').addEventListener('change', function (e) 
 // ---- sidebar: every agent with its own conversations -----------------------------
 var sideClosed = {};
 function renderRecent() {
+  renderSideApps();
   var box = $('sideAgents'); box.textContent = '';
   agents.forEach(function (a) {
     var mine = convs.filter(function (c) { return c.agent === a.id; });
@@ -1005,7 +1014,7 @@ function fromServerApp(a) {
     owner: a.agent, state: a.status, v: a.version, when: vs.length ? relWhen(vs[0].at) : '', error: a.error, log: '',
     // The loopback URL the page loads from (served with its backend's
     // api/ behind it), the backend's state and the tools it offers.
-    url: a.url || '', backend: a.backend || null, tools: a.tools || [],
+    url: a.url || '', backend: a.backend || null, tools: a.tools || [], pinned: a.pinned || 0,
     history: vs.map(function (v) { return { v: v.v, when: relWhen(v.at), note: v.note || (L('第 ', 'v') + v.v + L(' 版', '')) }; })
   };
 }
@@ -1031,6 +1040,7 @@ function renderApps() {
 function renderAppsNow() {
   var open = current.app && appById(current.app);
   $('nApps').textContent = String(apps.length);
+  renderSideApps();
   if (live) { appTimers.forEach(clearTimeout); appTimers = []; }
   $('appsListPane').hidden = !!open; $('appsOpenPane').hidden = !open;
   if (open) { renderAppOpen(open); return; }
@@ -1084,6 +1094,26 @@ function openArtifact(f) {
       pre.style.cssText = 'white-space:pre-wrap;font-family:var(--mono);font-size:12.5px;line-height:1.6;user-select:text;-webkit-user-select:text'; body.appendChild(pre);
     }).catch(function (e) { setStatus(L('打不开：' + e.message, 'Could not open: ' + e.message)); });
 }
+function togglePin(a) {
+  var want = !a.pinned;
+  if (live) post('apps/pin', { id: a.id, pinned: want }, function (j) {
+    if (!j.ok) { setStatus(appErrorText(j.error)); return; }
+    a.pinned = j.application.pinned || 0; renderApps(); renderRecent();
+    setStatus(S(a.name) + (want ? L('已固定到侧栏', ' pinned to the sidebar') : L('已从侧栏取消固定', ' unpinned')));
+  });
+  else { a.pinned = want ? Math.floor(Date.now() / 1000) : 0; renderApps(); renderRecent(); }
+}
+// Pinned apps sit under the Apps entry in the sidebar, in the order
+// they were pinned; one click opens the app.
+function renderSideApps() {
+  var box = $('sideApps'); if (!box) return; box.textContent = '';
+  apps.filter(function (a) { return a.pinned; }).sort(function (x, y) { return x.pinned - y.pinned; }).forEach(function (a) {
+    var b = h('button', 'side-app'); b.setAttribute('aria-current', current.view === 'apps' && current.app === a.id ? 'true' : 'false');
+    b.appendChild(h('span', 'app-tile sm', S(a.glyph))); b.appendChild(h('span', 'name', S(a.name)));
+    b.addEventListener('click', function () { current.app = a.id; renderApps(); });
+    box.appendChild(b);
+  });
+}
 function renderAppsList() {
   var box = $('appsList');
   box.textContent = '';
@@ -1112,6 +1142,11 @@ function renderAppsList() {
     ow.appendChild(h('span', 'avatar' + (o.builtIn ? ' accent' : ''), o.initial)); side.appendChild(ow);
     if (a.state === 'building') side.appendChild(h('span', 'when', L('正在做第 ', 'making v') + a.v + L(' 版', '')));
     else side.appendChild(h('span', 'when', (a.state === 'ready' ? 'v' + a.v + ' · ' : '') + (a.when || L('昨天', 'yesterday'))));
+    // Pin: the app joins the sidebar; unpin takes it back out.
+    var pin = h('span', 'pin' + (a.pinned ? ' on' : '')); pin.setAttribute('role', 'button'); pin.tabIndex = 0;
+    pin.title = a.pinned ? L('从侧栏取消固定', 'Unpin from the sidebar') : L('固定到侧栏', 'Pin to the sidebar'); pin.textContent = a.pinned ? '★' : '☆';
+    pin.addEventListener('click', function (e) { e.stopPropagation(); togglePin(a); });
+    side.appendChild(pin);
     b.appendChild(side);
     b.addEventListener('click', function () { current.app = a.id; renderApps(); });
     box.appendChild(b);
@@ -1195,12 +1230,15 @@ function renderAppOpen(a) {
     head.appendChild(pop);
   }
   var more = h('button', 'quiet icon-btn'); more.setAttribute('aria-label', L('更多操作', 'More')); more.appendChild(icon('more')); head.appendChild(more);
-  if (live) more.addEventListener('click', function () {
+  if (live) {
     post('apps/archive', { id: a.id }, function (j) {
       setStatus(j.ok ? S(a.name) + L('已归档，回到列表', ' archived; back to the list') : appErrorText(j.error));
+      if (j.ok) setStatusAction(S(a.name) + L('已归档', ' archived'), L('撤销', 'Undo'), function () {
+        post('apps/unarchive', { id: a.id }, function (u) { setStatus(u.ok ? S(a.name) + L('已恢复', ' restored') : appErrorText(u.error)); if (u.ok && current.view === 'apps') renderApps(); });
+      });
       current.app = null; if (current.view === 'apps') renderApps();
     });
-  });
+  }
   // Stage note: says where the page runs, in one line.
   var note = $('appNote'); note.textContent = ''; note.hidden = a.state !== 'ready'; note.appendChild(icon('shield'));
   note.appendChild(document.createTextNode(L('这个页面运行在独立环境里，接触不到 Troupe 的登录信息和你的对话。', 'This page runs on its own; it cannot reach your Troupe sign-in or your conversations.')));

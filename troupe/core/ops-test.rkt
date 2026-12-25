@@ -21,7 +21,7 @@
 
 (check-equal? (operation-table-names troupe-operations)
               '("agents.archive" "agents.create" "agents.get" "agents.list" "agents.update"
-                "apps.archive" "apps.backend" "apps.backend.stop" "apps.call" "apps.change" "apps.create" "apps.get" "apps.list"
+                "apps.archive" "apps.backend" "apps.backend.stop" "apps.call" "apps.change" "apps.create" "apps.get" "apps.list" "apps.pin"
                 "apps.restore" "apps.tools" "apps.update"
                 "chat" "chat.send" "conversation.read" "status"))
 
@@ -148,4 +148,12 @@
     (check-regexp-match #rx"apps/brief-one" (list-ref built 2))
     (check-equal? (length (ok-value "apps.list")) 2)
     (check-equal? (hash-ref (ok-value "apps.archive" (hash "id" (hash-ref site "id"))) "archived") #t)
-    (check-equal? (length (ok-value "apps.list")) 1))))
+    (check-equal? (length (ok-value "apps.list")) 1)
+    ;; Pinning is a property of the record, kept through a save, and
+    ;; bringing an archived app back keeps it.
+    (let ([p (ok-value "apps.pin" (hash "id" (hash-ref site "id") "pinned" #t))])
+      (check-true (and (real? (hash-ref p "pinned")) (positive? (hash-ref p "pinned")))))
+    (check-true (positive? (hash-ref (ok-value "apps.get" (hash "id" (hash-ref site "id"))) "pinned")))
+    (check-equal? (hash-ref (ok-value "apps.pin" (hash "id" (hash-ref site "id") "pinned" #f)) "pinned") (void))
+    (check-equal? (hash-ref (ok-value "apps.archive" (hash "id" (hash-ref site "id") "archived" #f)) "archived") #f)
+    (check-equal? (length (ok-value "apps.list")) 2))))

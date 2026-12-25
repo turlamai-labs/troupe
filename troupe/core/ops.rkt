@@ -41,7 +41,7 @@
 ;; The schema the operation types reference. Revision bumps whenever a
 ;; record, enum, parameter or result changes in a way adapters must notice.
 (define troupe-schema
-  (make-app-schema "io.turlamai.troupe.core" 7
+  (make-app-schema "io.turlamai.troupe.core" 8
                    #:records
                    (list (schema-record "Agent"
                                         (list (schema-field "id" String)
@@ -86,6 +86,7 @@
                                               (schema-field "version" Int64)
                                               (schema-field "versions" (list-type (reference-type "AppVersion")))
                                               (schema-field "archived" Bool)
+                                              (schema-field "pinned" (optional-type Int64))
                                               (schema-field "error" String)
                                               (schema-field "links" (list-type (reference-type "AppLink")))
                                               (schema-field "tools" (list-type (reference-type "AppTool")))
@@ -148,6 +149,7 @@
   (define startable (and ready (backend-has? src) #t))
   (define port (and v (hash-ref v 'port)))
   (hash-set* (application->value a)
+             "pinned" (let ([p (application-pinned a)]) (if p p app-null))
              "backend" (hash "state" (if v (hash-ref v 'state) (if startable "stopped" "absent"))
                              "port" (if port port app-null)
                              "error" (if v (or (hash-ref v 'error) "") "")
@@ -504,7 +506,21 @@
                       (if a
                           (application-value (application-set-archived! a (hash-ref input "archived" #t)))
                           (application-not-found (hash-ref input "id")))))
-    ;; Tools and backend: what the app's troupe.json offers, and a
+    ;; Pinning only changes where the app is shown: the sidebar lists
+    ;; pinned apps in the order they were pinned.
+    (make-operation "apps.pin"
+                    (list (schema-parameter "id" String)
+                          (schema-parameter "pinned" (optional-type Bool)))
+                    (reference-type "App")
+                    (list not-found)
+                    #:description "Pin an application to the sidebar, or unpin it with pinned=false. Where it is shown is all that changes: an unpinned app still serves and is still listed on the Apps page."
+                    #:permission 'write
+                    #:handler
+                    (lambda (input)
+                      (define a (find-app (hash-ref input "id")))
+                      (if a
+                          (application-value (application-set-pinned! a (if (hash-ref input "pinned" #t) (current-seconds) #f)))
+                          (application-not-found (hash-ref input "id")))))
     ;; call to one of them through the app's backend.
     (make-operation "apps.tools"
                     (list (schema-parameter "id" String))

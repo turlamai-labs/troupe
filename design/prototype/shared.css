@@ -162,6 +162,16 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 /* Sidebar: each agent row with its own conversations underneath. */
 .side-agents { flex: 1; min-height: 0; overflow: auto; }
+/* Pinned apps under the Apps entry. */
+.side-apps { display: flex; flex-direction: column; gap: 1px; margin: 0 0 var(--space-1); }
+.side-app { display: flex; align-items: center; gap: var(--space-2); width: 100%; padding: 5px 8px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.side-app:hover { background: var(--bg-alt); }
+.side-app[aria-current="true"] { background: var(--bg-alt); font-weight: 600; }
+.side-app .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-tile.sm { width: 18px; height: 18px; font-size: 11px; border-radius: 5px; }
+.row-item .side .pin { width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; border-radius: 6px; font-size: 14px; color: var(--muted); cursor: pointer; }
+.row-item .side .pin:hover, .row-item .side .pin.on { color: var(--fg); background: var(--bg-alt); }
+.row-item .side .pin.on { color: light-dark(#b8860b, #e6b84d); }
 .side-agent {
   display: flex;
   align-items: center;

@@ -46,13 +46,15 @@
          application-update!
          application-restore!
          application-set-archived!
+         application-set-pinned!
+         apps-pinned
          application-slug
          source-valid?)
 
-(struct application (id name description icon agent conversation source status version versions stamp [archived #:mutable] error)
+(struct application (id name description icon agent conversation source status version versions stamp [archived #:mutable] [pinned #:mutable] error)
   #:transparent
   #:guard
-  (lambda (id name description icon agent conversation source status version versions stamp archived error who)
+  (lambda (id name description icon agent conversation source status version versions stamp archived pinned error who)
     (for ([value (in-list (list id name agent conversation source status))]
           [label (in-list '("id" "name" "agent" "conversation" "source" "status"))])
       (unless (string? value)
@@ -67,7 +69,7 @@
       (raise-argument-error who "non-negative integer" version))
     (unless (list? versions)
       (raise-argument-error who "list of versions" versions))
-    (values id name description icon agent conversation source status version versions stamp archived error)))
+    (values id name description icon agent conversation source status version versions stamp archived pinned error)))
 
 ;; building: a turn that writes the files is running; ready: the entry
 ;; page exists; failed: nothing to open (the turn ended without one).
@@ -117,6 +119,7 @@
                (let ([note (field v "note" "")]) (if (string? note) note ""))))
        (get-string "stamp")
        (and (get "archived" #f) #t)
+       (let ([p (get "pinned" #f)]) (and p (real? p) p))
        (let ([v (get "error" "")]) (if (string? v) v ""))))
 
 (define (application->record a)
@@ -133,6 +136,7 @@
                     (hash 'v (list-ref v 0) 'at (list-ref v 1) 'note (list-ref v 2)))
         'stamp (application-stamp a)
         'archived (application-archived a)
+        'pinned (application-pinned a)
         'error (application-error a)))
 
 ;; The canonical wire value, with string keys.
@@ -149,6 +153,7 @@
         "versions" (for/list ([v (in-list (application-versions a))])
                      (hash "v" (list-ref v 0) "at" (list-ref v 1) "note" (list-ref v 2)))
         "archived" (application-archived a)
+        "pinned" (application-pinned a)
         "error" (application-error a)
         ;; What the app's troupe.json offers, read from the live files.
         "links" (app-links-value a)
@@ -412,7 +417,7 @@ The page itself is still shown in a sandbox that cannot reach Troupe's own pages
          (define source (or from (format "apps/~a" (application-slug (string-trim name)))))
          (define id (fresh-application-id (string-trim name) (map application-id (apps-all))))
          (define a (application id (string-trim name) (or description "") (or icon "") agent conversation source
-                               (if from "ready" "building") 0 '() "" #f ""))
+                               (if from "ready" "building") 0 '() "" #f #f ""))
          (define stored (if from (application-sync! (apps-store! a)) (apps-store! a)))
          (when brief (run-application-turn! stored (build-prompt stored brief) "built from the brief"))
          stored]))
@@ -464,3 +469,12 @@ The page itself is still shown in a sandbox that cannot reach Troupe's own pages
 
 (define (application-set-archived! a archived)
   (apps-store! (struct-copy application a [archived archived])))
+
+;; Pinning only changes where an app is shown: a pinned app is in the
+;; sidebar too, in the order it was pinned; unpinned it still serves.
+;; The stamp is when it was pinned, or #f.
+(define (application-set-pinned! a at)
+  (apps-store! (struct-copy application a [pinned at])))
+
+(define (apps-pinned)
+  (sort (filter application-pinned (apps-listed)) < #:key application-pinned))

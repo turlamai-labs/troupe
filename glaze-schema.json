@@ -109,6 +109,14 @@
     },
     {
       "method": "POST",
+      "path": "/api/apps/unarchive"
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/pin"
+    },
+    {
+      "method": "POST",
       "path": "/api/apps/tools"
     },
     {
@@ -473,6 +481,30 @@
       },
       {
         "errors": [],
+        "name": "appsPin",
+        "parameters": [
+          {
+            "name": "id",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "pinned",
+            "type": {
+              "kind": "scalar",
+              "name": "Bool"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
         "name": "appsRestore",
         "parameters": [
           {
@@ -498,6 +530,23 @@
       {
         "errors": [],
         "name": "appsTools",
+        "parameters": [
+          {
+            "name": "id",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "appsUnarchive",
         "parameters": [
           {
             "name": "id",
