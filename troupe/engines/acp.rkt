@@ -119,7 +119,7 @@
       (for/hash ([n (in-list launch-environment-names)]
                  [v (in-list (map getenv launch-environment-names))]
                  #:when v)
-        (values n v)))
+        (values (string->symbol n) v)))
     (unless (hash-empty? recorded)
       (define f (launch-environment-file))
       (make-directory* (path-only f))

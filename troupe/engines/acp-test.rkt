@@ -5,7 +5,8 @@
 ;; request answered from the client's callback, and a missing engine
 ;; reported as not installed.
 
-(require rackunit
+(require json
+         rackunit
          racket/file
          racket/path
          racket/runtime-path
@@ -69,16 +70,17 @@
 ;; A process started without the basics gets the recorded ones; a value
 ;; it already has is left alone.
 (let ([cache (make-temporary-file "troupe-engines~a.json")])
-  (define full (getenv "PATH"))
   (parameterize ([current-engine-cache-file cache])
-    (putenv "PATH" full)
-    (putenv "TROUPE_TEST_BASIC" "recorded")
     (remember-launch-environment!)
-    (check-not-false (file-exists? (build-path (path-only cache) "environment.json")))
-    (putenv "PATH" #f)
+    (define f (build-path (path-only cache) "environment.json"))
+    (check-true (file-exists? f))
+    (check-equal? (hash-ref (with-input-from-file f read-json) 'PATH) (getenv "PATH"))
+    ;; A name the record has and the process lacks is set; one it already
+    ;; has is left alone.
+    (with-output-to-file f
+      (lambda () (write-json (hasheq 'TROUPE_TEST_BASIC "recorded" 'TROUPE_TEST_KEPT "recorded")))
+      #:exists 'truncate)
     (putenv "TROUPE_TEST_BASIC" "kept")
     (adopt-launch-environment!)
-    (check-equal? (getenv "PATH") full)
     (check-equal? (getenv "TROUPE_TEST_BASIC") "kept")
-    (putenv "PATH" full)
-    (putenv "TROUPE_TEST_BASIC" #f)))
+    (check-equal? (getenv "TROUPE_TEST_KEPT") "recorded")))
