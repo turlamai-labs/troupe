@@ -7,6 +7,7 @@
 
 (require rackunit
          racket/file
+         racket/path
          racket/runtime-path
          racket/string
          racket/system
@@ -65,18 +66,19 @@
     (delete-file exe)
     (check-false (engine-executable "troupe-cached-engine"))))
 
-;; A stripped PATH gets the recorded directories appended, keeping its own.
+;; A process started without the basics gets the recorded ones; a value
+;; it already has is left alone.
 (let ([cache (make-temporary-file "troupe-engines~a.json")])
   (define full (getenv "PATH"))
-  (define sep (if (eq? (system-type) 'windows) ";" ":"))
-  (define extra (if (eq? (system-type) 'windows) "C:\\troupe-extra-bin" "/troupe-extra-bin"))
   (parameterize ([current-engine-cache-file cache])
-    (putenv "PATH" (string-append full sep extra))
-    (remember-launch-path!)
-    (putenv "PATH" "C:\\Windows")
-    (adopt-launch-path!)
-    (define now (getenv "PATH"))
-    (check-true (string-prefix? now "C:\\Windows;"))
-    (check-true (string-suffix? now extra))
-    (check-true (string-contains? now (car (string-split full sep))))
-    (putenv "PATH" full)))
+    (putenv "PATH" full)
+    (putenv "TROUPE_TEST_BASIC" "recorded")
+    (remember-launch-environment!)
+    (check-not-false (file-exists? (build-path (path-only cache) "environment.json")))
+    (putenv "PATH" #f)
+    (putenv "TROUPE_TEST_BASIC" "kept")
+    (adopt-launch-environment!)
+    (check-equal? (getenv "PATH") full)
+    (check-equal? (getenv "TROUPE_TEST_BASIC") "kept")
+    (putenv "PATH" full)
+    (putenv "TROUPE_TEST_BASIC" #f)))

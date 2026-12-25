@@ -23,7 +23,8 @@
          (prefix-in keel: keel/error)
          mcp-stdio
          "../troupe/core/ops.rkt"
-         "../troupe/core/version.rkt")
+         "../troupe/core/version.rkt"
+         "../troupe/engines/acp.rkt")
 
 (provide troupe-mcp-main
          troupe-tool-name)
@@ -221,7 +222,9 @@
                          #:out [out (current-output-port)]
                          #:log [log (current-error-port)])
   ;; The tool list is decided at this server's depth; engines it starts
-  ;; then inherit one level deeper.
+  ;; then inherit one level deeper. Doubao starts this server with an
+  ;; empty environment, so the basics come back from the record first.
+  (adopt-launch-environment!)
   (define tools (troupe-tools))
   (putenv "TROUPE_DELEGATION_DEPTH" (number->string (add1 (delegation-depth))))
   ;; With the debug flag present, what tools write to their log (an

@@ -39,8 +39,8 @@
          acp-not-installed?
          current-engine-cache-file
          remember-engine!
-         remember-launch-path!
-         adopt-launch-path!
+         remember-launch-environment!
+         adopt-launch-environment!
          engine-executable)
 
 (struct acp-conn (proc in out pid
@@ -97,38 +97,45 @@
   (define p (hash-ref (engine-cache) (cache-key name) #f))
   (and (string? p) (file-exists? p) (string->path p)))
 
-;; The same stripped PATH may lack node or cmd.exe, which an engine's
-;; shim needs. The app records the PATH it resolved engines under; a
-;; process whose PATH is missing some of those directories gets them
-;; appended (never replaced).
-(define (launch-path-file)
-  (build-path (path-only (current-engine-cache-file)) "path.txt"))
+;; Doubao starts a session MCP server with an empty environment: no
+;; PATH, no APPDATA, no SystemRoot, so nothing the server starts can
+;; find node, cmd.exe or the engine's own settings. The app records the
+;; process basics it resolved engines under (never tokens or other
+;; session values), and a process missing some of them gets them set.
+;; A variable the process already has is left alone.
+(define launch-environment-names
+  (if (eq? (system-type) 'windows)
+      '("PATH" "PATHEXT" "ComSpec" "SystemRoot" "SystemDrive" "TEMP" "TMP"
+        "APPDATA" "LOCALAPPDATA" "USERPROFILE" "USERNAME" "USERDOMAIN"
+        "HOMEDRIVE" "HOMEPATH" "PROGRAMDATA" "PROGRAMFILES")
+      '("PATH" "HOME" "USER" "SHELL" "LANG" "TMPDIR")))
 
-(define path-separator (if (eq? (system-type) 'windows) ";" ":"))
+(define (launch-environment-file)
+  (build-path (path-only (current-engine-cache-file)) "environment.json"))
 
-(define (path-entries s)
-  (filter non-empty-string? (map string-trim (string-split s path-separator))))
-
-(define (remember-launch-path!)
+(define (remember-launch-environment!)
   (with-handlers ([exn:fail? void])
-    (define p (getenv "PATH"))
-    (when (and p (non-empty-string? p))
-      (define f (launch-path-file))
+    (define recorded
+      (for/hash ([n (in-list launch-environment-names)]
+                 [v (in-list (map getenv launch-environment-names))]
+                 #:when v)
+        (values n v)))
+    (unless (hash-empty? recorded)
+      (define f (launch-environment-file))
       (make-directory* (path-only f))
-      (unless (and (file-exists? f) (equal? (string-trim (file->string f)) p))
-        (with-output-to-file f (lambda () (display p)) #:exists 'truncate)))))
+      (with-output-to-file f (lambda () (write-json recorded)) #:exists 'truncate))))
 
-(define (adopt-launch-path!)
+(define (adopt-launch-environment!)
   (with-handlers ([exn:fail? void])
-    (define f (launch-path-file))
+    (define f (launch-environment-file))
     (when (file-exists? f)
-      (define current (path-entries (or (getenv "PATH") "")))
-      (define missing
-        (for/list ([d (in-list (path-entries (file->string f)))]
-                   #:unless (member d current))
-          d))
-      (unless (null? missing)
-        (putenv "PATH" (string-join (append current missing) path-separator))))))
+      (define recorded (with-input-from-file f read-json))
+      (when (hash? recorded)
+        (for ([(k v) (in-hash recorded)]
+              #:when (string? v))
+          (define n (if (symbol? k) (symbol->string k) k))
+          (when (and (string? n) (not (getenv n)))
+            (putenv n v)))))))
 
 (define (engine-executable name)
   (cond
@@ -163,14 +170,14 @@
                   #:on-update [on-update void]
                   #:on-permission [on-permission (lambda (params) #f)])
   (unless (pair? cmd) (raise-argument-error 'acp-open "(non-empty-listof string?)" cmd))
-  (adopt-launch-path!)
+  (adopt-launch-environment!)
   (define exe (engine-executable (car cmd)))
   (unless exe
     (raise (exn:fail (format "engine ~a not found on this machine" (car cmd))
                      (current-continuation-marks))))
   (unless (regexp-match? #rx"[/\\]" (car cmd))
     (remember-engine! (car cmd) exe)
-    (remember-launch-path!))
+    (remember-launch-environment!))
   (define-values (p o i pid)
     (with-handlers ([exn:fail? (lambda (e)
                                  (raise (exn:fail (format "engine ~a did not start: ~a" (car cmd) (exn-message e))
