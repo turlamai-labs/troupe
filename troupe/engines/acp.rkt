@@ -18,6 +18,7 @@
 ;; wire values, so an adapter never has to translate twice.
 
 (require json
+         racket/file
          racket/path
          racket/string
          racket/system
@@ -35,7 +36,10 @@
          acp-cancel!
          acp-request
          acp-notify
-         acp-not-installed?)
+         acp-not-installed?
+         current-engine-cache-file
+         remember-engine!
+         engine-executable)
 
 (struct acp-conn (proc in out pid
                       [pending #:mutable]
@@ -59,6 +63,32 @@
 ;; goes through cmd.exe.
 (define (windows?) (eq? (system-type) 'windows))
 
+;; An engine started by a member's engine inherits a stripped PATH: the
+;; MCP server Troupe exposes is launched by Doubao's helper, which finds
+;; no `doubao` on its own PATH. The app records every engine path it
+;; resolves, and a lookup that finds nothing on PATH falls back to it.
+(define current-engine-cache-file
+  (make-parameter (build-path (find-system-path 'pref-dir) "Troupe" "engines.json")))
+
+(define (engine-cache)
+  (with-handlers ([exn:fail? (lambda (_) (hash))])
+    (define v (with-input-from-file (current-engine-cache-file) read-json))
+    (if (hash? v) v (hash))))
+
+(define (remember-engine! name exe)
+  (with-handlers ([exn:fail? void])
+    (define f (current-engine-cache-file))
+    (make-directory* (path-only f))
+    (define h (engine-cache))
+    (unless (equal? (hash-ref h name #f) (path->string exe))
+      (with-output-to-file f
+        (lambda () (write-json (hash-set h name (path->string exe))))
+        #:exists 'truncate))))
+
+(define (cached-engine name)
+  (define p (hash-ref (engine-cache) name #f))
+  (and (string? p) (file-exists? p) (string->path p)))
+
 (define (engine-executable name)
   (cond
     ;; An explicit path is taken as given; nothing is appended to it.
@@ -71,9 +101,10 @@
                  (string-append name ".cmd")
                  (string-append name ".bat"))
            (list name)))
-     (for/first ([n (in-list names)]
-                 #:when (find-executable-path n))
-       (find-executable-path n))]))
+     (or (for/first ([n (in-list names)]
+                     #:when (find-executable-path n))
+           (find-executable-path n))
+         (cached-engine name))]))
 
 (define (launch-command exe args)
   (if (and (windows?)
@@ -89,6 +120,8 @@
   (unless exe
     (raise (exn:fail (format "engine ~a not found on this machine" (car cmd))
                      (current-continuation-marks))))
+  (unless (regexp-match? #rx"[/\\]" (car cmd))
+    (remember-engine! (car cmd) exe))
   (define-values (p o i pid)
     (with-handlers ([exn:fail? (lambda (e)
                                  (raise (exn:fail (format "engine ~a did not start: ~a" (car cmd) (exn-message e))

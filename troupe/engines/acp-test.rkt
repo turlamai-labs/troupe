@@ -6,6 +6,7 @@
 ;; reported as not installed.
 
 (require rackunit
+         racket/file
          racket/runtime-path
          "acp.rkt")
 
@@ -49,3 +50,15 @@
   (with-handlers ([exn:fail? (lambda (e) e)])
     (acp-open (list "troupe-no-such-engine"))))
 (check-true (acp-not-installed? not-installed))
+
+;; A path the app resolved once is found again when PATH no longer has
+;; it, as happens to the MCP server an engine starts.
+(let ([cache (make-temporary-file "troupe-engines~a.json")])
+  (parameterize ([current-engine-cache-file cache])
+    (define exe (make-temporary-file "troupe-cached-engine~a.exe"))
+    (check-false (engine-executable "troupe-cached-engine"))
+    (remember-engine! "troupe-cached-engine" exe)
+    (check-equal? (engine-executable "troupe-cached-engine") exe)
+    ;; A recorded path that has since disappeared is not an engine.
+    (delete-file exe)
+    (check-false (engine-executable "troupe-cached-engine"))))
