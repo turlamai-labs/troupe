@@ -64,6 +64,6 @@ racket verify.rkt            # native UI acceptance, needs a display
 ## Current decision and release
 
 - Current decision: project brief (`docs/PRODUCT.md`), mobile strategy recorded there (no PWA; native apps after a Rivet real-device check).
-- Release: `release.yml`, tag `v*`, signing secret `UPDATE_ED25519_PRIVATE_KEY_B64`; follow `tlai-product` "发布" before publishing. App icons come from `assets/icon-512.png` through `racket scripts/make-icons.rkt ico|icns` (no platform tools).
+- Release: `release.yml`, tag `v*`, signing secret `UPDATE_ED25519_PRIVATE_KEY_B64`; follow `tlai-product` "发布" before publishing. App icons come from `assets/icon-512.png` through `racket scripts/make-icons.rkt ico|icns` (no platform tools). The packaged exe passes glaze's `windows-console-smoke.ps1`, and a `raco exe --gui` probe showed Racket `subprocess` starts an engine without opening a console (2026-12-25); the console seen in development is `racket.exe`'s own.
 - Details: `docs/PRODUCT.md`, `docs/ARCHITECTURE.md`, `design/DESIGN.md`.
 - Public docs default to English; `*.zh-CN.md` paths are the Chinese equivalents.
