@@ -39,9 +39,11 @@
 (define troupe-app-id "io.glaze.Troupe")
 (define app-version core:app-version)
 
-;; The agents the shell shows; archived ones stay in the file only.
+;; The agents the shell shows; archived ones stay in the file only. The
+;; Core value has string keys; the wire value needs symbols so it is legal
+;; JSON (the HTTP carrier validates that; the native bridge tolerated it).
 (define (troupe-agents)
-  (map agents:agent->app-value (agents:active-agents (agents-now))))
+  (map string-keys->symbols (map agents:agent->app-value (agents:active-agents (agents-now)))))
 
 ;; The engine An agent thinks with; unknown ids fall back to the first agent.
 (define (agent-engine-id id)
@@ -256,8 +258,8 @@
            'conversations (for/list ([e (in-list (history-entries))])
                             (define s (history-summary (car e)))
                             (define owner (for/or ([m (in-list (troupe-agents))]
-                                                   #:when (equal? (hash-ref m "engine") (hash-ref s 'engine)))
-                                            (hash-ref m "id")))
+                                                   #:when (equal? (hash-ref m 'engine) (hash-ref s 'engine)))
+                                            (hash-ref m 'id)))
                             (hash-set* s 'at (cdr e) 'agent (or owner "assistant"))))]
 
   ;; The events of one stored conversation, oldest first, as written.

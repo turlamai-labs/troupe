@@ -40,11 +40,11 @@ jobs:
       - name: Version consistency
         run: bash scripts/check-release-version.sh
 
-      - name: Core, CLI and updater tests
-        run: raco test troupe/core/ troupe/engines/ shared/engine/ app/cli.rkt
+      - name: Core, CLI, MCP server and self-hosted service tests
+        run: raco test troupe/core/ troupe/engines/ shared/engine/ app/ server-test.rkt
 
       - name: Entry modules compile
-        run: raco make main.rkt verify.rkt
+        run: raco make main.rkt server.rkt verify.rkt app/cli.rkt app/mcp.rkt
 
       - name: Schema check (zero breaking)
         run: raco glaze schema check --json

@@ -113,6 +113,7 @@ raco pkg install --auto git+https://github.com/turlamai-labs/glaze.git \
   git+https://github.com/turlamai-labs/keel.git \
   git+https://github.com/turlamai-labs/mcp-stdio.git crypto
 racket main.rkt                 # 桌面应用
+racket server.rkt              # 或者：浏览器入口（打印带令牌的地址，只在本机回环可达）
 racket app/cli.rkt status       # 同一份 Core，从终端调用
 ```
 

@@ -167,6 +167,7 @@ raco pkg install --auto git+https://github.com/turlamai-labs/glaze.git \
   git+https://github.com/turlamai-labs/keel.git \
   git+https://github.com/turlamai-labs/mcp-stdio.git crypto
 racket main.rkt                 # the desktop app
+racket server.rkt              # or: the browser entry (prints a token URL; loopback only)
 racket app/cli.rkt status       # the same Core from the terminal
 ```
 
