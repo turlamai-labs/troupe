@@ -39,6 +39,8 @@
          acp-not-installed?
          current-engine-cache-file
          remember-engine!
+         remember-launch-path!
+         adopt-launch-path!
          engine-executable)
 
 (struct acp-conn (proc in out pid
@@ -95,6 +97,39 @@
   (define p (hash-ref (engine-cache) (cache-key name) #f))
   (and (string? p) (file-exists? p) (string->path p)))
 
+;; The same stripped PATH may lack node or cmd.exe, which an engine's
+;; shim needs. The app records the PATH it resolved engines under; a
+;; process whose PATH is missing some of those directories gets them
+;; appended (never replaced).
+(define (launch-path-file)
+  (build-path (path-only (current-engine-cache-file)) "path.txt"))
+
+(define path-separator (if (eq? (system-type) 'windows) ";" ":"))
+
+(define (path-entries s)
+  (filter non-empty-string? (map string-trim (string-split s path-separator))))
+
+(define (remember-launch-path!)
+  (with-handlers ([exn:fail? void])
+    (define p (getenv "PATH"))
+    (when (and p (non-empty-string? p))
+      (define f (launch-path-file))
+      (make-directory* (path-only f))
+      (unless (and (file-exists? f) (equal? (string-trim (file->string f)) p))
+        (with-output-to-file f (lambda () (display p)) #:exists 'truncate)))))
+
+(define (adopt-launch-path!)
+  (with-handlers ([exn:fail? void])
+    (define f (launch-path-file))
+    (when (file-exists? f)
+      (define current (path-entries (or (getenv "PATH") "")))
+      (define missing
+        (for/list ([d (in-list (path-entries (file->string f)))]
+                   #:unless (member d current))
+          d))
+      (unless (null? missing)
+        (putenv "PATH" (string-join (append current missing) path-separator))))))
+
 (define (engine-executable name)
   (cond
     ;; An explicit path is taken as given; nothing is appended to it.
@@ -128,12 +163,14 @@
                   #:on-update [on-update void]
                   #:on-permission [on-permission (lambda (params) #f)])
   (unless (pair? cmd) (raise-argument-error 'acp-open "(non-empty-listof string?)" cmd))
+  (adopt-launch-path!)
   (define exe (engine-executable (car cmd)))
   (unless exe
     (raise (exn:fail (format "engine ~a not found on this machine" (car cmd))
                      (current-continuation-marks))))
   (unless (regexp-match? #rx"[/\\]" (car cmd))
-    (remember-engine! (car cmd) exe))
+    (remember-engine! (car cmd) exe)
+    (remember-launch-path!))
   (define-values (p o i pid)
     (with-handlers ([exn:fail? (lambda (e)
                                  (raise (exn:fail (format "engine ~a did not start: ~a" (car cmd) (exn-message e))

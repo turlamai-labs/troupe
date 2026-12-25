@@ -8,6 +8,8 @@
 (require rackunit
          racket/file
          racket/runtime-path
+         racket/string
+         racket/system
          "acp.rkt")
 
 (define-runtime-path fake-agent "acp-fake-agent.rkt")
@@ -62,3 +64,19 @@
     ;; A recorded path that has since disappeared is not an engine.
     (delete-file exe)
     (check-false (engine-executable "troupe-cached-engine"))))
+
+;; A stripped PATH gets the recorded directories appended, keeping its own.
+(let ([cache (make-temporary-file "troupe-engines~a.json")])
+  (define full (getenv "PATH"))
+  (define sep (if (eq? (system-type) 'windows) ";" ":"))
+  (define extra (if (eq? (system-type) 'windows) "C:\\troupe-extra-bin" "/troupe-extra-bin"))
+  (parameterize ([current-engine-cache-file cache])
+    (putenv "PATH" (string-append full sep extra))
+    (remember-launch-path!)
+    (putenv "PATH" "C:\\Windows")
+    (adopt-launch-path!)
+    (define now (getenv "PATH"))
+    (check-true (string-prefix? now "C:\\Windows;"))
+    (check-true (string-suffix? now extra))
+    (check-true (string-contains? now (car (string-split full sep))))
+    (putenv "PATH" full)))
