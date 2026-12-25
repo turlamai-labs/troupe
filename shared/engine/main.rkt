@@ -39,7 +39,7 @@
 (define (troupe-agents)
   (map agents:agent->app-value (agents:active-agents (agents-now))))
 
-;; The engine a agent thinks with; unknown ids fall back to the first agent.
+;; The engine An agent thinks with; unknown ids fall back to the first agent.
 (define (agent-engine-id id)
   (define all (agents-now))
   (define m (or (for/first ([m (in-list all)] #:when (equal? (agents:agent-id m) id)) m)
@@ -273,7 +273,7 @@
         (values (if (symbol? k) (symbol->string k) k) value))
       (hash)))
 
-;; A agent operation's result for the page: the agent and the roster
+;; An agent operation's result for the page: the agent and the roster
 ;; it now shows, or the error code and message.
 (define (agent-result result)
   (if (call-result-ok? result)

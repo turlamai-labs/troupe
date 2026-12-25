@@ -1,7 +1,7 @@
 #lang racket/base
 
 ;; The Troupe MCP server: the operation table as tools an engine can call
-;; from inside a conversation. The main use is delegation. A agent asks
+;; from inside a conversation. The main use is delegation. An agent asks
 ;; another agent a question through `chat` and gets the reply in the same
 ;; turn, so work moves between agents without the owner relaying it.
 ;;
@@ -10,7 +10,7 @@
 ;; It is the same table the CLI and the shell use; this file only adapts
 ;; it to MCP (mcp-stdio). Depth: a session started by `chat` runs with
 ;; TROUPE_DELEGATION_DEPTH one higher, so the shell stops offering this
-;; server to a agent that was itself called by a agent.
+;; server to An agent that was itself called by An agent.
 
 (require json
          racket/file
@@ -30,7 +30,7 @@
          troupe-tool-name)
 
 ;; Only a session the owner started gets the delegating tool (chat.send).
-;; A agent that was itself called by a agent works alone: the nested
+;; An agent that was itself called by An agent works alone: the nested
 ;; engine then starts without its own server, which keeps the inner
 ;; turn fast. The blocking chat stays with the CLI: an engine's tool
 ;; call has a timeout a full nested turn can exceed.

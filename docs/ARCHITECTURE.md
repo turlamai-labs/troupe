@@ -4,28 +4,46 @@
 
 ## 总览
 
+```mermaid
+flowchart TB
+    you["你<br/>桌面应用（Glaze）· troupe-cli"]
+    lark["飞书<br/>长连接"]
+    outside["任何 MCP 客户端<br/>Claude Code · Codex · …"]
+
+    subgraph core["Troupe Core（Racket）"]
+        ops["操作表（keel）<br/>agents · chat · conversation.read · status"]
+        conv["对话 · 历史 · 产出文件 · 日程"]
+        larkc["飞书渠道"]
+        conn["连接（MCP 服务器）"]
+    end
+
+    subgraph session["引擎会话：每个对话一个进程"]
+        cli["doubao acp serve · zcode -p<br/>claude · codex · agy"]
+        troupe["Troupe MCP 服务器<br/>app/mcp.rkt"]
+    end
+
+    work[("数据目录<br/>agents.json · work/对话/ · settings")]
+
+    you --> ops
+    lark --> larkc --> ops
+    outside --> troupe
+    ops --> conv
+    ops -- "ACP 或 headless，走 stdio" --> cli
+    cli -- "工具：委托" --> troupe
+    troupe --> ops
+    cli -- "工具" --> conn
+    cli --- work
+    ops --- work
 ```
-  浏览器 / Glaze 桌面壳 / 手机原生应用 / troupe-cli / MCP 客户端
-                 │                 │                │
-                 │ HTTP + WebSocket│ keel/cli       │ mcp-stdio
-                 ▼                 ▼                ▼
-          ┌──────────────────────────────────────────────┐
-          │                Troupe Core（Racket）           │
-          │  智能体 · 对话 · 日程 · 应用 · 权限 · 持久化接口    │
-          │  操作表：每条用例 = 名 + 输入 + 输出 + 权限        │
-          └──────────────────────────────────────────────┘
-                 │                                   │
-              SQLite                           引擎适配层
-                                           （Claude Code / Codex /
-                                            Antigravity CLI / ZCode / Doubao CLI）
-```
+
+图里今天已经落地的是：桌面应用、`troupe-cli`、MCP 服务器、飞书渠道（协议层）、日程、连接和产出文件。自托管服务（浏览器入口）和手机原生应用是下面的设计，还没有实现。
 
 ## Core
 
 - 位置：`troupe/core/`。不依赖 WebView、HTTP、WebSocket 或任何操作系统接口。
 - 操作表：`troupe/core/ops.rkt`。每条用例是一条记录（名字、输入结构、输出结构、所需权限、处理函数）。CLI、MCP、HTTP 路由、界面都只是它的适配层。
 - 权限：读文件、改文件、运行命令的权限由引擎自己的设置管（Claude Code、Codex 等各自有权限配置），Troupe 不再给每个智能体加一层开关。发消息、发布这类做了就收不回来的动作，Troupe 在执行前让用户确认。
-- 持久化：Core 持有数据目录和 SQLite 文件；桌面应用、服务、CLI 共用同一份，用本地租约处理同时写入。
+- 持久化：Core 持有数据目录（`%APPDATA%\Racket\Troupe\` 一类的平台位置；名册 `agents.json`、每个对话一个 `work/<对话>/history.jsonl`、`settings`、`engines.json`、`environment.json`），都是普通 JSON / JSONL 文件，桌面应用、命令行和 MCP 服务器共用同一份。
 - 渠道：`troupe/core/lark.rkt` 是 Core 里唯一主动出网的部分——飞书长连接（出站 WebSocket，protobuf 帧）收事件，REST 回消息。它只调用对话（`chat-turn!`）和智能体，不认识界面；`troupe/core/net.rkt` 是它用的最小 HTTPS 与 WebSocket 客户端，协议编解码单独可测。
 
 ## 桌面壳（Glaze）
@@ -34,7 +52,9 @@
 - 界面是 `public/`，和自托管服务用的是同一份文件。`public/shared.css` 必须和 `design/prototype/shared.css` 逐字一致，CI 用 `diff` 守着。
 - 桌面应用默认在本进程内跑 Core，可以切换成连接远程服务；两种模式界面不变。
 
-## 自托管服务
+## 自托管服务（设计，未实现）
+
+目前只有桌面应用（Glaze 壳加载 `public/`）、`troupe-cli` 和 MCP 服务器三个入口；下面是自托管服务的设计，还没有代码。
 
 - Racket `web-server` 提供 `public/` 和 HTTP 接口，事件通过 WebSocket 推送（家族 `websocket`、`server-sent-events` 库）。
 - 默认只监听本机；「公网访问」是一个可随时关闭的带 HTTPS 的入口。
@@ -46,13 +66,13 @@
 
 适配层讲 ACP（Agent Client Protocol：JSON-RPC 2.0，一行一条消息，走引擎的标准输入输出）。一个客户端（`troupe/engines/acp.rkt`）服务所有会讲 ACP 的引擎，一个引擎于是只是一条启动命令：
 
-| 引擎 | 启动命令 | 状态（2026-12-24） |
+| 引擎 | 启动命令（`troupe/engines/registry.rkt`） | 状态（2026-12-25） |
 | --- | --- | --- |
-| Doubao CLI | `doubao acp serve` | 本机实测：握手、建会话、一轮对话（流式回复、`end_turn`）全部通过。`session/new` 必须带 `mcpServers` 数组（空数组也要带），客户端已处理 |
-| Antigravity CLI | `agy acp` | 未测 |
-| Claude Code | ACP 适配器或 `claude -p --output-format stream-json` | 未测 |
-| Codex | `codex app-server` 或 `codex exec --json` | 未测 |
-| ZCode | 待核对 | 未测 |
+| Doubao CLI | `doubao acp serve --permission-mode bypass_permissions` | 本机实测：握手、建会话、流式回复、`end_turn`、调用 Troupe 的 MCP 工具（委托并拿到回复）全部通过。`session/new` 必须带 `mcpServers` 数组（空数组也要带），客户端已处理 |
+| ZCode | `zcode -p <提示> --json --cwd <目录> --mode <模式> --no-color`（headless，非 ACP） | 本机实测一轮对话通过 |
+| Antigravity CLI | `agy acp` | 只做安装检测，未驱动 |
+| Claude Code | `npx @agentclientprotocol/claude-agent-acp` | 只做安装检测，未驱动 |
+| Codex | `npx @agentclientprotocol/codex-acp` | 只做安装检测，未驱动 |
 
 客户端不提供文件和终端方法（`fs/*`、`terminal/*`）：引擎在自己的权限设置下自己读写文件、运行命令。引擎发来 `session/request_permission` 时，Troupe 把它变成对话里的确认卡，用户的选择原样回给引擎。引擎的一轮对话（`session/prompt`）进行中，文字和工具调用通过 `session/update` 通知到达，Troupe 边收边显示。
 
@@ -64,7 +84,7 @@ Doubao CLI 2.40.2 以 `--permission-mode bypass_permissions` 启动。原因（�
 
 Doubao 还给这个 MCP 服务器一个空环境（没有 PATH、APPDATA、SystemRoot），所以它再启动的引擎会立刻退出。Troupe 在解析到引擎时把进程基础变量记到数据目录的 `environment.json`（只有 PATH、APPDATA 这类启动所需的名字，不记令牌），MCP 服务器启动时只补自己缺的那几项，已有的值不动；引擎路径同样记在 `engines.json`，PATH 里找不到时按它找。
 
-## 手机原生应用（Rivet 伴随端）
+## 手机原生应用（Rivet 伴随端，设计，未实现）
 
 手机是客户端，上面不跑 Racket。iPhone 和 iPad 的界面用 SwiftUI，Android 的界面用 Kotlin；手机调用的操作由 Rivet 从同一份操作表生成类型化客户端，手机能调哪些操作由服务端的白名单决定，不是「连得上就什么都能调」。Rivet 把 Racket 嵌进手机的那条线还在实验阶段（只到 iOS 模拟器，Android 没有生成路径），Troupe 不依赖它。
 

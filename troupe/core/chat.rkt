@@ -25,7 +25,7 @@
          "../engines/zcode.rkt")
 
 ;; Troupe's own MCP server (app/mcp.rkt), offered to every ACP session
-;; next to the owner's connectors. Through it a agent can read the
+;; next to the owner's connectors. Through it An agent can read the
 ;; roster and hand a question to another agent inside its turn. #f
 ;; turns it off; tests do that so they never start the server.
 (define (default-troupe-mcp)

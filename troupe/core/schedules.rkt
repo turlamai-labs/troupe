@@ -1,6 +1,6 @@
 #lang racket/base
 
-;; Scheduled turns: at a local time, on given weekdays, a agent gets one
+;; Scheduled turns: at a local time, on given weekdays, An agent gets one
 ;; turn with a fixed prompt in a conversation of its own. The schedule
 ;; list is one JSON file; the runner is a thread that checks every half
 ;; minute. The run itself is injected, so the due logic is tested without

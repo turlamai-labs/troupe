@@ -65,7 +65,7 @@
 ;; goes through cmd.exe.
 (define (windows?) (eq? (system-type) 'windows))
 
-;; An engine started by a agent's engine inherits a stripped PATH: the
+;; An engine started by An agent's engine inherits a stripped PATH: the
 ;; MCP server Troupe exposes is launched by Doubao's helper, which finds
 ;; no `doubao` on its own PATH. The app records every engine path it
 ;; resolves, and a lookup that finds nothing on PATH falls back to it.
