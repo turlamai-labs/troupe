@@ -14,7 +14,7 @@ Troupe is a self-hosted team of long-lived AI agents that keep working while the
 | --- | --- | --- | --- |
 | Desktop app (Windows, macOS, Linux) | Glaze shell + shared web UI | `main.rkt`, `public/` | shell boots over the prototype UI |
 | Self-hosted service | Racket HTTP server + WebSocket events | `server/` | planned |
-| Agent entry (CLI) | Racket, `keel/cli` over the operation table | `app/cli.rkt` | available: `status`, `members.list`, `members.get` |
+| Agent entry (CLI) | Racket, `keel/cli` over the operation table | `app/cli.rkt` | available: `status`, `agents.list`, `agents.get` |
 | Agent entry (MCP) | `mcp-stdio` over the same table | `app/mcp.rkt` | planned |
 | Native phone app (iOS, iPadOS, Android) | Rivet, a remote control for the service | `mobile/` | planned; real-device verification first |
 

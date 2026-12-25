@@ -7,9 +7,9 @@
 ;;
 ;;   troupe-cli --help              lists the operations
 ;;   troupe-cli status             the whole troupe in one value
-;;   troupe-cli members.list       every member
-;;   troupe-cli members.get id=... one member, or not-found
-;;   troupe-cli chat member=assistant conversation=c1 text=...
+;;   troupe-cli agents.list       every agent
+;;   troupe-cli agents.get id=... one agent, or not-found
+;;   troupe-cli chat agent=assistant conversation=c1 text=...
 ;;                                 one turn, the reply when the engine ends it
 ;;
 ;; Permissions are declared per operation ('read / 'write / 'sensitive)
@@ -22,34 +22,33 @@
          racket/string
          (only-in "chat.rkt" chat-turn!)
          (only-in "history.rkt" history-append! history-load)
-         "members.rkt"
+         "agents.rkt"
          "version.rkt")
 
 (provide troupe-schema
          troupe-operations
          troupe-status
-         current-members
-         members-now
-         members-store!)
+         current-agents
+         agents-now
+         agents-store!)
 
 ;; The schema the operation types reference. Revision bumps whenever a
 ;; record, enum, parameter or result changes in a way adapters must notice.
 (define troupe-schema
-  (make-app-schema "io.turlamai.troupe.core" 4
+  (make-app-schema "io.turlamai.troupe.core" 5
                    #:records
-                   (list (schema-record "Member"
+                   (list (schema-record "Agent"
                                         (list (schema-field "id" String)
                                               (schema-field "name" String)
                                               (schema-field "engine" String)
                                               (schema-field "model" String)
-                                              (schema-field "state" (reference-type "MemberState"))
-                                              (schema-field "capabilities" (list-type String))
+                                              (schema-field "state" (reference-type "AgentState"))
                                               (schema-field "description" String)
                                               (schema-field "instructions" String)
                                               (schema-field "archived" Bool)))
                          (schema-record "Status"
                                         (list (schema-field "version" String)
-                                              (schema-field "members" (list-type (reference-type "Member")))
+                                              (schema-field "agents" (list-type (reference-type "Agent")))
                                               (schema-field "needs-owner" Int64)))
                          (schema-record "Reply"
                                         (list (schema-field "conversation" String)
@@ -66,45 +65,39 @@
                                               (schema-field "state" String)
                                               (schema-field "messages" (list-type (reference-type "Message"))))))
                    #:enums
-                   (list (schema-enum "MemberState" '(idle working needs offline))
+                   (list (schema-enum "AgentState" '(idle working needs offline))
                          (schema-enum "ConversationState" '(running ended)))))
 
-;; The member store. The roster lives in a box so a save from a request
-;; thread is seen by every thread; current-members is only an override
+;; The agent store. The roster lives in a box so a save from a request
+;; thread is seen by every thread; current-agents is only an override
 ;; for tests. The first roster is the stored one, or the fresh-install
 ;; one when nothing was stored yet.
-(define stored-roster (box (or (load-members) (default-members))))
-(define current-members (make-parameter #f))
-(define (members-now) (or (current-members) (unbox stored-roster)))
+(define stored-roster (box (or (load-agents) (default-agents))))
+(define current-agents (make-parameter #f))
+(define (agents-now) (or (current-agents) (unbox stored-roster)))
 
-;; The roster store. Every change replaces one member in the box and
-;; writes the whole file, so two surfaces editing different members
-;; never overwrite each other's member.
-(define (members-store! m)
-  (define others (for/list ([o (in-list (members-now))] #:unless (string=? (member-id o) (member-id m))) o))
-  (define members (append others (list m)))
-  (set-box! stored-roster members)
-  (save-members! members)
+;; The roster store. Every change replaces one agent in the box and
+;; writes the whole file, so two surfaces editing different agents
+;; never overwrite each other's agent.
+(define (agents-store! m)
+  (define others (for/list ([o (in-list (agents-now))] #:unless (string=? (agent-id o) (agent-id m))) o))
+  (define agents (append others (list m)))
+  (set-box! stored-roster agents)
+  (save-agents! agents)
   m)
 
-(define (members-create! m) (members-store! m))
+(define (agents-create! m) (agents-store! m))
 
-;; The ids the owner addresses: members that are not archived.
-(define (find-member id)
-  (for/first ([m (in-list (members-now))]
-              #:unless (member-archived m)
-              #:when (string=? (member-id m) id))
+;; The ids the owner addresses: agents that are not archived.
+(define (find-agent id)
+  (for/first ([m (in-list (agents-now))]
+              #:unless (agent-archived m)
+              #:when (string=? (agent-id m) id))
     m))
 
 ;; Archive and restore address the archived ones too.
-(define (find-any-member id)
-  (for/first ([m (in-list (members-now))] #:when (string=? (member-id m) id)) m))
-
-;; Capability names from the wire; an unknown name is dropped, not an
-;; error, so a capability removed in a later version does not break a
-;; stored roster.
-(define (capabilities-from names)
-  (if (list? names) (filter capability? (map string->symbol (filter string? names))) '()))
+(define (find-any-agent id)
+  (for/first ([m (in-list (agents-now))] #:when (string=? (agent-id m) id)) m))
 
 ;; Turns started with chat.send, by conversation: the thread running
 ;; them. The turn runs on its own so the caller (an engine with a tool
@@ -117,7 +110,7 @@
               (with-handlers ([exn:fail? (lambda (err)
                                            (history-append! conversation
                                                              (hash 'type "error" 'text (exn-message err))))])
-                (chat-turn! (member-engine m) conversation text void #f #f (member-instructions m))))))
+                (chat-turn! (agent-engine m) conversation text void #f #f (agent-instructions m))))))
   (hash-set! started-turns conversation th)
   (hash "conversation" conversation "state" (conversation-state conversation)))
 
@@ -125,7 +118,7 @@
   (define th (hash-ref started-turns conversation #f))
   (if (and th (thread-running? th)) "running" "ended"))
 
-;; The member struct shadows racket's `member`, so the test is spelled out.
+;; The agent struct shadows racket's `agent`, so the test is spelled out.
 (define (spoken? e)
   (ormap (lambda (t) (equal? (hash-ref e 'type #f) t)) '("user" "agent" "error")))
 
@@ -139,25 +132,24 @@
         "state" (conversation-state conversation)
         "messages" messages))
 
-(define (member-record m)
-  (hash "id" (member-id m)
-        "name" (member-name m)
-        "engine" (member-engine m)
-        "model" (member-model m)
-        "state" (symbol->string (member-state m))
-        "capabilities" (map symbol->string (member-capabilities m))
-        "description" (member-description m)
-        "instructions" (member-instructions m)
-        "archived" (member-archived m)))
+(define (agent-record m)
+  (hash "id" (agent-id m)
+        "name" (agent-name m)
+        "engine" (agent-engine m)
+        "model" (agent-model m)
+        "state" (symbol->string (agent-state m))
+        "description" (agent-description m)
+        "instructions" (agent-instructions m)
+        "archived" (agent-archived m)))
 
-;; The members every read surface shows: those not archived.
-(define (members-shown) (active-members (members-now)))
+;; The agents every read surface shows: those not archived.
+(define (agents-shown) (active-agents (agents-now)))
 
 (define (troupe-status)
-  (define members (members-shown))
+  (define agents (agents-shown))
   (hash "version" app-version
-        "members" (map member-record members)
-        "needs-owner" (length (members-needing-owner members))))
+        "agents" (map agent-record agents)
+        "needs-owner" (length (agents-needing-owner agents))))
 
 (define not-found "not-found")
 (define invalid-argument "invalid-argument")
@@ -167,145 +159,139 @@
    (list
     (make-operation "status" '() (reference-type "Status")
                     '()
-                    #:description "The version, every member and how many wait for the owner."
+                    #:description "The version, every agent and how many wait for the owner."
                     #:permission 'read
                     #:handler (lambda (_input) (troupe-status)))
-    (make-operation "members.list" '() (list-type (reference-type "Member"))
+    (make-operation "agents.list" '() (list-type (reference-type "Agent"))
                     '()
-                    #:description "Every member with its engine, state and capabilities; archived members are not listed."
+                    #:description "Every agent with its engine, state and description; archived agents are not listed."
                     #:permission 'read
-                    #:handler (lambda (_input) (map member-record (members-shown))))
-    (make-operation "members.get"
+                    #:handler (lambda (_input) (map agent-record (agents-shown))))
+    (make-operation "agents.get"
                     (list (schema-parameter "id" String))
-                    (reference-type "Member")
+                    (reference-type "Agent")
                     (list not-found)
-                    #:description "One member by id."
+                    #:description "One agent by id."
                     #:permission 'read
                     #:handler
                     (lambda (input)
-                      (define m (find-member (hash-ref input "id")))
+                      (define m (find-agent (hash-ref input "id")))
                       (if m
-                          (member-record m)
+                          (agent-record m)
                           (make-app-error not-found
-                                          (format "no member named ~a" (hash-ref input "id"))
+                                          (format "no agent named ~a" (hash-ref input "id"))
                                           (hash "id" (hash-ref input "id"))))))
-    (make-operation "members.create"
+    (make-operation "agents.create"
                     (list (schema-parameter "name" String)
                           (schema-parameter "engine" String)
                           (schema-parameter "model" (optional-type String))
                           (schema-parameter "description" (optional-type String))
-                          (schema-parameter "instructions" (optional-type String))
-                          (schema-parameter "capabilities" (optional-type (list-type String))))
-                    (reference-type "Member")
+                          (schema-parameter "instructions" (optional-type String)))
+                    (reference-type "Agent")
                     (list invalid-argument)
-                    #:description "Add a member to the troupe and store it. The id is made from the name."
+                    #:description "Add an agent to the troupe and store it. The id is made from the name."
                     #:permission 'write
                     #:handler
                     (lambda (input)
                       (define name (string-trim (hash-ref input "name")))
                       (if (string=? name "")
-                          (make-app-error invalid-argument "a member needs a name" (hash "name" ""))
-                          (let ([taken (map member-id (members-now))])
-                            (member-record
-                             (members-create!
-                              (member (fresh-member-id name taken)
+                          (make-app-error invalid-argument "an agent needs a name" (hash "name" ""))
+                          (let ([taken (map agent-id (agents-now))])
+                            (agent-record
+                             (agents-create!
+                              (agent (fresh-agent-id name taken)
                                       name
                                       (hash-ref input "engine")
                                       (or (hash-ref input "model" #f) "default")
                                       'idle
-                                      (let ([given (hash-ref input "capabilities" #f)])
-                                        (if given (capabilities-from given) '(ask-user artifacts)))
                                       (or (hash-ref input "description" #f) "")
                                       (or (hash-ref input "instructions" #f) "")
                                       #f)))))))
-    (make-operation "members.update"
+    (make-operation "agents.update"
                     (list (schema-parameter "id" String)
                           (schema-parameter "name" (optional-type String))
                           (schema-parameter "engine" (optional-type String))
                           (schema-parameter "model" (optional-type String))
                           (schema-parameter "description" (optional-type String))
                           (schema-parameter "instructions" (optional-type String))
-                          (schema-parameter "capabilities" (optional-type (list-type String)))
                           (schema-parameter "archived" (optional-type Bool)))
-                    (reference-type "Member")
+                    (reference-type "Agent")
                     (list not-found invalid-argument)
-                    #:description "Change the stored settings of a member; a field left out keeps its value."
+                    #:description "Change the stored settings of an agent; a field left out keeps its value."
                     #:permission 'write
                     #:handler
                     (lambda (input)
-                      (define m (find-any-member (hash-ref input "id")))
+                      (define m (find-any-agent (hash-ref input "id")))
                       (define given-name (hash-ref input "name" #f))
                       (cond [(not m)
-                             (make-app-error not-found (format "no member named ~a" (hash-ref input "id"))
+                             (make-app-error not-found (format "no agent named ~a" (hash-ref input "id"))
                                              (hash "id" (hash-ref input "id")))]
                             [(and given-name (string=? (string-trim given-name) ""))
-                             (make-app-error invalid-argument "a member needs a name" (hash "id" (hash-ref input "id")))]
+                             (make-app-error invalid-argument "an agent needs a name" (hash "id" (hash-ref input "id")))]
                             [else
-                             (member-record
-                              (members-store!
-                               (member-change m
-                                              #:name (or given-name (member-name m))
-                                              #:engine (hash-ref input "engine" (member-engine m))
-                                           #:model (hash-ref input "model" (member-model m))
-                                           #:capabilities (let ([given (hash-ref input "capabilities" #f)])
-                                                            (if given (capabilities-from given) (member-capabilities m)))
-                                           #:description (hash-ref input "description" (member-description m))
-                                           #:instructions (hash-ref input "instructions" (member-instructions m))
-                                           #:archived (hash-ref input "archived" (member-archived m)))))])))
-    (make-operation "members.archive"
+                             (agent-record
+                              (agents-store!
+                               (agent-change m
+                                              #:name (or given-name (agent-name m))
+                                              #:engine (hash-ref input "engine" (agent-engine m))
+                                              #:model (hash-ref input "model" (agent-model m))
+                                              #:description (hash-ref input "description" (agent-description m))
+                                              #:instructions (hash-ref input "instructions" (agent-instructions m))
+                                              #:archived (hash-ref input "archived" (agent-archived m)))))])))
+    (make-operation "agents.archive"
                     (list (schema-parameter "id" String))
-                    (reference-type "Member")
+                    (reference-type "Agent")
                     (list not-found)
-                    #:description "Archive a member. It leaves every list but keeps its conversations; members.update with archived=false brings it back."
+                    #:description "Archive an agent. It leaves every list but keeps its conversations; agents.update with archived=false brings it back."
                     #:permission 'write
                     #:handler
                     (lambda (input)
-                      (define m (find-any-member (hash-ref input "id")))
+                      (define m (find-any-agent (hash-ref input "id")))
                       (if (not m)
-                          (make-app-error not-found (format "no member named ~a" (hash-ref input "id"))
+                          (make-app-error not-found (format "no agent named ~a" (hash-ref input "id"))
                                           (hash "id" (hash-ref input "id")))
-                          (member-record (members-store! (member-change m #:archived #t))))))
-    ;; One turn from the command line: the member's engine answers in the
+                          (agent-record (agents-store! (agent-change m #:archived #t))))))
+    ;; One turn from the command line: the agent's engine answers in the
     ;; given conversation. Blocks until the turn ends.
     (make-operation "chat"
-                    (list (schema-parameter "member" String)
+                    (list (schema-parameter "agent" String)
                           (schema-parameter "conversation" String)
                           (schema-parameter "text" String))
                     (reference-type "Reply")
                     (list not-found)
-                    #:description "Hand a message to another member (its id) in a conversation and wait for its reply. Use this to delegate work to the member whose role fits; the reply is the text field."
+                    #:description "Hand a message to another agent (its id) in a conversation and wait for its reply. Use this to delegate work to the agent whose role fits; the reply is the text field."
                     #:permission 'write
                     #:handler
                     (lambda (input)
-                      (define m (find-member (hash-ref input "member")))
+                      (define m (find-agent (hash-ref input "agent")))
                       (if (not m)
                           (make-app-error not-found
-                                          (format "no member named ~a" (hash-ref input "member"))
-                                          (hash "id" (hash-ref input "member")))
+                                          (format "no agent named ~a" (hash-ref input "agent"))
+                                          (hash "id" (hash-ref input "agent")))
                           (let* ([reply ""]
-                                 [result (chat-turn! (member-engine m) (hash-ref input "conversation") (hash-ref input "text")
+                                 [result (chat-turn! (agent-engine m) (hash-ref input "conversation") (hash-ref input "text")
                                                      (lambda (piece) (set! reply (string-append reply piece)))
-                                                     #f #f (member-instructions m))])
+                                                     #f #f (agent-instructions m))])
                             (hash "conversation" (hash-ref input "conversation")
                                   "text" reply
                                   "stopReason" (hash-ref result 'stopReason ""))))))
     ;; The two-step form for engines with a tool timeout: send returns at
     ;; once, read shows the reply once the turn ended.
     (make-operation "chat.send"
-                    (list (schema-parameter "member" String)
+                    (list (schema-parameter "agent" String)
                           (schema-parameter "conversation" String)
                           (schema-parameter "text" String))
                     (reference-type "Sent")
                     (list not-found)
-                    #:description "Start one turn for a member in a conversation and return at once; read the conversation later for the reply."
+                    #:description "Start one turn for an agent in a conversation and return at once; read the conversation later for the reply."
                     #:permission 'write
                     #:handler
                     (lambda (input)
-                      (define m (find-member (hash-ref input "member")))
+                      (define m (find-agent (hash-ref input "agent")))
                       (if (not m)
                           (make-app-error not-found
-                                          (format "no member named ~a" (hash-ref input "member"))
-                                          (hash "id" (hash-ref input "member")))
+                                          (format "no agent named ~a" (hash-ref input "agent"))
+                                          (hash "id" (hash-ref input "agent")))
                           (start-turn! m (hash-ref input "conversation") (hash-ref input "text")))))
     (make-operation "conversation.read"
                     (list (schema-parameter "conversation" String))

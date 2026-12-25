@@ -61,7 +61,7 @@
   (parameterize ([current-engine-cache-file cache])
     (define exe (make-temporary-file "troupe-cached-engine~a.exe"))
     (check-false (engine-executable "troupe-cached-engine"))
-    (remember-engine! "troupe-cached-engine" exe)
+    (reagent-engine! "troupe-cached-engine" exe)
     (check-equal? (engine-executable "troupe-cached-engine") exe)
     ;; A recorded path that has since disappeared is not an engine.
     (delete-file exe)

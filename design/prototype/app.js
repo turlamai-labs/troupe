@@ -55,25 +55,25 @@ var agents = [
     skills: [], conns: [], memory: '~/.local/share/troupe/writer/memory' }
 ];
 function agentById(id) { return agents.filter(function (a) { return a.id === id; })[0]; }
-// Inside the shell the roster is the Core's (POST /api/members): what is
+// Inside the shell the roster is the Core's (POST /api/agents): what is
 // stored on this computer replaces the fixtures above. The Core gives
 // engine ids; the page shows the engine's display name.
-var liveMembers = null;
+var liveAgents = null;
 function engineName(id) { var e = engines.filter(function (x) { return x.id === id; })[0]; return e ? e.name : id; }
-function applyLiveMembers(list) {
-  liveMembers = list;
+function applyLiveAgents(list) {
+  liveAgents = list;
   agents = list.map(function (m) {
     var old = agentById(m.id) || {};
     return { id: m.id, name: m.name, initial: (m.name || '?').slice(0, 1), builtIn: !!old.builtIn, engine: engineName(m.engine), engineId: m.engine,
       model: m.model || '—', state: m.state || 'idle', description: m.description || '', instructions: m.instructions || '',
-      capabilities: m.capabilities || [], skills: m.capabilities || [], conns: old.conns || [], memory: old.memory || '' };
+      capabilities: [], skills: [], conns: old.conns || [], memory: old.memory || '' };
   });
-  if (!agentById(selectedMember)) selectedMember = agents.length ? agents[0].id : '';
+  if (!agentById(selectedAgent)) selectedAgent = agents.length ? agents[0].id : '';
   renderAgents(); renderChatHead(); renderRecent();
 }
-function refreshMembers(after) {
-  fetch('/api/members', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
-    applyLiveMembers(j.members || []); if (after) after();
+function refreshAgents(after) {
+  fetch('/api/agents', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
+    applyLiveAgents(j.agents || []); if (after) after();
   }).catch(function () { if (after) after(); });
 }
 
@@ -260,7 +260,7 @@ function renderRecent() {
     var closed = !!sideClosed[a.id];
     var row = h('button', 'side-agent');
     // Only the open conversation is marked; the agent row is marked on the agent page.
-    row.setAttribute('aria-current', current.view === 'agents' && selectedMember === a.id ? 'true' : 'false');
+    row.setAttribute('aria-current', current.view === 'agents' && selectedAgent === a.id ? 'true' : 'false');
     row.setAttribute('aria-expanded', closed ? 'false' : 'true');
     row.appendChild(h('span', 'avatar' + (a.builtIn ? ' accent' : ''), a.initial));
     row.appendChild(h('span', 'name', S(a.name)));
@@ -268,7 +268,7 @@ function renderRecent() {
     if (waiting) row.appendChild(h('span', 'badge', String(waiting)));
     var chev = h('span', 'chev'); chev.setAttribute('role', 'button'); chev.title = L('收起或展开这个智能体的对话', 'Collapse or expand this agent\'s conversations'); chev.appendChild(icon('chevron')); row.appendChild(chev);
     // The row opens the agent; the chevron only folds its conversations.
-    row.addEventListener('click', function () { selectedMember = a.id; current.open = true; show('agents'); });
+    row.addEventListener('click', function () { selectedAgent = a.id; current.open = true; show('agents'); });
     chev.addEventListener('click', function (e) { e.stopPropagation(); sideClosed[a.id] = !closed; renderRecent(); });
     box.appendChild(row);
     if (closed) return;
@@ -752,11 +752,11 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && de
 document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && appHistoryOpen) { appHistoryOpen = false; if (current.view === 'apps') renderApps(); } });
 
 // ---- Agents ------------------------------------------------------------------------
-var selectedMember = 'assistant';
+var selectedAgent = 'assistant';
 function renderAgents() {
   var box = $('memberList'); box.textContent = '';
   agents.forEach(function (a) {
-    var b = h('button', 'row-item'); b.setAttribute('aria-current', a.id === selectedMember ? 'true' : 'false');
+    var b = h('button', 'row-item'); b.setAttribute('aria-current', a.id === selectedAgent ? 'true' : 'false');
     b.appendChild(h('span', 'avatar lg' + (a.builtIn ? ' accent' : ''), a.initial));
     var t = h('span', 't'); var l1 = h('span', 'l1'); l1.appendChild(h('span', 'name', S(a.name))); if (a.builtIn) l1.appendChild(tag(L('内置', 'built-in')));
     t.appendChild(l1); t.appendChild(h('span', 'l2', S(a.description) + ' · ' + a.engine));
@@ -764,10 +764,10 @@ function renderAgents() {
     var side = h('span', 'side');
     side.appendChild(pill(a.state === 'needs' ? 'needs' : a.state === 'working' ? 'working' : a.state === 'offline' ? 'offline' : 'idle', agentLabel(a)));
     b.appendChild(side);
-    b.addEventListener('click', function () { selectedMember = a.id; renderAgents(); });
+    b.addEventListener('click', function () { selectedAgent = a.id; renderAgents(); });
     box.appendChild(b);
   });
-  var a = agentById(selectedMember);
+  var a = agentById(selectedAgent);
   $('mAvatar').textContent = a.initial; $('mAvatar').className = 'avatar lg' + (a.builtIn ? ' accent' : '');
   $('mName').textContent = S(a.name);
   var p = $('mPill'); p.className = 'pill ' + (a.state === 'needs' ? 'needs' : a.state === 'working' ? 'working' : a.state === 'offline' ? 'offline' : 'idle'); p.textContent = agentLabel(a);
@@ -783,19 +783,19 @@ function renderAgents() {
 }
 function agentLabel(a) { return a.state === 'working' ? L('工作中', 'Working') : a.state === 'needs' ? L('等你回答', 'Needs you') : a.state === 'offline' ? L('引擎未登录', 'Not signed in') : L('空闲', 'Idle'); }
 $('mTalk').addEventListener('click', function () {
-  if (live) newChat(selectedMember);
-  else setStatus(L('打开与 ' + S(agentById(selectedMember).name) + ' 的对话', 'Opening a conversation with ' + S(agentById(selectedMember).name)));
+  if (live) newChat(selectedAgent);
+  else setStatus(L('打开与 ' + S(agentById(selectedAgent).name) + ' 的对话', 'Opening a conversation with ' + S(agentById(selectedAgent).name)));
 });
 // Edit the selected member: name, description, instructions and engine.
-// Each change is one operation on the Core side (members.update); the
+// Each change is one operation on the Core side (agents.update); the
 // page never sends the whole roster. The edit form only exists inside
 // the shell.
 var editing = false;
 function openEdit(open) {
-  if (open && !live) { setStatus(L('成员设置只在应用里可改', 'Member settings are editable in the app')); return; }
+  if (open && !live) { setStatus(L('成员设置只在应用里可改', 'Agent settings are editable in the app')); return; }
   editing = open; $('mEditForm').hidden = !open;
   if (!open) return;
-  var a = agentById(selectedMember), sel = $('eEngine'); sel.textContent = '';
+  var a = agentById(selectedAgent), sel = $('eEngine'); sel.textContent = '';
   engines.forEach(function (e) { var o = document.createElement('option'); o.value = e.id; o.textContent = e.name; sel.appendChild(o); });
   $('eName').value = S(a.name); $('eRole').value = S(a.description); $('eInstructions').value = S(a.instructions);
   $('eModel').value = a.model === '—' ? '' : a.model;
@@ -804,21 +804,21 @@ function openEdit(open) {
 $('mEdit').addEventListener('click', function () { openEdit(!editing); });
 $('eCancel').addEventListener('click', function () { openEdit(false); });
 $('eSave').addEventListener('click', function () {
-  var a = agentById(selectedMember);
-  memberAction('/api/members/update', {
+  var a = agentById(selectedAgent);
+  agentAction('/api/agents/update', {
     id: a.id, name: $('eName').value.trim() || a.name, description: $('eRole').value.trim(), instructions: $('eInstructions').value.trim(),
     engine: $('eEngine').value, model: $('eModel').value.trim() || 'default'
   }, L('已保存 ' + S(a.name) + ' 的设置', 'Saved settings for ' + S(a.name)), false);
 });
 // Calls one member operation; the answer carries the member and the
 // roster the page then shows.
-function memberAction(url, body, zh, en, keepEditing) {
+function agentAction(url, body, zh, en, keepEditing) {
   fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
     .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(function (j) {
       if (!j.ok) throw new Error(j.message || j.error || 'failed');
-      applyLiveMembers(j.members || []);
-      openEdit(false); refreshMembers();
+      applyLiveAgents(j.agents || []);
+      openEdit(false); refreshAgents();
       if (zh) setStatus(L(zh, en));
       if (keepEditing) { renderAgents(); openEdit(true); }
     })
@@ -829,13 +829,13 @@ function memberAction(url, body, zh, en, keepEditing) {
 $('addMember').addEventListener('click', function () {
   if (!live) { setStatus(L('新建智能体：原型里不创建', 'New Agent: not created in the prototype')); return; }
   var name = L('新智能体', 'New agent');
-  fetch('/api/members/create', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+  fetch('/api/agents/create', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name: name, engine: 'doubao', model: 'default' }) })
     .then(function (r) { return r.json(); })
     .then(function (j) {
       if (!j.ok) throw new Error(j.message || 'failed');
-      applyLiveMembers(j.members || []);
-      selectedMember = j.member.id;
+      applyLiveAgents(j.agents || []);
+      selectedAgent = j.agent.id;
       setStatus(L('已创建 ' + S(name) + '，补上说明和指令', 'Created ' + S(name) + '; add a description and instructions'));
       renderAgents(); openEdit(true);
     })
@@ -844,10 +844,10 @@ $('addMember').addEventListener('click', function () {
 if (live) {
   var rm = h('button', 'quiet sm', L('归档成员', 'Archive')); rm.style.color = 'var(--danger, #b42318)';
   rm.addEventListener('click', function () {
-    var a = agentById(selectedMember);
-    if ((liveMembers || []).length < 2) { setStatus(L('至少保留一个成员', 'Keep at least one member')); return; }
-    memberAction('/api/members/archive', { id: a.id }, L('已归档 ' + S(a.name) + '，对话记录保留', 'Archived ' + S(a.name) + '; its conversations stay'), false);
-    selectedMember = 'assistant';
+    var a = agentById(selectedAgent);
+    if ((liveAgents || []).length < 2) { setStatus(L('至少保留一个成员', 'Keep at least one member')); return; }
+    agentAction('/api/agents/archive', { id: a.id }, L('已归档 ' + S(a.name) + '，对话记录保留', 'Archived ' + S(a.name) + '; its conversations stay'), false);
+    selectedAgent = 'assistant';
   });
   $('eCancel').parentNode.insertBefore(rm, $('eCancel'));
 }
@@ -901,10 +901,10 @@ function whenText(s) {
 }
 function renderLiveSchedules(sb) {
   (liveSchedules || []).forEach(function (s, idx) {
-    var a = agentById(s.member), tr = document.createElement('tr');
+    var a = agentById(s.agent), tr = document.createElement('tr');
     function tdl(label, node) { var td = document.createElement('td'); td.setAttribute('data-label', label); if (node) td.appendChild(node); return td; }
     var nameCell = tdl('', h('span', null, s.prompt)); nameCell.style.maxWidth = '320px'; nameCell.querySelector('span').style.cssText = 'display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'; tr.appendChild(nameCell);
-    var tdA = tdl(L('智能体', 'Agent')); tdA.textContent = a ? S(a.name) : s.member; tr.appendChild(tdA);
+    var tdA = tdl(L('智能体', 'Agent')); tdA.textContent = a ? S(a.name) : s.agent; tr.appendChild(tdA);
     var tdW = tdl(L('时间', 'When')); tdW.textContent = whenText(s); tr.appendChild(tdW);
     var tdL = tdl(L('上次', 'Last run'));
     var state = s.lastState === 'running' ? ['working', L('进行中', 'Running')] : s.lastState === 'failed' ? ['failed', L('失败', 'Failed')] : s.lastState === 'ok' ? ['idle', L('完成', 'Done')] : ['idle', L('还没运行', 'Not yet')];
@@ -1249,8 +1249,8 @@ function renderLark(body) {
   var fId = input('larkAppId', 'cli_...'); fId.value = st.appId || '';
   var fSecret = input('larkAppSecret', st.appId ? L('已保存，留空则不改', 'Saved; leave empty to keep') : ''); fSecret.type = 'password';
   var fMember = document.createElement('select'); fMember.style.width = '100%';
-  (liveMembers || st.members || []).forEach(function (m) { var o = document.createElement('option'); o.value = m.id; o.textContent = m.name || m.id; fMember.appendChild(o); });
-  fMember.value = st.member || ((liveMembers && liveMembers[0]) || {}).id || '';
+  (liveAgents || st.agents || []).forEach(function (m) { var o = document.createElement('option'); o.value = m.id; o.textContent = m.name || m.id; fMember.appendChild(o); });
+  fMember.value = st.agent || ((liveAgents && liveAgents[0]) || {}).id || '';
   var fOn = h('label', 'switch'); var fOnInput = document.createElement('input'); fOnInput.type = 'checkbox'; fOnInput.checked = !!st.enabled; fOn.appendChild(fOnInput);
   form.appendChild(labelled(L('App ID', 'App ID'), fId));
   form.appendChild(labelled(L('App Secret', 'App Secret'), fSecret));

@@ -38,7 +38,7 @@
          acp-notify
          acp-not-installed?
          current-engine-cache-file
-         remember-engine!
+         reagent-engine!
          remember-launch-environment!
          adopt-launch-environment!
          engine-executable)
@@ -65,7 +65,7 @@
 ;; goes through cmd.exe.
 (define (windows?) (eq? (system-type) 'windows))
 
-;; An engine started by a member's engine inherits a stripped PATH: the
+;; An engine started by a agent's engine inherits a stripped PATH: the
 ;; MCP server Troupe exposes is launched by Doubao's helper, which finds
 ;; no `doubao` on its own PATH. The app records every engine path it
 ;; resolves, and a lookup that finds nothing on PATH falls back to it.
@@ -83,7 +83,7 @@
 ;; JSON objects are written with symbol keys; the engine name is the key.
 (define (cache-key name) (string->symbol name))
 
-(define (remember-engine! name exe)
+(define (reagent-engine! name exe)
   (with-handlers ([exn:fail? void])
     (define f (current-engine-cache-file))
     (make-directory* (path-only f))
@@ -176,7 +176,7 @@
     (raise (exn:fail (format "engine ~a not found on this machine" (car cmd))
                      (current-continuation-marks))))
   (unless (regexp-match? #rx"[/\\]" (car cmd))
-    (remember-engine! (car cmd) exe)
+    (reagent-engine! (car cmd) exe)
     (remember-launch-environment!))
   (define-values (p o i pid)
     (with-handlers ([exn:fail? (lambda (e)

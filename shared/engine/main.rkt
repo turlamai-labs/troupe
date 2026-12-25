@@ -12,7 +12,7 @@
          keel/operation
          racket/string
          (prefix-in core: "../../troupe/core/version.rkt")
-         (prefix-in members: "../../troupe/core/members.rkt")
+         (prefix-in agents: "../../troupe/core/agents.rkt")
          (only-in "../../troupe/core/chat.rkt" chat-turn! chat-cancel! chat-answer!)
          (only-in "../../troupe/core/connectors.rkt" load-connectors save-connectors! connector-value)
          (only-in "../../troupe/core/artifacts.rkt" artifacts artifact-read)
@@ -28,41 +28,41 @@
 (provide api
          troupe-app-id
          app-version
-         troupe-members
+         troupe-agents
          apply-shell-appearance
          set-shell-appearance-setter!)
 
 (define troupe-app-id "io.glaze.Troupe")
 (define app-version core:app-version)
 
-;; The members the shell shows; archived ones stay in the file only.
-(define (troupe-members)
-  (map members:member->app-value (members:active-members (members-now))))
+;; The agents the shell shows; archived ones stay in the file only.
+(define (troupe-agents)
+  (map agents:agent->app-value (agents:active-agents (agents-now))))
 
-;; The engine a member thinks with; unknown ids fall back to the first member.
-(define (member-engine-id id)
-  (define all (members-now))
-  (define m (or (for/first ([m (in-list all)] #:when (equal? (members:member-id m) id)) m)
+;; The engine a agent thinks with; unknown ids fall back to the first agent.
+(define (agent-engine-id id)
+  (define all (agents-now))
+  (define m (or (for/first ([m (in-list all)] #:when (equal? (agents:agent-id m) id)) m)
                 (car all)))
-  (members:member-engine m))
+  (agents:agent-engine m))
 
-;; The member's standing text, or empty for an unknown member.
-(define (member-instructions id)
-  (define all (members-now))
-  (define m (for/first ([m (in-list all)] #:when (equal? (members:member-id m) id)) m))
-  (if m (members:member-instructions m) ""))
+;; The agent's standing text, or empty for an unknown agent.
+(define (agent-instructions id)
+  (define all (agents-now))
+  (define m (for/first ([m (in-list all)] #:when (equal? (agents:agent-id m) id)) m))
+  (if m (agents:agent-instructions m) ""))
 
 ;; ---------- notifications -----------------------------------------------------
 ;; A question from an engine is the one thing worth a desktop
 ;; notification. The owner can turn it off, and quiet hours (23:00 to
 ;; 08:00 local) hold it back; the question still waits in the app.
-(define (notify-owner! member-id title)
+(define (notify-owner! agent-id title)
   (when (settings:setting-ref "notify.device" #t)
     (define h (date-hour (seconds->date (current-seconds))))
     (unless (and (settings:setting-ref "notify.quiet" #f) (or (>= h 23) (< h 8)))
-      (define m (for/first ([m (in-list (members-now))] #:when (equal? (members:member-id m) member-id)) m))
+      (define m (for/first ([m (in-list (agents-now))] #:when (equal? (agents:agent-id m) agent-id)) m))
       (with-handlers ([exn:fail? void])
-        (sys:notify! (format "Troupe · ~a" (if m (members:member-name m) member-id))
+        (sys:notify! (format "Troupe · ~a" (if m (agents:agent-name m) agent-id))
                      (if (and (string? title) (> (string-length title) 0)) title "The agent waits for you"))))))
 
 ;; ---------- schedules ------------------------------------------------------
@@ -70,8 +70,8 @@
 ;; conversation of its own through the same chat path the page uses;
 ;; the reply lands in the history and the sidebar picks it up.
 (define schedule-run!
-  (make-parameter (lambda (member conversation prompt)
-                    (chat-turn! (member-engine-id member) conversation prompt void #f #f (member-instructions member)))))
+  (make-parameter (lambda (agent conversation prompt)
+                    (chat-turn! (agent-engine-id agent) conversation prompt void #f #f (agent-instructions agent)))))
 (define schedules-box (start-scheduler! (lambda (m c p) ((schedule-run!) m c p))))
 
 ;; ---------- Lark channel ------------------------------------------------
@@ -90,7 +90,7 @@
 
 (define (apply-shell-appearance mode)
   (define normalized
-    (cond [(member mode '("system" "light" "dark")) mode]
+    (cond [(ormap (lambda (m) (equal? m mode)) '("system" "light" "dark")) mode]
           [else #f]))
   (if normalized
       (begin ((shell-appearance-setter) normalized)
@@ -109,9 +109,9 @@
    (app-meta)
    (hasheq 'name "Troupe" 'version app-version)]
 
-  [(POST "api/members" #:returns GValue)
-   (members)
-   (hasheq 'ok #t 'members (troupe-members))]
+  [(POST "api/agents" #:returns GValue)
+   (agents)
+   (hasheq 'ok #t 'agents (troupe-agents))]
 
   ;; What the engine page shows: whether each engine can start here and
   ;; the version it reports.
@@ -128,20 +128,20 @@
    (connectors-save [connectors GValue])
    (hasheq 'ok #t 'connectors (map connector-value (save-connectors! (body-list connectors 'connectors "connectors"))))]
 
-  ;; One member at a time: create, change settings, archive. These call
+  ;; One agent at a time: create, change settings, archive. These call
   ;; the same operations the CLI and the MCP server call, so two surfaces
-  ;; editing different members never overwrite each other.
-  [(POST "api/members/create" #:returns GValue)
-   (members-create [fields GValue])
-   (member-result (call-operation troupe-operations "members.create" (body-map fields)))]
+  ;; editing different agents never overwrite each other.
+  [(POST "api/agents/create" #:returns GValue)
+   (agents-create [fields GValue])
+   (agent-result (call-operation troupe-operations "agents.create" (body-map fields)))]
 
-  [(POST "api/members/update" #:returns GValue)
-   (members-update [fields GValue])
-   (member-result (call-operation troupe-operations "members.update" (body-map fields)))]
+  [(POST "api/agents/update" #:returns GValue)
+   (agents-update [fields GValue])
+   (agent-result (call-operation troupe-operations "agents.update" (body-map fields)))]
 
-  [(POST "api/members/archive" #:returns GValue)
-   (members-archive [id GString])
-   (member-result (call-operation troupe-operations "members.archive" (hash "id" id)))]
+  [(POST "api/agents/archive" #:returns GValue)
+   (agents-archive [id GString])
+   (agent-result (call-operation troupe-operations "agents.archive" (hash "id" id)))]
 
   [(POST "api/app/set-appearance" #:returns GValue)
    (app-set-appearance [mode GString "system"])
@@ -165,10 +165,10 @@
    (event-stream-response
     (lambda (send)
       (with-handlers ([exn:fail? (lambda (e) (send 'error (hasheq 'message (exn-message e))))])
-        (define result (chat-turn! (member-engine-id agent) conversation text
+        (define result (chat-turn! (agent-engine-id agent) conversation text
                                    (lambda (piece) (send 'chunk (hasheq 'text piece)))
                                    (lambda (question) (notify-owner! agent (hash-ref question 'title "")) (send 'question question))
-                                   (lambda (tool) (send 'tool tool)) (member-instructions agent)))
+                                   (lambda (tool) (send 'tool tool)) (agent-instructions agent)))
         (send 'done (hasheq 'stopReason (hash-ref result 'stopReason "end_turn"))))))]
 
   [(POST "api/chat/cancel" #:returns GValue)
@@ -180,13 +180,13 @@
    (hasheq 'ok #t 'answered (and (chat-answer! conversation optionId) #t))]
 
   ;; Every stored conversation for the sidebar, newest first. Each one
-  ;; carries the member that owns it: the member whose engine answered.
+  ;; carries the agent that owns it: the agent whose engine answered.
   [(POST "api/conversations" #:returns GValue)
    (conversations)
    (hasheq 'ok #t
            'conversations (for/list ([e (in-list (history-entries))])
                             (define s (history-summary (car e)))
-                            (define owner (for/or ([m (in-list (troupe-members))]
+                            (define owner (for/or ([m (in-list (troupe-agents))]
                                                    #:when (equal? (hash-ref m "engine") (hash-ref s 'engine)))
                                             (hash-ref m "id")))
                             (hash-set* s 'at (cdr e) 'agent (or owner "assistant"))))]
@@ -246,19 +246,19 @@
    (hasheq 'ok #t 'settings (settings:settings-value))]
 
   ;; The Lark channel: whether the long connection is up, who is bound
-  ;; as the owner and which member answers. The secret is never returned.
+  ;; as the owner and which agent answers. The secret is never returned.
   [(POST "api/lark" #:returns GValue)
    (lark)
    (hasheq 'ok #t 'lark (lark-status))]
 
   [(POST "api/lark/save" #:returns GValue)
-   (lark-save [appId GString] [appSecret GString] [member GString] [enabled GBool])
+   (lark-save [appId GString] [appSecret GString] [agent GString] [enabled GBool])
    ;; An empty secret keeps the stored one, so the page can show the
    ;; form without the secret.
    (define secret (if (string=? (string-trim appSecret) "")
                       (settings:setting-ref "lark.appSecret" "")
                       appSecret))
-   (lark-configure! appId secret member enabled)
+   (lark-configure! appId secret agent enabled)
    (hasheq 'ok #t 'lark (lark-status))]
 
   [(POST "api/lark/unbind" #:returns GValue)
@@ -273,15 +273,15 @@
         (values (if (symbol? k) (symbol->string k) k) value))
       (hash)))
 
-;; A member operation's result for the page: the member and the roster
+;; A agent operation's result for the page: the agent and the roster
 ;; it now shows, or the error code and message.
-(define (member-result result)
+(define (agent-result result)
   (if (call-result-ok? result)
-      (hasheq 'ok #t 'member (call-result-value result) 'members (troupe-members))
+      (hasheq 'ok #t 'agent (call-result-value result) 'agents (troupe-agents))
       (hasheq 'ok #f
               'error (app-error-code (call-result-value result))
               'message (app-error-message (call-result-value result))
-              'members (troupe-members))))
+              'agents (troupe-agents))))
 
 ;; The page posts {key: [...]}; GValue may hand the object over with
 ;; symbol or string keys, so both spellings are accepted. A bare list is

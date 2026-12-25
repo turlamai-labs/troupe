@@ -1,6 +1,6 @@
 #lang racket/base
 
-;; Scheduled turns: at a local time, on given weekdays, a member gets one
+;; Scheduled turns: at a local time, on given weekdays, a agent gets one
 ;; turn with a fixed prompt in a conversation of its own. The schedule
 ;; list is one JSON file; the runner is a thread that checks every half
 ;; minute. The run itself is injected, so the due logic is tested without
@@ -23,7 +23,7 @@
          schedule-today
          start-scheduler!)
 
-(struct schedule (id member every days at prompt last last-state) #:transparent)
+(struct schedule (id agent every days at prompt last last-state) #:transparent)
 
 (define current-schedules-file
   (make-parameter (build-path (find-system-path 'pref-dir) "Troupe" "schedules.json")))
@@ -31,7 +31,7 @@
 ;; The wire value: string keys, JSON-shaped.
 (define (schedule-value s)
   (hash "id" (schedule-id s)
-        "member" (schedule-member s)
+        "agent" (schedule-agent s)
         "every" (schedule-every s)
         "days" (schedule-days s)
         "at" (schedule-at s)
@@ -51,7 +51,7 @@
   (define (str key [default ""]) (define v (get r key)) (if (string? v) v default))
   (define days (let ([v (get r "days" '())]) (if (list? v) (filter exact-nonnegative-integer? v) '())))
   (schedule (str "id" "schedule")
-            (str "member" "assistant")
+            (str "agent" "assistant")
             (if (equal? (str "every" "daily") "weekly") "weekly" "daily")
             days
             (str "at" "09:00")
@@ -75,7 +75,7 @@
     (lambda ()
       (display (jsexpr->string
                 (map (lambda (s) (hasheq 'id (schedule-id s)
-                                        'member (schedule-member s)
+                                        'agent (schedule-agent s)
                                         'every (schedule-every s)
                                         'days (schedule-days s)
                                         'at (schedule-at s)
@@ -123,7 +123,7 @@
           (date-year d) (~r (date-month d) #:min-width 2 #:pad-string "0")
           (~r (date-day d) #:min-width 2 #:pad-string "0")))
 
-;; Starts the runner thread. run receives (member conversation prompt)
+;; Starts the runner thread. run receives (agent conversation prompt)
 ;; and is called in its own thread; the schedule's last and lastState
 ;; are stored before the run starts so a restart does not run it twice.
 (define (start-scheduler! run [store #f])
@@ -144,7 +144,7 @@
             (lambda ()
               (define ok?
                 (with-handlers ([exn:fail? (lambda (_) #f)])
-                  (run (schedule-member s) (schedule-conversation s now) (schedule-prompt s))
+                  (run (schedule-agent s) (schedule-conversation s now) (schedule-prompt s))
                   #t))
               (set-box! schedules-box
                         (map (lambda (x) (if (equal? (schedule-id x) (schedule-id s))

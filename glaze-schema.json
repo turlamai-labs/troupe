@@ -13,7 +13,31 @@
     },
     {
       "method": "POST",
-      "path": "/api/members"
+      "path": "/api/agents"
+    },
+    {
+      "method": "POST",
+      "path": "/api/engines"
+    },
+    {
+      "method": "POST",
+      "path": "/api/connectors"
+    },
+    {
+      "method": "POST",
+      "path": "/api/connectors/save"
+    },
+    {
+      "method": "POST",
+      "path": "/api/agents/create"
+    },
+    {
+      "method": "POST",
+      "path": "/api/agents/update"
+    },
+    {
+      "method": "POST",
+      "path": "/api/agents/archive"
     },
     {
       "method": "POST",
@@ -22,10 +46,134 @@
     {
       "method": "POST",
       "path": "/api/app/update-check"
+    },
+    {
+      "method": "POST",
+      "path": "/api/chat"
+    },
+    {
+      "method": "POST",
+      "path": "/api/chat/cancel"
+    },
+    {
+      "method": "POST",
+      "path": "/api/chat/answer"
+    },
+    {
+      "method": "POST",
+      "path": "/api/conversations"
+    },
+    {
+      "method": "POST",
+      "path": "/api/history"
+    },
+    {
+      "method": "POST",
+      "path": "/api/conversations/rename"
+    },
+    {
+      "method": "POST",
+      "path": "/api/conversations/delete"
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps"
+    },
+    {
+      "method": "POST",
+      "path": "/api/apps/file"
+    },
+    {
+      "method": "POST",
+      "path": "/api/schedules"
+    },
+    {
+      "method": "POST",
+      "path": "/api/schedules/save"
+    },
+    {
+      "method": "POST",
+      "path": "/api/settings"
+    },
+    {
+      "method": "POST",
+      "path": "/api/settings/save"
+    },
+    {
+      "method": "POST",
+      "path": "/api/lark"
+    },
+    {
+      "method": "POST",
+      "path": "/api/lark/save"
+    },
+    {
+      "method": "POST",
+      "path": "/api/lark/unbind"
     }
   ],
   "schema": {
     "commands": [
+      {
+        "errors": [],
+        "name": "agents",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "agentsArchive",
+        "parameters": [
+          {
+            "name": "id",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "agentsCreate",
+        "parameters": [
+          {
+            "name": "fields",
+            "type": {
+              "kind": "scalar",
+              "name": "Value"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "agentsUpdate",
+        "parameters": [
+          {
+            "name": "fields",
+            "type": {
+              "kind": "scalar",
+              "name": "Value"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
       {
         "errors": [],
         "name": "appMeta",
@@ -63,6 +211,196 @@
       },
       {
         "errors": [],
+        "name": "apps",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "appsFile",
+        "parameters": [
+          {
+            "name": "conversation",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "chat",
+        "parameters": [
+          {
+            "name": "agent",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "conversation",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "text",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "chatAnswer",
+        "parameters": [
+          {
+            "name": "conversation",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "optionId",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "chatCancel",
+        "parameters": [
+          {
+            "name": "conversation",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "connectors",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "connectorsSave",
+        "parameters": [
+          {
+            "name": "connectors",
+            "type": {
+              "kind": "scalar",
+              "name": "Value"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "conversations",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "conversationsDelete",
+        "parameters": [
+          {
+            "name": "conversation",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "conversationsRename",
+        "parameters": [
+          {
+            "name": "conversation",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "title",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "engines",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
         "name": "health",
         "parameters": [],
         "result": {
@@ -72,8 +410,131 @@
       },
       {
         "errors": [],
-        "name": "members",
+        "name": "history",
+        "parameters": [
+          {
+            "name": "conversation",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "lark",
         "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "larkSave",
+        "parameters": [
+          {
+            "name": "appId",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "appSecret",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "agent",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "enabled",
+            "type": {
+              "kind": "scalar",
+              "name": "Bool"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "larkUnbind",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "schedules",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "schedulesSave",
+        "parameters": [
+          {
+            "name": "schedules",
+            "type": {
+              "kind": "scalar",
+              "name": "Value"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "settings",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "settingsSave",
+        "parameters": [
+          {
+            "name": "key",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "value",
+            "type": {
+              "kind": "scalar",
+              "name": "Value"
+            }
+          }
+        ],
         "result": {
           "kind": "scalar",
           "name": "Value"

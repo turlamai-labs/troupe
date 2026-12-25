@@ -1,6 +1,6 @@
 #lang racket/base
 
-;; The Lark (Feishu) channel: the owner's members answer in the chat
+;; The Lark (Feishu) channel: the owner's agents answer in the chat
 ;; tool they already use. One outbound WebSocket long connection carries
 ;; the events, so no public address or callback is needed; replies go
 ;; out over the REST API. The wire format of the long connection is
@@ -8,7 +8,7 @@
 ;; covers the fields those frames use.
 ;;
 ;;   troupe-core/lark.rkt     this file: codec, event parsing, the loop
-;;   settings.json            lark.appId / lark.appSecret / lark.member /
+;;   settings.json            lark.appId / lark.appSecret / lark.agent /
 ;;                            lark.owner (the open_id bound on first contact)
 ;;
 ;; Who may talk: the first person to write to the bot in a private chat
@@ -24,7 +24,7 @@
          racket/port
          racket/string
          (only-in "history.rkt" history-rename! history-title current-history-dir)
-         (only-in "members.rkt" member-id member-engine member-instructions member-name load-members default-members)
+         (only-in "agents.rkt" agent-id agent-engine agent-instructions agent-name load-agents default-agents)
          (only-in "settings.rkt" setting-ref setting-set!)
          (only-in "chat.rkt" chat-turn! chat-answer!)
          "net.rkt")
@@ -39,21 +39,21 @@
          lark-unbind!
          lark-configure!
          lark-handle!
-         lark-members
+         lark-agents
          current-lark-host
          current-lark-turn
          current-lark-reply)
 
-;; The turn runner: (member-id conversation text on-question) -> a hash
+;; The turn runner: (agent-id conversation text on-question) -> a hash
 ;; with the reply under 'text. The desktop uses the default built on
 ;; chat-turn!; tests install their own.
-(define (lark-default-turn member-id conversation text on-question)
-  (define all (or (load-members) (default-members)))
-  (define m (or (for/first ([m (in-list all)] #:when (equal? (member-id m) member-id)) m) (first all)))
+(define (lark-default-turn agent-id conversation text on-question)
+  (define all (or (load-agents) (default-agents)))
+  (define m (or (for/first ([m (in-list all)] #:when (equal? (agent-id m) agent-id)) m) (first all)))
   (define reply "")
-  (define result (chat-turn! (member-engine m) conversation text
+  (define result (chat-turn! (agent-engine m) conversation text
                              (lambda (piece) (set! reply (string-append reply piece)))
-                             on-question #f (member-instructions m)))
+                             on-question #f (agent-instructions m)))
   (hash 'text reply 'stopReason (hash-ref result 'stopReason "")))
 
 (define current-lark-turn (make-parameter lark-default-turn))
@@ -236,12 +236,12 @@
 (define lark-seen (make-hash))         ; event-id -> #t, bounded
 (define lark-seen-order (box '()))
 
-(define (lark-members) (map (lambda (m) (hash 'id (member-id m) 'name (member-name m))) (or (load-members) (default-members))))
+(define (lark-agents) (map (lambda (m) (hash 'id (agent-id m) 'name (agent-name m))) (or (load-agents) (default-agents))))
 
-(define (lark-member)
-  (define all (or (load-members) (default-members)))
-  (define wanted (setting-ref "lark.member" #f))
-  (or (for/first ([m (in-list all)] #:when (equal? (member-id m) wanted)) m) (first all)))
+(define (lark-agent)
+  (define all (or (load-agents) (default-agents)))
+  (define wanted (setting-ref "lark.agent" #f))
+  (or (for/first ([m (in-list all)] #:when (equal? (agent-id m) wanted)) m) (first all)))
 
 (define (lark-set-state! state [message ""])
   (set-box! lark-state-box (hash 'state state 'message message)))
@@ -252,17 +252,17 @@
         'message (hash-ref s 'message)
         'enabled (and (setting-ref "lark.enabled" #f) #t)
         'appId (setting-ref "lark.appId" "")
-        'member (member-id (lark-member))
+        'agent (agent-id (lark-agent))
         'owner (setting-ref "lark.owner" "")
         'botName (setting-ref "lark.botName" "")
-        'members (lark-members)))
+        'agents (lark-agents)))
 
 ;; Stores what the Channels page edits and brings the channel to the
 ;; state it asks for: on with credentials, off otherwise.
-(define (lark-configure! app-id app-secret member-id enabled)
+(define (lark-configure! app-id app-secret agent-id enabled)
   (setting-set! "lark.appId" (string-trim app-id))
   (setting-set! "lark.appSecret" (string-trim app-secret))
-  (when (non-empty-string? member-id) (setting-set! "lark.member" member-id))
+  (when (non-empty-string? agent-id) (setting-set! "lark.agent" agent-id))
   (setting-set! "lark.enabled" (and enabled #t))
   (lark-reload!))
 
@@ -467,8 +467,8 @@
      (unless (history-title conversation)
        (make-directory* (build-path (current-history-dir) conversation))
        (history-rename! conversation (if (equal? (hash-ref inbound 'chat-type "") "group") "飞书群" "飞书")))
-     (define m (lark-member))
-     (unless m (error 'lark "no member to answer"))
+     (define m (lark-agent))
+     (unless m (error 'lark "no agent to answer"))
      (define th
        (thread (lambda ()
                  (define reply "")
@@ -476,7 +476,7 @@
                    (with-handlers ([exn:fail? (lambda (e) (lark-reply! (hash-ref inbound 'message-id "")
                                                                       (string-append "出错了：" (exn-message e)))
                                                       (hash 'stopReason "error"))])
-                     ((current-lark-turn) (member-id m) conversation text
+                     ((current-lark-turn) (agent-id m) conversation text
                       (lambda (question)
                         (hash-set! lark-pending conversation question)
                         (lark-reply! (hash-ref inbound 'message-id "")

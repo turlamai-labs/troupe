@@ -68,7 +68,7 @@
   (check-equal? (hash-ref (list-ref (history-load "c2") 3) 'status) "completed")
   (check-equal? (types "c3") '("user" "agent" "user" "agent"))
 
-  ;; The member's standing text goes in front of the first prompt of a
+  ;; The agent's standing text goes in front of the first prompt of a
   ;; conversation only, and is recorded once in the history.
   (chat-turn! "doubao" "c4" "first" void #f #f "Be brief.")
   (chat-turn! "doubao" "c4" "second" void #f #f "Be brief.")

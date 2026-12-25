@@ -26,7 +26,7 @@
 - 操作表：`troupe/core/ops.rkt`。每条用例是一条记录（名字、输入结构、输出结构、所需权限、处理函数）。CLI、MCP、HTTP 路由、界面都只是它的适配层。
 - 权限：读文件、改文件、运行命令的权限由引擎自己的设置管（Claude Code、Codex 等各自有权限配置），Troupe 不再给每个智能体加一层开关。发消息、发布这类做了就收不回来的动作，Troupe 在执行前让用户确认。
 - 持久化：Core 持有数据目录和 SQLite 文件；桌面应用、服务、CLI 共用同一份，用本地租约处理同时写入。
-- 渠道：`troupe/core/lark.rkt` 是 Core 里唯一主动出网的部分——飞书长连接（出站 WebSocket，protobuf 帧）收事件，REST 回消息。它只调用对话（`chat-turn!`）和成员，不认识界面；`troupe/core/net.rkt` 是它用的最小 HTTPS 与 WebSocket 客户端，协议编解码单独可测。
+- 渠道：`troupe/core/lark.rkt` 是 Core 里唯一主动出网的部分——飞书长连接（出站 WebSocket，protobuf 帧）收事件，REST 回消息。它只调用对话（`chat-turn!`）和智能体，不认识界面；`troupe/core/net.rkt` 是它用的最小 HTTPS 与 WebSocket 客户端，协议编解码单独可测。
 
 ## 桌面壳（Glaze）
 

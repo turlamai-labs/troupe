@@ -15,7 +15,7 @@
 
 ;; Read-only by default: the owner has not granted ZCode edits. A
 ;; headless process has no channel for permission questions, so it may
-;; only run in a mode the owner chose for the member.
+;; only run in a mode the owner chose for the agent.
 (define zcode-mode (make-parameter "plan"))
 
 ;; The CLI bundled with the desktop app; ZCODE_CLI points at another copy.

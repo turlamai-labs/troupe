@@ -1,6 +1,6 @@
 #lang racket/base
 
-;; One turn of a conversation: the member's engine runs it over ACP and
+;; One turn of a conversation: the agent's engine runs it over ACP and
 ;; the text streams back as it arrives. The engine process and its
 ;; session are kept per (engine, conversation), so the engine remembers
 ;; what was said earlier in the same conversation.
@@ -25,8 +25,8 @@
          "../engines/zcode.rkt")
 
 ;; Troupe's own MCP server (app/mcp.rkt), offered to every ACP session
-;; next to the owner's connectors. Through it a member can read the
-;; roster and hand a question to another member inside its turn. #f
+;; next to the owner's connectors. Through it a agent can read the
+;; roster and hand a question to another agent inside its turn. #f
 ;; turns it off; tests do that so they never start the server.
 (define (default-troupe-mcp)
   ;; The console binary next to the running one: Racket.exe (the GUI
@@ -172,7 +172,7 @@
 ;; as it arrives; on-question receives a permission question the engine
 ;; asks meanwhile (answered with chat-answer!, refused when no handler
 ;; is given). The result is the engine's final value (stopReason).
-;; instructions is the member's standing text (role and rules); it goes
+;; instructions is the agent's standing text (role and rules); it goes
 ;; in front of the first prompt of a conversation and is recorded once in
 ;; the history, so the owner sees what the engine was told.
 (define (chat-turn! engine-id conversation text on-chunk [on-question #f] [on-tool #f] [instructions ""])

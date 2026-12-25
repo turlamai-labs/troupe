@@ -1,16 +1,16 @@
 #lang racket/base
 
 ;; The Troupe MCP server: the operation table as tools an engine can call
-;; from inside a conversation. The main use is delegation. A member asks
-;; another member a question through `chat` and gets the reply in the same
-;; turn, so work moves between members without the owner relaying it.
+;; from inside a conversation. The main use is delegation. A agent asks
+;; another agent a question through `chat` and gets the reply in the same
+;; turn, so work moves between agents without the owner relaying it.
 ;;
 ;;   racket app/mcp.rkt <        run by the engine over stdio
 ;;
 ;; It is the same table the CLI and the shell use; this file only adapts
 ;; it to MCP (mcp-stdio). Depth: a session started by `chat` runs with
 ;; TROUPE_DELEGATION_DEPTH one higher, so the shell stops offering this
-;; server to a member that was itself called by a member.
+;; server to a agent that was itself called by a agent.
 
 (require json
          racket/file
@@ -30,18 +30,18 @@
          troupe-tool-name)
 
 ;; Only a session the owner started gets the delegating tool (chat.send).
-;; A member that was itself called by a member works alone: the nested
+;; A agent that was itself called by a agent works alone: the nested
 ;; engine then starts without its own server, which keeps the inner
 ;; turn fast. The blocking chat stays with the CLI: an engine's tool
 ;; call has a timeout a full nested turn can exceed.
 (define max-depth 1)
 
-;; Tool names stay within [A-Za-z0-9_-]: members.create becomes members_create.
+;; Tool names stay within [A-Za-z0-9_-]: agents.create becomes members_create.
 (define (op-name operation)
   (keel:schema-command-name (keel:operation-command operation)))
 
-;; Tool names are prefixed and stay within [A-Za-z0-9_]: members.create
-;; becomes troupe_members_create, so an engine never confuses them with
+;; Tool names are prefixed and stay within [A-Za-z0-9_]: agents.create
+;; becomes troupe_agents_create, so an engine never confuses them with
 ;; its own tools or another server's.
 (define (troupe-tool-name operation-name)
   (string-append "troupe_" (string-replace operation-name "." "_")))

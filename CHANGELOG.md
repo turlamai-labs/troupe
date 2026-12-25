@@ -7,7 +7,7 @@ root `VERSION` file and `troupe/core/version.rkt` always hold the same value.
 
 Project skeleton: the design contract and interactive prototype for the
 core screens, the Racket Core with its operation table (`status`,
-`members.list`, `members.get`), the `troupe-cli` adapter, the Glaze desktop
+`agents.list`, `agents.get`), the `troupe-cli` adapter, the Glaze desktop
 shell over the shared web UI, and the signed release pipeline.
 
 Mobile decision: the phone is a client only (no Racket on the phone), it
@@ -36,6 +36,14 @@ Agents no longer carry per-agent capability switches: file and command
 permissions follow the engine's own settings, and Troupe asks the owner
 before an action that cannot be taken back.
 
+One word in the Core as well: 	roupe/core/agents.rkt, the gent record,
+gents.list / gents.get / gents.create / gents.update /
+gents.archive, POST api/agents, 	roupe_agents_* tools and
+	roupe-cli agents.list (they were member, members.*). A roster stored
+before the rename (members.json) is read once; the next save writes
+gents.json. Agents are created, changed and archived one at a time;
+an archived agent keeps its conversations and can be restored.
+
 The separate Needs you screen is gone. A question or a confirmation is
 answered in the conversation, and the agent's row in the sidebar shows how
 many of its conversations wait for the owner.
@@ -48,11 +56,11 @@ Core: the built-in agent's id is now `assistant` (was `stagehand`).
 Engines: Gemini CLI is out. It stopped serving individual accounts on 2026-06-18 and sends them to Antigravity CLI, so the first version covers Claude Code, Codex, Antigravity CLI, ZCode and Doubao CLI.
 
 Chat: the first real turn. Inside the desktop shell, a message goes to the
-Core (`troupe/core/chat.rkt`), which runs the member's engine over ACP and
+Core (`troupe/core/chat.rkt`), which runs the agent's engine over ACP and
 streams the reply back to the page (`POST /api/chat`, server-sent events
 `chunk` / `done` / `error`; `POST /api/chat/cancel` stops a turn). The
 engine process and session stay alive per conversation. The Assistant
-member now runs on Doubao CLI, the engine verified on this machine; the
+agent now runs on Doubao CLI, the engine verified on this machine; the
 other engines are listed in `troupe/engines/registry.rkt` with their
 launch command marked unverified until `scripts/acp-smoke.rkt` passes. The
 file:// preview without the shell keeps the fixture turn.

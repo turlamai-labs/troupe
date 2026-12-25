@@ -46,7 +46,7 @@
 (define names (tool-names replies))
 (check-false (member "troupe_chat" names) "the blocking chat stays with the CLI")
 (check-not-false (member "troupe_chat_send" names))
-(check-not-false (member "troupe_members_list" names))
+(check-not-false (member "troupe_agents_list" names))
 (check-not-false (member "troupe_status" names))
 
 ;; A call through the table: status is a Reply-free record with the version.
@@ -66,7 +66,7 @@
 
 ;; A business error from an operation comes back as a tool error with the code.
 (define missing (exchange (string-append init ready
-                                         (call-msg "troupe_members_get" (hasheq 'id "nobody")))))
+                                         (call-msg "troupe_agents_get" (hasheq 'id "nobody")))))
 (define result (hash-ref (second missing) 'result))
 (check-true (hash-ref result 'isError))
 (define payload (with-input-from-string (hash-ref (first (hash-ref result 'content)) 'text) read-json))

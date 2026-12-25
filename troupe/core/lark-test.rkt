@@ -48,7 +48,7 @@
   (check-equal? (hash-ref inbound 'chat) "oc_1")
   (check-equal? (hash-ref inbound 'text) "hi there")
   (check-equal? (hash-ref inbound 'mentions) '("ou_bot"))
-  (check-false (lark-event-inbound (event message-event "im.chat.member.bot.added_v1")))
+  (check-false (lark-event-inbound (event message-event "im.chat.agent.bot.added_v1")))
   (check-false (lark-event-inbound #"garbage"))
 
   ;; Text and post messages read as text; a picture cannot be read here.
@@ -72,18 +72,18 @@
                 '(answer ""))
 
   ;; The whole path for one private message: the sender becomes the owner,
-  ;; the member's turn runs and its reply goes back to the message.
+  ;; the agent's turn runs and its reply goes back to the message.
   (define replies '())
   (define turns '())
   (parameterize ([current-lark-reply (lambda (id text) (set! replies (cons (list id text) replies)))]
-                  [current-lark-turn (lambda (member-id conversation text on-question)
-                                       (set! turns (cons (list member-id conversation text) turns))
+                  [current-lark-turn (lambda (agent-id conversation text on-question)
+                                       (set! turns (cons (list agent-id conversation text) turns))
                                        (hash 'text (string-append "pong: " text)))])
     (lark-handle! inbound)
     (let wait ([n 0])
       (when (and (< n 50) (null? replies)) (sleep 0.1) (wait (add1 n))))
     (check-equal? (setting-ref "lark.owner" #f) "ou_sender")
-    (check-equal? turns (list (list (hash-ref (car (lark-members)) 'id) "lark-oc_1" "hi there")))
+    (check-equal? turns (list (list (hash-ref (car (lark-agents)) 'id) "lark-oc_1" "hi there")))
     (check-equal? replies (list (list "om_1" "pong: hi there")))
     ;; Someone else writes privately: refused, no turn.
     (define other (hash-set* inbound 'sender "ou_other" 'message-id "om_2"))
