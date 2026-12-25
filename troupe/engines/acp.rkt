@@ -74,8 +74,8 @@
   (with-handlers ([exn:fail? (lambda (_) (hash))])
     (define v (with-input-from-file (current-engine-cache-file) read-json))
     (if (hash? v)
-        (for/hash ([(k p) (in-hash v)] #:when (and (string? k) (string? p)))
-          (values (string->symbol k) p))
+        (for/hash ([(k p) (in-hash v)] #:when (and (or (symbol? k) (string? k)) (string? p)))
+          (values (if (symbol? k) k (string->symbol k)) p))
         (hash))))
 
 ;; JSON objects are written with symbol keys; the engine name is the key.
