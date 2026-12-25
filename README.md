@@ -44,17 +44,17 @@ the terminal:
 
 ## The ideas
 
-| | |
-|---|---|
-| **Agent** | A durable assistant: a name, a one-line description, instructions, an engine and a model. It owns its conversations and schedules. An archived agent leaves every list but keeps its conversations. |
-| **Engine** | The CLI that does the thinking: Doubao CLI, ZCode, Claude Code, Codex or Antigravity CLI, with the sign-in the CLI already has on your machine. The Engines page shows which are installed and logged in. An agent does not know which engine runs it. |
-| **Conversation** | A session with one agent and a working directory. Replies stream in, tool calls are shown as they happen, and the history is kept on disk. |
-| **Delegation** | An agent hands a turn to another agent through Troupe's own MCP server and reads the reply. An agent that was itself called by an agent does not get this tool, so a chain cannot loop. |
-| **Connector** | An MCP server (stdio command or HTTP URL) that is passed to every engine session that accepts one. |
-| **Application** | A set of files an agent built, with an entry page. Two ways in: register a directory the agent already wrote in a conversation, or give a one-line brief and the owning agent builds it. Any change to the files is a new version; an older version can be restored. The page opens in its own sandbox and cannot reach your Troupe sign-in or your conversations. |
-| **Schedule** | A repeating prompt that starts one turn for an agent at the set time. |
-| **Channel** | An outside app that talks to the agents: Lark (Feishu) over one outbound long connection, or any MCP client. |
-| **`troupe-cli`** | The command line over the same operation table the app uses: `troupe-cli agents.list`, `troupe-cli chat`, `troupe-cli chat.send`. |
+     
+ --- --- 
+  **Agent**   A durable assistant: a name, a one-line description, instructions, an engine and a model. It owns its conversations and schedules. An archived agent leaves every list but keeps its conversations.  
+  **Engine**   The CLI that does the thinking: Doubao CLI, ZCode, Claude Code, Codex or Antigravity CLI, with the sign-in the CLI already has on your machine. The Engines page shows which are installed and logged in. An agent does not know which engine runs it.  
+  **Conversation**   A session with one agent and a working directory. Replies stream in, tool calls are shown as they happen, and the history is kept on disk.  
+  **Delegation**   An agent hands a turn to another agent through Troupe's own MCP server and reads the reply. An agent that was itself called by an agent does not get this tool, so a chain cannot loop.  
+  **Connector**   An MCP server (stdio command or HTTP URL) that is passed to every engine session that accepts one.  
+  **Application**   A set of files an agent built, with an entry page. Two ways in: register a directory the agent already wrote in a conversation, or give a one-line brief and the owning agent builds it. Any change to the files is a new version; an older version can be restored. The page opens in its own sandbox and cannot reach your Troupe sign-in or your conversations.  
+  **Schedule**   A repeating prompt that starts one turn for an agent at the set time.  
+  **Channel**   An outside app that talks to the agents: Lark (Feishu) over one outbound long connection, or any MCP client.  
+  **`troupe-cli`**   The command line over the same operation table the app uses: `troupe-cli agents.list`, `troupe-cli chat`, `troupe-cli chat.send`.  
 
 ## How it fits together
 
@@ -126,7 +126,8 @@ What works today, end to end with Doubao CLI and ZCode:
   restored and the app archived; the page opens in a sandbox. Other files a
   conversation wrote are still listed and previewed.
 - **Schedules.** A repeating prompt runs for an agent at the set time while
-  the app is open.
+  the app is open. A schedule that targets an app has its owner
+  change the app on every run.
 - **Command line.** `troupe-cli` with JSON output: `status`, `agents.list`,
   `agents.get`, `agents.create`, `agents.update`, `agents.archive`, `chat`
   (one blocking turn), `chat.send` + `conversation.read` (a turn started in

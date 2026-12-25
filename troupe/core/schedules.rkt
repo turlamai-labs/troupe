@@ -23,7 +23,7 @@
          schedule-today
          start-scheduler!)
 
-(struct schedule (id agent every days at prompt last last-state) #:transparent)
+(struct schedule (id agent every days at prompt app last last-state) #:transparent)
 
 (define current-schedules-file
   (make-parameter (build-path (find-system-path 'pref-dir) "Troupe" "schedules.json")))
@@ -36,6 +36,7 @@
         "days" (schedule-days s)
         "at" (schedule-at s)
         "prompt" (schedule-prompt s)
+        "app" (schedule-app s)
         "last" (schedule-last s)
         "lastState" (schedule-last-state s)))
 
@@ -56,6 +57,7 @@
             days
             (str "at" "09:00")
             (str "prompt")
+            (str "app")
             (let ([v (get r "last" 0)]) (if (real? v) v 0))
             (str "lastState" "")))
 
@@ -80,6 +82,7 @@
                                         'days (schedule-days s)
                                         'at (schedule-at s)
                                         'prompt (schedule-prompt s)
+                                        'app (schedule-app s)
                                         'last (schedule-last s)
                                         'lastState (schedule-last-state s)))
                      schedules)))))
@@ -123,7 +126,9 @@
           (date-year d) (~r (date-month d) #:min-width 2 #:pad-string "0")
           (~r (date-day d) #:min-width 2 #:pad-string "0")))
 
-;; Starts the runner thread. run receives (agent conversation prompt)
+;; Starts the runner thread. run receives (agent conversation prompt schedule);
+;; a schedule that names an app has its owner change the app instead of
+;; running a conversation turn (the shell decides, from schedule-app).
 ;; and is called in its own thread; the schedule's last and lastState
 ;; are stored before the run starts so a restart does not run it twice.
 (define (start-scheduler! run [store #f])
@@ -144,7 +149,7 @@
             (lambda ()
               (define ok?
                 (with-handlers ([exn:fail? (lambda (_) #f)])
-                  (run (schedule-agent s) (schedule-conversation s now) (schedule-prompt s))
+                  (run (schedule-agent s) (schedule-conversation s now) (schedule-prompt s) s)
                   #t))
               (set-box! schedules-box
                         (map (lambda (x) (if (equal? (schedule-id x) (schedule-id s))

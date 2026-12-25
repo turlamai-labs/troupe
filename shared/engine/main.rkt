@@ -74,9 +74,15 @@
 ;; conversation of its own through the same chat path the page uses;
 ;; the reply lands in the history and the sidebar picks it up.
 (define schedule-run!
-  (make-parameter (lambda (agent conversation prompt)
-                    (chat-turn! (agent-engine-id agent) conversation prompt void #f #f (agent-instructions agent)))))
-(define schedules-box (start-scheduler! (lambda (m c p) ((schedule-run!) m c p))))
+  (make-parameter (lambda (agent conversation prompt s)
+                    (define a (and (non-empty-string? (schedule-app s)) (apps:find-app (schedule-app s))))
+                    (if a
+                        ;; A schedule that names an app: its owner changes the
+                        ;; app (a new version), the text is the change request.
+                        (apps:application-change! a prompt)
+                        (chat-turn! (agent-engine-id agent) conversation prompt void #f #f (agent-instructions agent))))))
+
+(define schedules-box (start-scheduler! (lambda (m c p s) ((schedule-run!) m c p s))))
 
 ;; ---------- Lark channel ------------------------------------------------
 ;; One long connection for the whole app, brought up from the stored

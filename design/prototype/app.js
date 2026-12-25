@@ -924,7 +924,7 @@ function renderSchedules() {
   });
 }
 $('addSchedule').addEventListener('click', function () {
-  if (live) { scheduleFormOpen = !scheduleFormOpen; renderSchedules(); if (scheduleFormOpen) $('schPrompt').focus(); return; }
+  if (live) { scheduleFormOpen = !scheduleFormOpen; if (liveArtifacts === null) loadApps(renderSchedules); else renderSchedules(); if (scheduleFormOpen) $('schPrompt').focus(); return; }
   setStatus(L('新建日程：原型里不创建', 'New schedule: not created in the prototype')); });
 // Schedules inside the shell (POST /api/schedules): the runner on the Core
 // side starts a turn at the given local time; the form adds one, a row's
@@ -951,6 +951,10 @@ function renderLiveSchedules(sb) {
     function tdl(label, node) { var td = document.createElement('td'); td.setAttribute('data-label', label); if (node) td.appendChild(node); return td; }
     var nameCell = tdl('', h('span', null, s.prompt)); nameCell.style.maxWidth = '320px'; nameCell.querySelector('span').style.cssText = 'display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'; tr.appendChild(nameCell);
     var tdA = tdl(L('智能体', 'Agent')); tdA.textContent = a ? S(a.name) : s.agent; tr.appendChild(tdA);
+    var tdT = tdl(L('目标', 'Target')); var tApp = s.app ? appById(s.app) : null;
+    if (s.app) { var link = h('button', 'link', tApp ? S(tApp.name) : s.app); link.addEventListener('click', function () { show('apps', { app: s.app }); }); tdT.appendChild(link); }
+    else { tdT.textContent = L('新开一段对话', 'a new conversation'); }
+    tr.appendChild(tdT);
     var tdW = tdl(L('时间', 'When')); tdW.textContent = whenText(s); tr.appendChild(tdW);
     var tdL = tdl(L('上次', 'Last run'));
     var state = s.lastState === 'running' ? ['working', L('进行中', 'Running')] : s.lastState === 'failed' ? ['failed', L('失败', 'Failed')] : s.lastState === 'ok' ? ['idle', L('完成', 'Done')] : ['idle', L('还没运行', 'Not yet')];
@@ -972,6 +976,13 @@ function renderLiveSchedules(sb) {
   var dayBoxes = DAY_NAMES.map(function (n, i) { var l = h('label', null, ''); l.style.cssText = 'display:inline-flex;align-items:center;gap:4px'; var cb = document.createElement('input'); cb.type = 'checkbox'; cb.value = i; l.appendChild(cb); l.appendChild(document.createTextNode(n)); daysRow.appendChild(l); return cb; });
   var at = document.createElement('input'); at.id = 'schAt'; at.type = 'time'; at.value = '09:00'; at.style.width = '140px';
   var prompt = document.createElement('textarea'); prompt.id = 'schPrompt'; prompt.rows = 3; prompt.placeholder = L('到点时发给智能体的话', 'What to send the agent when the time comes'); prompt.style.width = '100%';
+  // Target: a new conversation, or an app this schedule keeps up to date
+  // (the app's owner changes it on every run; picking an app sets the
+  // agent select to its owner).
+  var target = document.createElement('select'); target.id = 'schTarget'; target.style.width = '100%';
+  [['', L('新开一段对话', 'A new conversation')]].concat(apps.filter(function (a) { return a.state !== 'archived'; }).map(function (a) { return [a.id, L('维护应用：', 'Keep app updated: ') + a.name]; })).forEach(function (o) { var op = document.createElement('option'); op.value = o[0]; op.textContent = o[1]; target.appendChild(op); });
+  target.addEventListener('change', function () { var tApp = appById(target.value); if (tApp && tApp.owner) sel.value = tApp.owner; });
+  form.appendChild(labelled(L('目标', 'Target'), target));
   form.appendChild(labelled(L('智能体', 'Agent'), sel));
   form.appendChild(labelled(L('频率', 'Frequency'), ev));
   form.appendChild(labelled(L('星期', 'Days'), daysRow));
@@ -982,7 +993,7 @@ function renderLiveSchedules(sb) {
   var add = h('button', 'sm', L('保存日程', 'Save schedule'));
   add.addEventListener('click', function () {
     var p = prompt.value.trim(); if (!p) { prompt.focus(); return; }
-    var rec = { id: 's' + Date.now().toString(36), member: sel.value, every: ev.value, days: dayBoxes.filter(function (b) { return b.checked; }).map(function (b) { return Number(b.value); }), at: at.value || '09:00', prompt: p, last: 0, lastState: '' };
+    var rec = { id: 's' + Date.now().toString(36), agent: sel.value, every: ev.value, days: dayBoxes.filter(function (b) { return b.checked; }).map(function (b) { return Number(b.value); }), at: at.value || '09:00', prompt: p, app: target.value, last: 0, lastState: '' };
     if (rec.every === 'weekly' && !rec.days.length) { setStatus(L('每周日程至少选一个星期', 'Pick at least one weekday')); return; }
     scheduleFormOpen = false; saveSchedules((liveSchedules || []).concat([rec]));
   });
