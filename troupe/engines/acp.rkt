@@ -73,20 +73,26 @@
 (define (engine-cache)
   (with-handlers ([exn:fail? (lambda (_) (hash))])
     (define v (with-input-from-file (current-engine-cache-file) read-json))
-    (if (hash? v) v (hash))))
+    (if (hash? v)
+        (for/hash ([(k p) (in-hash v)] #:when (and (string? k) (string? p)))
+          (values (string->symbol k) p))
+        (hash))))
+
+;; JSON objects are written with symbol keys; the engine name is the key.
+(define (cache-key name) (string->symbol name))
 
 (define (remember-engine! name exe)
   (with-handlers ([exn:fail? void])
     (define f (current-engine-cache-file))
     (make-directory* (path-only f))
     (define h (engine-cache))
-    (unless (equal? (hash-ref h name #f) (path->string exe))
+    (unless (equal? (hash-ref h (cache-key name) #f) (path->string exe))
       (with-output-to-file f
-        (lambda () (write-json (hash-set h name (path->string exe))))
+        (lambda () (write-json (hash-set h (cache-key name) (path->string exe))))
         #:exists 'truncate))))
 
 (define (cached-engine name)
-  (define p (hash-ref (engine-cache) name #f))
+  (define p (hash-ref (engine-cache) (cache-key name) #f))
   (and (string? p) (file-exists? p) (string->path p)))
 
 (define (engine-executable name)
