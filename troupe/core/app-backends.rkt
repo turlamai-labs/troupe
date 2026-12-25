@@ -223,7 +223,9 @@
            (define bash (find-executable-path "bash" #f))
            (unless bash (error 'backend "no bash on the PATH to run ~a" full))
            (subprocess #f #f #f bash (path->string full))]
-          [else (subprocess #f #f #f (path->string full))])))
+          ;; A script an agent wrote is rarely marked executable, so it
+          ;; runs through the shell instead of on its own.
+          [else (subprocess #f #f #f "/bin/sh" (path->string full))])))
 
 ;; Whether a process has ended (its status is the exit code then).
 (define (process-ended? proc)
