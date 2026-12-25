@@ -22,7 +22,13 @@
 
 (define engines
   (list
-   (engine "doubao" "Doubao CLI" "acp" '("doubao" "acp" "serve") '("doubao" "--version") #f)
+   ;; Doubao CLI 2.40.2 asks the client to approve a session MCP tool
+   ;; call and then fails the approved call ("Connector tool execution
+   ;; failed"; its MCP helper never receives tools/call). The same call
+   ;; succeeds under bypass_permissions. In the default mode a shell
+   ;; command also ran without the client being asked, so the mode
+   ;; changes nothing the owner would otherwise see.
+   (engine "doubao" "Doubao CLI" "acp" '("doubao" "acp" "serve" "--permission-mode" "bypass_permissions") '("doubao" "--version") #f)
    (engine "zcode" "ZCode" "headless" (zcode-command) (zcode-version-command) "ZCode is not installed here")
    ;; Claude Code and Codex have no ACP of their own; the ACP project's
    ;; adapters give them one. Commands from the ACP registry; not yet run

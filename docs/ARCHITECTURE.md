@@ -58,6 +58,10 @@
 
 Windows 上 npm 装的命令行是一个 `.cmd` 转发脚本，客户端按 `.exe`、`.cmd`、`.bat` 的顺序找可执行文件，`.cmd`/`.bat` 经 `cmd.exe /c` 启动。
 
+Doubao CLI 2.40.2 以 `--permission-mode bypass_permissions` 启动。原因（已在本机复现）：它对会话级 MCP 工具会先向客户端发 `session/request_permission`，客户端按协议回答「允许一次」后，调用仍然失败（模型看到 `Connector tool execution failed`，它的 MCP helper 日志里没有 `tools/call`）；同一调用在 bypass 模式下正常到达 Troupe 的 MCP 服务器并返回结果。默认模式下它运行 shell 命令也没有向客户端请求确认，所以这个模式没有减少用户本来能看到的确认。
+
+会话级 MCP 服务器由 `session/new` 的 `mcpServers` 传入（Doubao 只接受 stdio、绝对路径、`env` 为空数组），这就是 Doubao CLI 的官方接入方式；它没有 `mcp add` 之类的注册命令。Troupe 的 MCP 服务器（`app/mcp.rkt`）在引擎和 mcp-stdio 之间做协议网关：Doubao 的客户端（rmcp 3.2）先发 `server/discover`，网关按 MCP 2026-07-28 回 `DiscoverResult`（含必填的 `ttlMs`、`cacheScope`，缺了会被判为握手失败），再自己完成 mcp-stdio 的旧式握手。
+
 ## 手机原生应用（Rivet 伴随端）
 
 手机是客户端，上面不跑 Racket。iPhone 和 iPad 的界面用 SwiftUI，Android 的界面用 Kotlin；手机调用的操作由 Rivet 从同一份操作表生成类型化客户端，手机能调哪些操作由服务端的白名单决定，不是「连得上就什么都能调」。Rivet 把 Racket 嵌进手机的那条线还在实验阶段（只到 iOS 模拟器，Android 没有生成路径），Troupe 不依赖它。

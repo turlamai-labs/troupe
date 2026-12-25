@@ -33,36 +33,41 @@
   (jsexpr->string (hasheq 'jsonrpc "2.0" 'id 3 'method "tools/call"
                           'params (hasheq 'name name 'arguments args))))
 
-  (define replies (exchange (string-append discover init ready list-msg)))
-  ;; A modern client's probe is answered before the legacy handshake.
-  (check-equal? (hash-ref (hash-ref (first replies) 'result) 'supportedVersions) '("2026-07-28"))
-  (check-equal? (hash-ref (first replies) 'id) "d1")
-  (check-equal? (hash-ref (second replies) 'id) 1)
-  (define names (tool-names replies))
-  (check-false (member "troupe_chat" names) "the blocking chat stays with the CLI")
-  (check-not-false (member "troupe_chat_send" names))
-  (check-not-false (member "troupe_members_list" names))
-  (check-not-false (member "troupe_status" names))
+(define replies (exchange (string-append discover init ready list-msg)))
+;; A modern client's probe is answered before the legacy handshake, with
+;; the caching fields the 2026-07-28 revision requires.
+(define discovered (hash-ref (first replies) 'result))
+(check-equal? (hash-ref discovered 'supportedVersions) '("2026-07-28"))
+(check-equal? (hash-ref discovered 'resultType) "complete")
+(check-equal? (hash-ref discovered 'ttlMs) 0)
+(check-equal? (hash-ref discovered 'cacheScope) "private")
+(check-equal? (hash-ref (first replies) 'id) "d1")
+(check-equal? (hash-ref (second replies) 'id) 1)
+(define names (tool-names replies))
+(check-false (member "troupe_chat" names) "the blocking chat stays with the CLI")
+(check-not-false (member "troupe_chat_send" names))
+(check-not-false (member "troupe_members_list" names))
+(check-not-false (member "troupe_status" names))
 
-  ;; A call through the table: status is a Reply-free record with the version.
-  (define status-replies (exchange (string-append init ready (call-msg "troupe_status" (hasheq)))))
-  (define text (hash-ref (first (hash-ref (hash-ref (second status-replies) 'result) 'content)) 'text))
-  (check-equal? (hash-ref (with-input-from-string text read-json) 'version) app-version)
+;; A call through the table: status is a Reply-free record with the version.
+(define status-replies (exchange (string-append init ready (call-msg "troupe_status" (hasheq)))))
+(define text (hash-ref (first (hash-ref (hash-ref (second status-replies) 'result) 'content)) 'text))
+(check-equal? (hash-ref (with-input-from-string text read-json) 'version) app-version)
 
-  ;; Unknown tool is an error reply, not a crash.
-  (define unknown (exchange (string-append init ready (call-msg "nope" (hasheq)))))
-  (check-equal? (hash-ref (second unknown) 'error)
-                (hasheq 'code -32602 'message "Invalid tool or arguments"))
+;; Unknown tool is an error reply, not a crash.
+(define unknown (exchange (string-append init ready (call-msg "nope" (hasheq)))))
+(check-equal? (hash-ref (second unknown) 'error)
+              (hasheq 'code -32602 'message "Invalid tool or arguments"))
 
-  ;; Deep in a chain the delegating tool is not offered.
-  (define deep-names (tool-names (exchange (string-append init ready list-msg) "1")))
-  (check-false (member "troupe_chat_send" deep-names))
-  (check-not-false (member "troupe_status" deep-names))
+;; Deep in a chain the delegating tool is not offered.
+(define deep-names (tool-names (exchange (string-append init ready list-msg) "1")))
+(check-false (member "troupe_chat_send" deep-names))
+(check-not-false (member "troupe_status" deep-names))
 
-  ;; A business error from an operation comes back as a tool error with the code.
-  (define missing (exchange (string-append init ready
-                                           (call-msg "troupe_members_get" (hasheq 'id "nobody")))))
-  (define result (hash-ref (second missing) 'result))
-  (check-true (hash-ref result 'isError))
-  (define payload (with-input-from-string (hash-ref (first (hash-ref result 'content)) 'text) read-json))
-  (check-equal? (hash-ref (hash-ref payload 'error) 'code) "not-found")
+;; A business error from an operation comes back as a tool error with the code.
+(define missing (exchange (string-append init ready
+                                         (call-msg "troupe_members_get" (hasheq 'id "nobody")))))
+(define result (hash-ref (second missing) 'result))
+(check-true (hash-ref result 'isError))
+(define payload (with-input-from-string (hash-ref (first (hash-ref result 'content)) 'text) read-json))
+(check-equal? (hash-ref (hash-ref payload 'error) 'code) "not-found")

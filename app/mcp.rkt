@@ -137,13 +137,18 @@
 ;; All writes to the engine go through one thread so lines never mix.
 (define gateway-init-id "troupe-gateway-init")
 
+;; The 2026-07-28 DiscoverResult. A client refuses the result without
+;; the two caching fields, then falls back to the legacy handshake and
+;; reports the mismatch as a protocol error.
 (define (discover-reply id)
   (hasheq 'jsonrpc "2.0" 'id id
           'result (hasheq 'resultType "complete"
                           'supportedVersions (list "2026-07-28")
                           'capabilities (hasheq 'tools (hasheq))
                           '_meta (hasheq 'io.modelcontextprotocol/serverInfo
-                                         (hasheq 'name "troupe" 'version app-version)))))
+                                         (hasheq 'name "troupe" 'version app-version))
+                          'ttlMs 0
+                          'cacheScope "private")))
 
 (define (init-reply id)
   (hasheq 'jsonrpc "2.0" 'id id
