@@ -8,11 +8,11 @@ A self-hosted team of long-lived AI agents that keep working while you are away.
 - **Bring your own engine.** Drive Claude Code, Codex or Gemini CLI, or use the built-in engine with your own API key.
 - **One Core, many entry points.** The desktop app, the browser, `troupe-cli` and MCP all call the same Racket Core.
 
-**Status:** project skeleton. The design contract and interactive prototype cover the core screens; the Core, the CLI adapter and the signed release pipeline are in place. The self-hosted service, conversations and schedules land in the next slices.
+**Status:** first pre-release (v0.1.0). The design contract and interactive prototype cover the core screens; the Core, the CLI adapter and the signed release pipeline are in place, and the desktop shell installs on macOS (Apple silicon), Windows and Linux. The self-hosted service, conversations and schedules land in the next slices.
 
 ## Install
 
-No release has been published yet. When the first release ships, install it from the [releases page](https://github.com/turlamai-labs/troupe/releases):
+Install the pre-release from the [releases page](https://github.com/turlamai-labs/troupe/releases):
 
 - download the package for your platform and the matching `.sha256` file;
 - verify it before installing (`sha256sum -c Troupe-<version>-<platform>.zip.sha256` on Linux, `shasum -a 256 -c ...` on macOS, `Get-FileHash` on Windows);

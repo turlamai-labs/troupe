@@ -10,11 +10,11 @@
 - **引擎自选。** 可以驱动 Claude Code、Codex、Gemini CLI，也可以用内置引擎、自带 API key。
 - **一份 Core，多个入口。** 桌面应用、浏览器、`troupe-cli` 和 MCP 调用同一份 Racket Core。
 
-**当前状态：** 项目骨架。设计契约和可交互原型已经覆盖核心屏；Core、命令行适配层和签名发布流水线已就位。自托管服务、对话和日程在接下来的切片里落地。
+**当前状态：** 首个预览版（v0.1.0）。设计契约和可交互原型已经覆盖核心屏；Core、命令行适配层和签名发布流水线已就位，桌面壳可以安装在 macOS（Apple 芯片）、Windows 和 Linux 上。自托管服务、对话和日程在接下来的切片里落地。
 
 ## 安装
 
-还没有发布版本。第一个版本发布后，在 [releases 页面](https://github.com/turlamai-labs/troupe/releases) 安装：
+在 [releases 页面](https://github.com/turlamai-labs/troupe/releases) 安装预览版：
 
 - 下载对应平台的安装包和同名 `.sha256` 文件；
 - 安装前校验（Linux 用 `sha256sum -c Troupe-<版本>-<平台>.zip.sha256`，macOS 用 `shasum -a 256 -c ...`，Windows 用 `Get-FileHash`）；
