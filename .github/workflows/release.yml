@@ -19,7 +19,7 @@ permissions:
 jobs:
   validate:
     name: Validate release tag
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64]
     steps:
       - uses: actions/checkout@v4
       - name: Check tag matches VERSION, engine app-version, and CHANGELOG
@@ -51,8 +51,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { arch: x64, runner: ubuntu-latest, racket-arch: x64 }
-          - { arch: arm64, runner: ubuntu-24.04-arm, racket-arch: arm64 }
+          # Linux arm64 is not built while there is no arm64 runner of our
+          # own (the family policy: Windows and Ubuntu arm64 untested).
+          - { arch: x64, runner: [self-hosted, linux, x64], racket-arch: x64 }
     steps:
       - uses: actions/checkout@v4
 
@@ -65,13 +66,9 @@ jobs:
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
-      - uses: Bogdanp/setup-racket@v1.15
-        with:
-          # Each leg builds the architecture it will package (family
-          # convention, macos leg pattern).
-          architecture: ${{ matrix.racket-arch }}
-          version: stable
-          distribution: full
+      - name: Use the Racket preinstalled on the shared runner
+        shell: bash
+        run: echo "$HOME/tools/racket-9.3/bin" >> "$GITHUB_PATH"
 
       - name: Install glaze
         run: |
@@ -221,17 +218,10 @@ jobs:
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
-      - uses: Bogdanp/setup-racket@v1.15
-        if: runner.os != 'macOS'
-        with:
-          architecture: ${{ matrix.arch == 'arm64' && 'arm64' || 'x64' }}
-          version: stable
-          distribution: full
-      - name: Use Racket on the shared macOS runner
-        if: runner.os == 'macOS'
+      - name: Use the Racket preinstalled on the shared runner
         shell: bash
         run: |
-          # Racket is preinstalled in the VMPal macOS virtual machine.
+          # Racket is preinstalled on every shared self-hosted runner.
           version="stable"
           case "$version" in stable|current) version=9.3 ;; esac
           echo "$HOME/tools/racket-$version/bin" >> "$GITHUB_PATH"
@@ -406,7 +396,7 @@ jobs:
   windows:
     name: Windows package
     needs: validate
-    runs-on: windows-latest
+    runs-on: [self-hosted, windows, x64]
     steps:
       - uses: actions/checkout@v4
 
@@ -420,10 +410,9 @@ jobs:
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
-      - uses: Bogdanp/setup-racket@v1.15
-        with:
-          version: stable
-          distribution: full
+      - name: Use the Racket preinstalled on the shared runner
+        shell: bash
+        run: echo "$HOME/tools/racket-9.3/bin" >> "$GITHUB_PATH"
 
       - name: Install glaze
         run: |
@@ -502,7 +491,7 @@ jobs:
   publish:
     name: Publish GitHub release
     needs: [linux, macos, windows]
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64]
     if: github.event_name == 'push'
     steps:
       - uses: actions/checkout@v4
@@ -512,11 +501,9 @@ jobs:
 
       # Signing the update feed needs the same racket the app ships with
       # (glaze/update schema structs + the crypto package's libcrypto FFI).
-      - uses: Bogdanp/setup-racket@v1.15
-        with:
-          version: stable
-          distribution: full
-
+      - name: Use the Racket preinstalled on the shared runner
+        shell: bash
+        run: echo "$HOME/tools/racket-9.3/bin" >> "$GITHUB_PATH"
       - name: Install glaze and crypto
         run: |
           raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/glaze.git#efa18d4e1a5620060a500abaa89dfb12d86c44f2 git+https://github.com/turlamai-labs/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404 crypto
@@ -528,10 +515,10 @@ jobs:
           merge-multiple: true
 
       # Canonical public asset set, verified before anything is uploaded:
-      # the sixteen versioned payloads the build jobs produce (both Linux
-      # architectures included). The per-asset .sha256 sidecars stay CI
-      # artifacts — the unified SHA256SUMS is the published checksum
-      # inventory (family convention).
+      # the eleven versioned payloads the build jobs produce (Linux x64 only
+      # until an arm64 runner of our own exists). The per-asset .sha256
+      # sidecars stay CI artifacts — the unified SHA256SUMS is the published
+      # checksum inventory (family convention).
       - name: Verify payload set and build SHA256SUMS
         run: |
           set -euo pipefail
@@ -541,14 +528,13 @@ jobs:
           mkdir -p release-assets
           for suffix in \
             linux-x64.tar.gz linux-x64.deb linux-x64.rpm linux-x64.AppImage linux-x64.flatpak \
-            linux-arm64.tar.gz linux-arm64.deb linux-arm64.rpm linux-arm64.AppImage linux-arm64.flatpak \
             macos-arm64.dmg macos-arm64.zip \
             windows-x64.msi windows-x64.zip; do
             name="Troupe-$VERSION-$suffix"
             test -s "artifacts/$name" || { echo "::error::Missing or empty $name"; exit 1; }
             cp "artifacts/$name" release-assets/
           done
-          expected=16
+          expected=11
           found="$(find release-assets -maxdepth 1 -type f | wc -l)"
           test "$found" -eq "$expected" || { echo "::error::release-assets/ holds $found files, expected $expected"; exit 1; }
           (cd release-assets && sha256sum Troupe-* | LC_ALL=C sort -k2 > SHA256SUMS && sha256sum --check SHA256SUMS)
@@ -580,7 +566,7 @@ jobs:
             exit 1
           }
           cp artifacts/update-manifest.json release-assets/
-          test "$(find release-assets -maxdepth 1 -type f | wc -l)" -eq 18
+          test "$(find release-assets -maxdepth 1 -type f | wc -l)" -eq 13
 
       - name: Extract changelog section
         run: |
@@ -596,23 +582,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Every release publishes as stable — no --prerelease, including
-          # 0.x (family baseline: GitHub's "latest" release semantics only
-          # count non-prerelease tags, and the update feed reads "latest").
-          # Assets are listed explicitly — never a directory dump — so the
-          # published set is exactly the verified release-assets/ payload
-          # (sixteen payloads + SHA256SUMS + the signed update manifest).
+          # The first version of a product publishes as a pre-release
+          # (family policy, 2026-12-26); later ones as stable, because
+          # GitHub's "latest" release semantics only count non-prerelease
+          # tags and the update feed reads "latest". Assets are listed
+          # explicitly — never a directory dump — so the published set is
+          # exactly the verified release-assets/ payload (eleven payloads +
+          # SHA256SUMS + the signed update manifest).
+          prerelease=""
+          if [ -z "$(gh release list --exclude-pre-releases --limit 1 --json tagName --jq '.[].tagName')" ]; then
+            prerelease="--prerelease"
+          fi
           gh release create "v$VERSION" \
             release-assets/Troupe-"$VERSION"-linux-x64.tar.gz \
             release-assets/Troupe-"$VERSION"-linux-x64.deb \
             release-assets/Troupe-"$VERSION"-linux-x64.rpm \
             release-assets/Troupe-"$VERSION"-linux-x64.AppImage \
             release-assets/Troupe-"$VERSION"-linux-x64.flatpak \
-            release-assets/Troupe-"$VERSION"-linux-arm64.tar.gz \
-            release-assets/Troupe-"$VERSION"-linux-arm64.deb \
-            release-assets/Troupe-"$VERSION"-linux-arm64.rpm \
-            release-assets/Troupe-"$VERSION"-linux-arm64.AppImage \
-            release-assets/Troupe-"$VERSION"-linux-arm64.flatpak \
             release-assets/Troupe-"$VERSION"-macos-arm64.dmg \
             release-assets/Troupe-"$VERSION"-macos-arm64.zip \
             release-assets/Troupe-"$VERSION"-windows-x64.msi \
@@ -620,12 +606,13 @@ jobs:
             release-assets/SHA256SUMS \
             release-assets/update-manifest.json \
             --title "Troupe v$VERSION" \
-            --notes-file RELEASE-NOTES.md
+            --notes-file RELEASE-NOTES.md \
+            $prerelease
 
-      # Build provenance for the sixteen versioned payloads (the checksum
+      # Build provenance for the eleven versioned payloads (the checksum
       # inventory and the signed feed describe the payloads; the payloads
       # are what gets attested).
-      - name: Attest build provenance (16 versioned payloads)
+      - name: Attest build provenance (11 versioned payloads)
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: release-assets/Troupe-*
