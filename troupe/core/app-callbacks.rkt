@@ -116,9 +116,16 @@
             string>?)
       '()))
 
+;; A conversation id no other conversation of this app has: the moment in
+;; milliseconds, stepped forward while that id is already taken (two asks
+;; inside one millisecond would otherwise share a conversation).
 (define (new-conversation id)
-  (format "~a~a" (app-conversation-prefix id)
-          (number->string (inexact->exact (floor (current-inexact-milliseconds))))))
+  (define prefix (app-conversation-prefix id))
+  (let loop ([ms (inexact->exact (floor (current-inexact-milliseconds)))])
+    (define c (format "~a~a" prefix (number->string ms)))
+    (if (member c (all-conversations))
+        (loop (add1 ms))
+        c)))
 
 ;; A field of decoded JSON, whose keys are symbols or strings.
 (define (hget v key [default #f])
