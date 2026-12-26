@@ -540,7 +540,9 @@ jobs:
             test -s "artifacts/$name" || { echo "::error::Missing or empty $name"; exit 1; }
             cp "artifacts/$name" release-assets/
           done
-          expected=11
+          # The nine versioned payloads above; SHA256SUMS and the update
+          # manifest are added to the release after this gate.
+          expected=9
           found="$(find release-assets -maxdepth 1 -type f | wc -l)"
           test "$found" -eq "$expected" || { echo "::error::release-assets/ holds $found files, expected $expected"; exit 1; }
           (cd release-assets && sha256sum Troupe-* | LC_ALL=C sort -k2 > SHA256SUMS && sha256sum --check SHA256SUMS)
