@@ -574,7 +574,7 @@ jobs:
             exit 1
           }
           cp artifacts/update-manifest.json release-assets/
-          test "$(find release-assets -maxdepth 1 -type f | wc -l)" -eq 13
+          test "$(find release-assets -maxdepth 1 -type f | wc -l)" -eq 11
 
       - name: Extract changelog section
         run: |
