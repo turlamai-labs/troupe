@@ -3,7 +3,38 @@
 All notable changes to Troupe are documented here. The version here, the
 root `VERSION` file and `troupe/core/version.rkt` always hold the same value.
 
-## [0.1.0] — unreleased
+## [0.1.0] — 2026-12-26
+
+First release. What you get:
+
+- Desktop app (Windows MSI and portable zip, macOS Apple-silicon DMG and
+  zip, Linux deb / rpm / AppImage / Flatpak and tarball) with the same
+  `troupe-cli` and `troupe-server` next to it; all three share one data
+  directory.
+- Agents with their own instructions, engine and model, talking to the
+  engines you already have installed and logged into (Claude Code, Codex,
+  Antigravity CLI, ZCode, Doubao CLI), over ACP.
+- Conversations with streamed replies, tool calls shown as they happen,
+  permission questions answered in the conversation, handoffs between
+  agents, produced files, rename and delete.
+- Schedules (daily or weekly) that start a turn at the set time, or
+  point at an app so its owner keeps it up to date.
+- Apps an agent builds for you: open it, ask for changes, every change a
+  version you can return to; apps can declare tools and a backend, call
+  the agents, notify you and pin to the sidebar.
+- Connectors (MCP servers handed to every engine session), the Lark
+  channel, and Troupe's own MCP server so other agent tools can drive it.
+- The self-hosted browser entry (`troupe-server`), loopback only, token
+  bootstrapped into an HttpOnly cookie.
+- Ed25519-signed update feed.
+
+Not yet: LAN or public access with HTTPS, accounts and invitations, push
+to phones, the Rivet phone client.
+
+Known issue: the Windows MSI needs an administrator account (it writes a
+machine registry key); on a machine without that, use the portable zip.
+
+History of the work, in order:
 
 Project skeleton: the design contract and interactive prototype for the
 core screens, the Racket Core with its operation table (`status`,
@@ -36,12 +67,12 @@ Agents no longer carry per-agent capability switches: file and command
 permissions follow the engine's own settings, and Troupe asks the owner
 before an action that cannot be taken back.
 
-One word in the Core as well: 	roupe/core/agents.rkt, the gent record,
-gents.list / gents.get / gents.create / gents.update /
-gents.archive, POST api/agents, 	roupe_agents_* tools and
-	roupe-cli agents.list (they were member, members.*). A roster stored
+One word in the Core as well: troupe/core/agents.rkt, the agent record,
+agents.list / agents.get / agents.create / agents.update /
+agents.archive, POST api/agents, troupe_agents_* tools and
+troupe-cli agents.list (they were member, members.*). A roster stored
 before the rename (members.json) is read once; the next save writes
-gents.json. Agents are created, changed and archived one at a time;
+agents.json. Agents are created, changed and archived one at a time;
 an archived agent keeps its conversations and can be restored.
 
 The separate Needs you screen is gone. A question or a confirmation is
