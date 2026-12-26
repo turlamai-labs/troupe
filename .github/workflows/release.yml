@@ -270,7 +270,11 @@ jobs:
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
           security import "$P12" -k "$KEYCHAIN" -P "$DEVELOPER_ID_P12_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
-          security list-keychains -s "$KEYCHAIN" $(security list-keychains | tr -d '"')
+          # Rebuild the search list from the keychains that exist: a previous
+          # job on a persistent runner may have left a deleted build keychain
+          # in the list, and notarytool then reports "default" as locked.
+          security list-keychains -s "$KEYCHAIN" \
+            "$HOME/Library/Keychains/login.keychain-db" /Library/Keychains/System.keychain
           rm -f "$P12"
           IDENTITY_NAME="$(security find-identity -v -p codesigning "$KEYCHAIN" | grep 'Developer ID Application' | head -1 | sed -E 's/^[^"]*"(.*)"$/\1/')"
           test -n "$IDENTITY_NAME"
@@ -286,7 +290,7 @@ jobs:
           set -euo pipefail
           P8="$RUNNER_TEMP/asc-api-key.p8"
           printf '%s' "$ASC_KEY_P8_B64" | base64 --decode > "$P8"
-          xcrun notarytool store-credentials ASC_NOTARY \
+          xcrun notarytool store-credentials ASC_NOTARY --keychain "$RUNNER_TEMP/build.keychain-db" \
             --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --key "$P8"
           rm -f "$P8"
 
@@ -341,7 +345,8 @@ jobs:
           SUBMISSION="$RUNNER_TEMP/app-notary.zip"
           rm -f "$SUBMISSION"
           ditto -c -k --keepParent "dist/Troupe.app" "$SUBMISSION"
-          xcrun notarytool submit "$SUBMISSION" --keychain-profile ASC_NOTARY --wait
+          xcrun notarytool submit "$SUBMISSION" --keychain-profile ASC_NOTARY \
+            --keychain "$RUNNER_TEMP/build.keychain-db" --wait
           xcrun stapler staple "dist/Troupe.app"
           rm -f "$SUBMISSION"
 
@@ -371,7 +376,8 @@ jobs:
         if: env.MACOS_SIGNING_CONFIGURED == 'true'
         run: |
           set -euo pipefail
-          xcrun notarytool submit "Troupe-$VERSION-macos-${{ matrix.arch }}.dmg" --keychain-profile ASC_NOTARY --wait
+          xcrun notarytool submit "Troupe-$VERSION-macos-${{ matrix.arch }}.dmg" \
+            --keychain-profile ASC_NOTARY --keychain "$RUNNER_TEMP/build.keychain-db" --wait
           xcrun stapler staple "Troupe-$VERSION-macos-${{ matrix.arch }}.dmg"
           xcrun stapler validate "dist/Troupe.app"
           xcrun stapler validate "Troupe-$VERSION-macos-${{ matrix.arch }}.dmg"
