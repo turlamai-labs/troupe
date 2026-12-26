@@ -37,7 +37,7 @@ jobs:
       # against (the release legs use the same pins).
       - name: Install glaze and keel
         run: |
-          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/glaze.git#efa18d4e1a5620060a500abaa89dfb12d86c44f2
+          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/glaze.git#d64ef517803a4f1a58c1fa2285e74e97dd7fe773
           raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404
 
       # the updater verifies manifests through the crypto package (libcrypto
