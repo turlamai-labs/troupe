@@ -6,7 +6,7 @@
 ;; family scaffold gate (design-standard §11: the page carries no brand
 ;; header, follows the system theme, and a pinned theme reaches the
 ;; window) plus the product's own first contract: the page lists the
-;; members the engine reports, and the prototype's fixture-driven review
+;; agents the engine reports, and the prototype's fixture-driven review
 ;; entry still boots without errors.
 
 (require glaze
@@ -44,10 +44,10 @@
 (must! (hash-ref appearance-reply 'ok) 'appearance-accepted "")
 (must! (equal? (car seen-modes) "dark") 'appearance-reached-shell "")
 
-;; Gate 1: the page commits in the real WebView and the engine's members
+;; Gate 1: the page commits in the real WebView and the engine's agents
 ;; arrive over the typed API.
 (define loaded? #f)
-(define members-ok? #f)
+(define agents-ok? #f)
 (define-values (_kind stop)
   (run-app #:public-dir public-dir
            #:api api
@@ -65,16 +65,16 @@
                (cond
                  [(equal? (webview-title wv) "Troupe") (set! loaded? #t)]
                  [(< (current-inexact-milliseconds) deadline) (sleep 0.2) (loop)]))
-             (set! members-ok?
-                   (and (pair? (troupe-members))
-                        (equal? (hash-ref (car (troupe-members)) "id") "stagehand")))
+             (set! agents-ok?
+                   (and (pair? (troupe-agents))
+                        (equal? (hash-ref (car (troupe-agents)) "id") "assistant")))
              (define shot (webview-capture! wv))
              (when shot (printf "[verify] capture = ~a\n" shot))
              (webview-close wv))))
 (void (stop))
 
 (must! loaded? 'page-loaded "")
-(must! members-ok? 'members-from-engine (format "~a" (troupe-members)))
+(must! agents-ok? 'agents-from-engine (format "~a" (troupe-agents)))
 
 (if (null? failures)
     (displayln "[verify] ALL PASS")

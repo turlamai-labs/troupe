@@ -4,28 +4,53 @@
 
 ## 总览
 
+```mermaid
+flowchart TB
+    you["你<br/>桌面应用（Glaze）· troupe-cli"]
+    lark["飞书<br/>长连接"]
+    outside["任何 MCP 客户端<br/>Claude Code · Codex · …"]
+
+    subgraph core["Troupe Core（Racket）"]
+        ops["操作表（keel）<br/>agents · chat · conversation.read · status"]
+        conv["对话 · 历史 · 产出文件 · 日程"]
+        larkc["飞书渠道"]
+        conn["连接（MCP 服务器）"]
+    end
+
+    subgraph session["引擎会话：每个对话一个进程"]
+        cli["doubao acp serve · zcode -p<br/>claude · codex · agy"]
+        troupe["Troupe MCP 服务器<br/>app/mcp.rkt"]
+    end
+
+    work[("数据目录<br/>agents.json · work/对话/ · settings")]
+
+    you --> ops
+    lark --> larkc --> ops
+    outside --> troupe
+    ops --> conv
+    ops -- "ACP 或 headless，走 stdio" --> cli
+    cli -- "工具：委托" --> troupe
+    troupe --> ops
+    cli -- "工具" --> conn
+    cli --- work
+    ops --- work
 ```
-  浏览器 / Glaze 桌面壳 / 手机原生应用 / troupe-cli / MCP 客户端
-                 │                 │                │
-                 │ HTTP + WebSocket│ keel/cli       │ mcp-stdio
-                 ▼                 ▼                ▼
-          ┌──────────────────────────────────────────────┐
-          │                Troupe Core（Racket）           │
-          │  成员 · 对话 · 日程 · 账本 · 权限 · 持久化接口    │
-          │  操作表：每条用例 = 名 + 输入 + 输出 + 权限        │
-          └──────────────────────────────────────────────┘
-                 │                                   │
-              SQLite                           引擎适配层
-                                           （Claude Code / Codex /
-                                            Gemini CLI / 内置 switchboard）
-```
+
+图里今天已经落地的是：桌面应用、`troupe-cli`、MCP 服务器、飞书渠道（协议层）、日程、连接、产出文件、应用和自托管服务的本机回环入口。局域网/公网入口、事件推送和手机原生应用是下面的设计，还没有实现。
 
 ## Core
 
 - 位置：`troupe/core/`。不依赖 WebView、HTTP、WebSocket 或任何操作系统接口。
 - 操作表：`troupe/core/ops.rkt`。每条用例是一条记录（名字、输入结构、输出结构、所需权限、处理函数）。CLI、MCP、HTTP 路由、界面都只是它的适配层。
-- 权限：表里声明，适配层执行。界面关掉某个能力，Core 在用例层拒绝。
-- 持久化：Core 持有数据目录和 SQLite 文件；桌面应用、服务、CLI 共用同一份，用本地租约处理同时写入。
+- 权限：读文件、改文件、运行命令的权限由引擎自己的设置管（Claude Code、Codex 等各自有权限配置），Troupe 不再给每个智能体加一层开关。发消息、发布这类做了就收不回来的动作，Troupe 在执行前让用户确认。
+- 持久化：Core 持有数据目录（`%APPDATA%\Racket\Troupe\` 一类的平台位置；名册 `agents.json`、每个对话一个 `work/<对话>/history.jsonl`、应用 `apps.json` 和每个应用的版本快照 `apps/<应用>/v<版本>/`、`settings`、`engines.json`、`environment.json`），都是普通 JSON / JSONL 文件，桌面应用、命令行和 MCP 服务器共用同一份。
+- 应用：`troupe/core/apps.rkt`。应用是 Core 里的记录（名字大小写不敏感唯一、所属智能体、状态 building / ready / failed、版本列表），真源仍是文件。两种来路：`from` 登记对话工作目录里已写好的目录；`brief` 给所属智能体一轮，让它在 `apps/<slug>/index.html` 构建（`run-application-turn!` 走和普通对话一样的 `chat-turn!`）。文件的时间戳和大小变了就算一个新版本，旧版本整份复制到数据目录，可以复制回去。入口页由带 `sandbox` 的 iframe 打开，拿不到 Troupe 的登录信息和对话。
+- 应用的后端与工具：`troupe/core/app-manifest.rkt`、`app-backends.rkt`、`app-server.rkt`、`app-tools.rkt`。应用可在根目录放一份 `troupe.json`（声明可打开的链接和最多 8 个工具：名字、说明、inputSchema、`api/…` 端点）和启动脚本 `start.sh` / `start.cmd`（可选 `install.sh` / `install.cmd` 先跑一次）。Troupe 给它一个回环端口和一组最小环境变量（`PORT`、`APP_DATA_DIR`、`APP_RUNTIME_DIR`、`TROUPE_APP_TOKEN` 等），按需启动、空闲 15 分钟停、最多同时跑 4 个。应用页面不再用 `srcdoc`，而是从 Troupe 自己的回环 HTTP 服务（只绑 127.0.0.1，校验 Host 和 Origin）加载：`GET /apps/<id>/…` 是静态文件，`POST /apps/<id>/api/<端点>` 带着 token 转发给后端，所以页面里相对路径的 `fetch("api/…")` 直达自己的后端。智能体通过操作 `apps.tools` / `apps.call` 调工具（桌面壳、CLI、MCP 服务器 `troupe_apps_*` 同一套）：参数先按 inputSchema 校验，后端没起就拉起，后端答 `{"text", "structuredContent"?, "card"?}`，`text` 给智能体，卡片由页面自己画。
+- 应用回调整智体与通知：`troupe/core/app-callbacks.rkt`。后端带 token 调 `/apps/<id>/agent/…`：列智能体、列出/读取/删除自己的对话（id 以 `app-<id>-` 开头，与用户的对话同一份历史，侧栏可见）、`ask` 走同一条 `chat-turn!` 得到一轮回答；`/apps/<id>/notify` 每小时最多 10 次，经桌面壳的系统通知送达，受「设备通知」设置和免打扰时段约束。Troupe 自己的 MCP 服务器启动时被告知当前对话（env `TROUPE_CONVERSATION`），`apps.call` 答复里的 `card` 作为 `card` 事件写进该对话，页面用 Troupe 自己的样式画卡片，不渲染应用给的 HTML。
+- 固定与撤销：应用记录带 `pinned`（固定时刻，schema 第 8 版，操作 `apps.pin`）；固定的应用按固定先后列在侧栏「应用」下面。归档后状态栏给「撤销」（`apps.archive` 的 `archived=false`）。
+- 日程：`troupe/core/schedules.rkt`。日程记录带可选的 `app`：不指定时到点新开一段对话跑一轮；指定应用时到点由该应用所属的智能体按日程里的话改出一版新应用（走 `application-change!`，旧版本仍可回到），所以「每天刷新数据的小看板」就是一个指向该应用的日程。日程里选了应用后，智能体默认切到应用的所属者。
+- 与 Octopus 的有意差异：Octopus 的 `OCTOPUS_CONNECTORS_API` 让后端代为调用连接器（Octopus 自己持有 MCP 客户端和各引擎的登录凭据，并按智能体绑定凭据）。Troupe 的引擎是用户自己装的 CLI、登录在引擎自己手里，连接器由引擎直接调用，Troupe 不持有凭据，所以没有这两项；需要时再加一个 MCP 客户端。
+- 渠道：`troupe/core/lark.rkt` 是 Core 里唯一主动出网的部分——飞书长连接（出站 WebSocket，protobuf 帧）收事件，REST 回消息。它只调用对话（`chat-turn!`）和智能体，不认识界面；`troupe/core/net.rkt` 是它用的最小 HTTPS 与 WebSocket 客户端，协议编解码单独可测。
 
 ## 桌面壳（Glaze）
 
@@ -33,17 +58,37 @@
 - 界面是 `public/`，和自托管服务用的是同一份文件。`public/shared.css` 必须和 `design/prototype/shared.css` 逐字一致，CI 用 `diff` 守着。
 - 桌面应用默认在本进程内跑 Core，可以切换成连接远程服务；两种模式界面不变。
 
-## 自托管服务
+## 自托管服务（本机回环入口已实现）
 
-- Racket `web-server` 提供 `public/` 和 HTTP 接口，事件通过 WebSocket 推送（家族 `websocket`、`server-sent-events` 库）。
-- 默认只监听本机；「公网访问」是一个可随时关闭的带 HTTPS 的入口。
-- 认证：首次启动生成管理员令牌，其他设备用令牌登录；新账户只能由管理员邀请。
+`server.rkt`：`racket server.rkt [端口]`（默认 8087）。它用 glaze 的本地 HTTP 服务提供同一份 `public/` 页面和同一张 `api` 路由表，所以浏览器里打开的就是桌面应用那一套界面和数据（同一个数据目录、同一个日程运行器、同一个应用回环服务）。每次启动生成一个新的随机令牌，进程打印带令牌的入口地址（`http://127.0.0.1:端口/?glaze-token=…`），浏览器打开一次后换成 HttpOnly cookie，之后接口只认这个 cookie 或 `X-Glaze-Token` 头；不带令牌的请求一律 401，Host 不是本机回环的请求一律 403。页面的 `index.html` 引了 `/glaze/api.js`，桌面壳和浏览器用的是同一份页面。
+
+还没做的（按产品设计逐步补）：局域网或公网入口（当前只绑 127.0.0.1）、带 HTTPS 的入口、管理员令牌与邀请账户、事件通过 WebSocket / SSE 推送（页面目前靠轮询）、无桌面环境的服务器打包（引擎模块仍依赖 glaze）。
 
 ## 引擎适配层
 
-每个引擎实现同一组操作：开始一轮、流式返回文本和工具调用、提问、等待确认、结束。Claude Code、Codex、Gemini CLI 通过命令行驱动；内置引擎通过 `switchboard` 直接调用模型接口。成员不知道自己用的是哪个引擎。
+第一版的五个引擎都通过命令行驱动：Claude Code、Codex、Antigravity CLI、ZCode、Doubao CLI。Gemini CLI 自 2026-06-18 起不再服务个人账号（个人用户转到 Antigravity CLI），只留给企业 Code Assist 许可和付费 API key，不进第一版。内置引擎（`switchboard` 直接调用模型接口）不进第一版。智能体不知道自己用的是哪个引擎。
 
-## 手机原生应用（Rivet 伴随端）
+适配层讲 ACP（Agent Client Protocol：JSON-RPC 2.0，一行一条消息，走引擎的标准输入输出）。一个客户端（`troupe/engines/acp.rkt`）服务所有会讲 ACP 的引擎，一个引擎于是只是一条启动命令：
+
+| 引擎 | 启动命令（`troupe/engines/registry.rkt`） | 状态（2026-12-25） |
+| --- | --- | --- |
+| Doubao CLI | `doubao acp serve --permission-mode bypass_permissions` | 本机实测：握手、建会话、流式回复、`end_turn`、调用 Troupe 的 MCP 工具（委托并拿到回复）全部通过。`session/new` 必须带 `mcpServers` 数组（空数组也要带），客户端已处理 |
+| ZCode | `zcode -p <提示> --json --cwd <目录> --mode <模式> --no-color`（headless，非 ACP） | 本机实测一轮对话通过 |
+| Antigravity CLI | `agy acp` | 只做安装检测，未驱动 |
+| Claude Code | `npx @agentclientprotocol/claude-agent-acp` | 只做安装检测，未驱动 |
+| Codex | `npx @agentclientprotocol/codex-acp` | 只做安装检测，未驱动 |
+
+客户端不提供文件和终端方法（`fs/*`、`terminal/*`）：引擎在自己的权限设置下自己读写文件、运行命令。引擎发来 `session/request_permission` 时，Troupe 把它变成对话里的确认卡，用户的选择原样回给引擎。引擎的一轮对话（`session/prompt`）进行中，文字和工具调用通过 `session/update` 通知到达，Troupe 边收边显示。
+
+Windows 上 npm 装的命令行是一个 `.cmd` 转发脚本，客户端按 `.exe`、`.cmd`、`.bat` 的顺序找可执行文件，`.cmd`/`.bat` 经 `cmd.exe /c` 启动。
+
+Doubao CLI 2.40.2 以 `--permission-mode bypass_permissions` 启动。原因（已在本机复现）：它对会话级 MCP 工具会先向客户端发 `session/request_permission`，客户端按协议回答「允许一次」后，调用仍然失败（模型看到 `Connector tool execution failed`，它的 MCP helper 日志里没有 `tools/call`）；同一调用在 bypass 模式下正常到达 Troupe 的 MCP 服务器并返回结果。默认模式下它运行 shell 命令也没有向客户端请求确认，所以这个模式没有减少用户本来能看到的确认。
+
+会话级 MCP 服务器由 `session/new` 的 `mcpServers` 传入（Doubao 只接受 stdio、绝对路径、`env` 为空数组），这就是 Doubao CLI 的官方接入方式；它没有 `mcp add` 之类的注册命令。Troupe 的 MCP 服务器（`app/mcp.rkt`）在引擎和 mcp-stdio 之间做协议网关：Doubao 的客户端（rmcp 3.2）先发 `server/discover`，网关按 MCP 2026-07-28 回 `DiscoverResult`（含必填的 `ttlMs`、`cacheScope`，缺了会被判为握手失败），再自己完成 mcp-stdio 的旧式握手。
+
+Doubao 还给这个 MCP 服务器一个空环境（没有 PATH、APPDATA、SystemRoot），所以它再启动的引擎会立刻退出。Troupe 在解析到引擎时把进程基础变量记到数据目录的 `environment.json`（只有 PATH、APPDATA 这类启动所需的名字，不记令牌），MCP 服务器启动时只补自己缺的那几项，已有的值不动；引擎路径同样记在 `engines.json`，PATH 里找不到时按它找。
+
+## 手机原生应用（Rivet 伴随端，设计，未实现）
 
 手机是客户端，上面不跑 Racket。iPhone 和 iPad 的界面用 SwiftUI，Android 的界面用 Kotlin；手机调用的操作由 Rivet 从同一份操作表生成类型化客户端，手机能调哪些操作由服务端的白名单决定，不是「连得上就什么都能调」。Rivet 把 Racket 嵌进手机的那条线还在实验阶段（只到 iOS 模拟器，Android 没有生成路径），Troupe 不依赖它。
 
@@ -52,7 +97,7 @@
 有两块 Rivet 现在没给，要 Troupe 自己补：
 
 - **服务端的通道实现。** Rivet 只做了 macOS 桌面宿主上的 Swift 实现。Troupe 的自托管服务通常跑在 Linux 上，需要一份 Racket 实现；线格式、配对流程和测试向量沿用 Rivet 的规范，同一个手机应用既能连桌面应用，也能连服务器。
-- **局域网之外的连接。** Rivet 的设备通道按规范只覆盖同一个局域网，而 Troupe 的使用场景是「人不在电脑前」。所以要做出门在外也能连回自己服务器的路径，以及成员找你时的通知：服务端只向 Troupe 中继发一个「有成员在等你」的叫醒信号，中继转给 APNs 或厂商推送通道，手机被叫醒后回到用户自己的服务器取内容，通知里不带对话内容。
+- **局域网之外的连接。** Rivet 的设备通道按规范只覆盖同一个局域网，而 Troupe 的使用场景是「人不在电脑前」。所以要做出门在外也能连回自己服务器的路径，以及智能体找你时的通知：服务端只向 Troupe 中继发一个「有智能体在等你」的叫醒信号，中继转给 APNs 或厂商推送通道，手机被叫醒后回到用户自己的服务器取内容，通知里不带对话内容。
 
 ### 验证状态（2026-12-24）
 

@@ -3,7 +3,38 @@
 All notable changes to Troupe are documented here. The version here, the
 root `VERSION` file and `troupe/core/version.rkt` always hold the same value.
 
-## [0.1.0] — unreleased
+## [0.1.0] — 2026-12-26
+
+First release. What you get:
+
+- Desktop app (Windows MSI and portable zip, macOS Apple-silicon DMG and
+  zip, Linux deb / rpm / AppImage / Flatpak and tarball) with the same
+  `troupe-cli` and `troupe-server` next to it; all three share one data
+  directory.
+- Agents with their own instructions, engine and model, talking to the
+  engines you already have installed and logged into (Claude Code, Codex,
+  Antigravity CLI, ZCode, Doubao CLI), over ACP.
+- Conversations with streamed replies, tool calls shown as they happen,
+  permission questions answered in the conversation, handoffs between
+  agents, produced files, rename and delete.
+- Schedules (daily or weekly) that start a turn at the set time, or
+  point at an app so its owner keeps it up to date.
+- Apps an agent builds for you: open it, ask for changes, every change a
+  version you can return to; apps can declare tools and a backend, call
+  the agents, notify you and pin to the sidebar.
+- Connectors (MCP servers handed to every engine session), the Lark
+  channel, and Troupe's own MCP server so other agent tools can drive it.
+- The self-hosted browser entry (`troupe-server`), loopback only, token
+  bootstrapped into an HttpOnly cookie.
+- Ed25519-signed update feed.
+
+Not yet: LAN or public access with HTTPS, accounts and invitations, push
+to phones, the Rivet phone client.
+
+Known issue: the Windows MSI needs an administrator account (it writes a
+machine registry key); on a machine without that, use the portable zip.
+
+History of the work, in order:
 
 Delivery pipeline decision (docs/PIPELINE.md): ideas land as GitHub
 issues, Troupe members split them into board tasks, implement and self-verify on
@@ -11,7 +42,7 @@ self-hosted runners, and report three-state acceptance with screenshots.
 
 Project skeleton: the design contract and interactive prototype for the
 core screens, the Racket Core with its operation table (`status`,
-`members.list`, `members.get`), the `troupe-cli` adapter, the Glaze desktop
+`agents.list`, `agents.get`), the `troupe-cli` adapter, the Glaze desktop
 shell over the shared web UI, and the signed release pipeline.
 
 Mobile decision: the phone is a client only (no Racket on the phone), it
@@ -20,3 +51,66 @@ does not provide yet (the server side of that channel in Racket, and
 reach plus push outside the local network) are Troupe's to build. The
 first verification pass and what is still unverified are recorded in
 `docs/ARCHITECTURE.md`.
+
+Design: an Apps screen joins the prototype and the design contract. An agent
+builds a small tool for the user, it opens inside Troupe in its own frame, the
+user asks the owning agent for changes, and every change is a version that
+can be restored.
+
+Naming: the screens use plain names. Agents, Schedules (its own screen,
+with background tasks), Apps, Manage (Schedules, Connectors, Channels,
+Engines) and the account pages. The built-in agent is Assistant.
+
+Sidebar: it follows Octopus. Every agent is a row with its own conversations
+underneath, so a conversation is found by who it belongs to. Schedules,
+Connectors, Channels and Engines sit in one Manage group; the account entry
+at the bottom opens Notifications, Access and Account and appearance.
+Channels is a page of its own now (it used to be a setting under Access).
+
+Agents no longer carry per-agent capability switches: file and command
+permissions follow the engine's own settings, and Troupe asks the owner
+before an action that cannot be taken back.
+
+One word in the Core as well: troupe/core/agents.rkt, the agent record,
+agents.list / agents.get / agents.create / agents.update /
+agents.archive, POST api/agents, troupe_agents_* tools and
+troupe-cli agents.list (they were member, members.*). A roster stored
+before the rename (members.json) is read once; the next save writes
+agents.json. Agents are created, changed and archived one at a time;
+an archived agent keeps its conversations and can be restored.
+
+The separate Needs you screen is gone. A question or a confirmation is
+answered in the conversation, and the agent's row in the sidebar shows how
+many of its conversations wait for the owner.
+
+The Files screen is gone too. Agents keep clear of each other's files as
+a rule the Core enforces, not as a screen.
+
+Core: the built-in agent's id is now `assistant` (was `stagehand`).
+
+Engines: Gemini CLI is out. It stopped serving individual accounts on 2026-06-18 and sends them to Antigravity CLI, so the first version covers Claude Code, Codex, Antigravity CLI, ZCode and Doubao CLI.
+
+Chat: the first real turn. Inside the desktop shell, a message goes to the
+Core (`troupe/core/chat.rkt`), which runs the agent's engine over ACP and
+streams the reply back to the page (`POST /api/chat`, server-sent events
+`chunk` / `done` / `error`; `POST /api/chat/cancel` stops a turn). The
+engine process and session stay alive per conversation. The Assistant
+agent now runs on Doubao CLI, the engine verified on this machine; the
+other engines are listed in `troupe/engines/registry.rkt` with their
+launch command marked unverified until `scripts/acp-smoke.rkt` passes. The
+file:// preview without the shell keeps the fixture turn.
+Permissions: when the engine asks before a tool call, reads are allowed
+without asking and edits or commands become a confirmation card in the
+thread (`question` event on `POST /api/chat`, answered through
+`POST /api/chat/answer`; an unanswered question is refused after ten
+minutes). The idea of a tool policy comes from Octopus; the card in the
+conversation is Troupe's own.
+Engines: the adapter layer speaks ACP (JSON-RPC over the engine's stdio).
+One client, `troupe/engines/acp.rkt`, serves every engine that speaks it, so
+an engine is a launch command. It is tested against a stand-in engine
+process (handshake, session, a turn with streamed text, a permission
+request answered from the client) and with the real Doubao CLI end to end
+(handshake, session, a turn whose reply streams back, `end_turn`). The
+engine's `session/new` needs `mcpServers` as an array even when empty, and
+the client now sends it. `scripts/acp-smoke.rkt` runs one turn against any
+installed engine: `racket scripts/acp-smoke.rkt <cwd> doubao acp serve`.

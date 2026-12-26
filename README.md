@@ -1,44 +1,259 @@
 # Troupe
 
-A self-hosted team of long-lived AI agents that keep working while you are away. Members run on schedules and background tasks, hand work to each other, and come to you only when a decision is needed. Your data stays on your own machine or server.
+**Your own AI agents, on your own machine, working while you are away.**
 
-- **Members, not chat windows.** Each member has a role, capabilities you switch on or off, skills and connectors.
-- **Watch.** Everything that waits for you is in one place; schedules and background tasks keep running without a browser.
-- **Ledger.** See which files a member is changing so members do not overwrite each other.
-- **Bring your own engine.** Drive Claude Code, Codex or Gemini CLI, or use the built-in engine with your own API key.
-- **One Core, many entry points.** The desktop app, the browser, `troupe-cli` and MCP all call the same Racket Core.
+Troupe turns the coding CLIs you already pay for into a team of long-lived
+agents. You talk to them in a desktop app or from Lark (Feishu); they keep
+working on schedules, hand work to each other and come to you only when a
+decision is needed. Troupe runs each CLI itself, so it costs nothing beyond
+the subscription or API key you already have. Everything it stores stays on
+your machine.
 
-**Status:** project skeleton. The design contract and interactive prototype cover the core screens; the Core, the CLI adapter and the signed release pipeline are in place. The self-hosted service, conversations and schedules land in the next slices.
+## Why
 
-## Install
+A coding CLI is a capable agent, but it lives in one terminal window: it
+stops when you close the window, forgets you between sessions, and cannot
+reach you when it needs a decision. Troupe keeps the agent and takes away
+the terminal:
 
-No release has been published yet. When the first release ships, install it from the [releases page](https://github.com/turlamai-labs/troupe/releases):
+- **It keeps running.** A conversation goes on after you look away, and a
+  schedule starts a turn for an agent at the set time while the app is open.
+- **It remembers.** Every agent has its own instructions, placed before the
+  first message of each conversation it starts, and every conversation is
+  kept on disk.
+- **It can act.** An agent can ask another agent and get the reply in the
+  same turn, use the MCP servers you connect, and leave files for you.
+- **It reaches you.** A question from an agent becomes a desktop notification;
+  from Lark you write to the bot and the reply lands in the thread.
 
-- download the package for your platform and the matching `.sha256` file;
-- verify it before installing (`sha256sum -c Troupe-<version>-<platform>.zip.sha256` on Linux, `shasum -a 256 -c ...` on macOS, `Get-FileHash` on Windows);
-- the app checks for updates itself against an Ed25519-signed manifest.
+## What it looks like
 
-### Build from source
+- Every weekday morning a schedule starts a turn for your ops agent. It
+  reads what changed overnight, writes the note into `notes/`, and the
+  result is in the conversation when you sit down.
+- You ask one agent for a code review. It hands the tests to a second agent
+  through Troupe's own MCP server, and both replies land in your conversation.
+- From your phone you write to the bot in Lark. The agent chosen on the
+  Channels page answers in the thread, and a question comes back as numbered
+  options you answer by reply number.
+- On the Apps page you write one sentence about what you want and pick an
+  agent. It builds the first version in a build conversation of its own;
+  every change you ask for is a new version, and an older version can be
+  restored. A page an agent already wrote in a conversation can be registered
+  as an app too.
 
-Requires Racket (full distribution) with the `glaze` and `crypto` packages:
+## The ideas
 
-```sh
-raco pkg install --auto git+https://github.com/turlamai-labs/glaze.git crypto
-racket main.rkt          # desktop shell over the current UI
-racket app/cli.rkt status
+     
+ --- --- 
+  **Agent**   A durable assistant: a name, a one-line description, instructions, an engine and a model. It owns its conversations and schedules. An archived agent leaves every list but keeps its conversations.  
+  **Engine**   The CLI that does the thinking: Doubao CLI, ZCode, Claude Code, Codex or Antigravity CLI, with the sign-in the CLI already has on your machine. The Engines page shows which are installed and logged in. An agent does not know which engine runs it.  
+  **Conversation**   A session with one agent and a working directory. Replies stream in, tool calls are shown as they happen, and the history is kept on disk.  
+  **Delegation**   An agent hands a turn to another agent through Troupe's own MCP server and reads the reply. An agent that was itself called by an agent does not get this tool, so a chain cannot loop.  
+  **Connector**   An MCP server (stdio command or HTTP URL) that is passed to every engine session that accepts one.  
+  **Application**   A set of files an agent built, with an entry page. Two ways in: register a directory the agent already wrote in a conversation, or give a one-line brief and the owning agent builds it. Any change to the files is a new version; an older version can be restored. The page opens in its own sandbox and cannot reach your Troupe sign-in or your conversations.  
+  **Schedule**   A repeating prompt that starts one turn for an agent at the set time.  
+  **Channel**   An outside app that talks to the agents: Lark (Feishu) over one outbound long connection, or any MCP client.  
+  **`troupe-cli`**   The command line over the same operation table the app uses: `troupe-cli agents.list`, `troupe-cli chat`, `troupe-cli chat.send`.  
+
+## How it fits together
+
+```mermaid
+flowchart TB
+    you["You<br/>desktop app (Glaze) · troupe-cli"]
+    lark["Lark / Feishu<br/>long connection"]
+    outside["Any MCP client<br/>Claude Code · Codex · …"]
+
+    subgraph core["Troupe Core — Racket"]
+        ops["Operation table (keel)<br/>agents · chat · apps · status"]
+        sched["Schedules"]
+        larkc["Lark channel"]
+        conn["Connectors<br/>MCP servers"]
+    end
+
+    subgraph session["Engine session — one process per conversation"]
+        cli["doubao acp serve · zcode -p<br/>claude · codex · agy"]
+        troupe["Troupe MCP server<br/>app/mcp.rkt"]
+    end
+
+    work[("Working directories<br/>history · files · settings")]
+
+    you --> ops
+    lark --> larkc --> ops
+    sched --> ops
+    outside --> troupe
+    ops -- "ACP or headless, stdio" --> cli
+    cli -- "tools: delegation" --> troupe
+    troupe --> ops
+    cli -- "tools" --> conn
+    cli --- work
+    ops --- work
 ```
 
-Run the gates:
+**What happens when you send a message:**
+
+1. The Core finds the conversation's agent and builds the first message:
+   the agent's instructions, then your text.
+2. It starts the engine's CLI in the conversation's working directory, or
+   reuses the process it kept open, and passes it the connectors.
+3. The engine's output streams back as text and tool calls, and is written
+   to the history as it arrives.
+4. When the engine runs a tool of Troupe's own MCP server, the call goes back
+   to the operation table: it can read the roster or start a turn for
+   another agent and wait for the reply.
+5. Some turns start without you: a schedule that is due, a Lark message, or
+   a command from `troupe-cli`.
+
+The details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (Chinese).
+
+## Status
+
+What works today, end to end with Doubao CLI and ZCode:
+
+- **Engines.** Doubao (ACP) and ZCode (headless) drive conversations; Claude
+  Code, Codex and Antigravity are detected when installed and will be driven
+  through the same adapter.
+- **Agents.** Created, changed and archived one at a time in the app or from
+  the command line.
+- **Conversations.** Streaming replies, tool calls as they happen, rename
+  and delete, a desktop notification when an agent asks a question.
+- **Delegation.** Verified between two Doubao sessions: one agent calls the
+  other through `troupe_chat` and gets its reply.
+- **Connectors.** MCP servers are passed to engines that accept them.
+- **Applications.** Built from a brief (the owning agent builds it in a
+  conversation of its own) or registered from a directory written in a
+  conversation; a change to the files makes a new version; versions can be
+  restored and the app archived; the page opens in a sandbox. Other files a
+  conversation wrote are still listed and previewed.
+- **Schedules.** A repeating prompt runs for an agent at the set time while
+  the app is open. A schedule that targets an app has its owner
+  change the app on every run.
+- **Command line.** `troupe-cli` with JSON output: `status`, `agents.list`,
+  `agents.get`, `agents.create`, `agents.update`, `agents.archive`, `chat`
+  (one blocking turn), `chat.send` + `conversation.read` (a turn started in
+  the background and read when it ends), `apps.list`, `apps.create`
+  (`from=` an existing directory or `brief=` a one-line brief), `apps.change`,
+  `apps.restore`, `apps.archive`.
+- **Lark channel.** One outbound long connection (no public address, no
+  callback server). The owner writes to the bot privately or names it in a
+  group, and the agent chosen on the Channels page replies in the thread.
+  The first person to write privately is bound as the owner and can be
+  unbound there.
+
+**Known limits:**
+
+- The Lark channel is covered by protocol tests; it has not yet been run
+  against a real Feishu app. Images, files and audio are not read yet.
+- Claude Code, Codex and Antigravity have not been driven yet.
+- Doubao CLI is started with `--permission-mode bypass_permissions`: in its
+  default mode it asks the client before a session-level MCP tool call and
+  then fails the call anyway (see `docs/ARCHITECTURE.md`). File and command
+  permissions stay with the engine's own settings.
+- Schedules run only while the app is open.
+
+**Not yet:** a self-hosted server with a browser and phone client,
+invitations and multi-user access. Those pages say so instead of showing
+empty controls.
+
+## Quick start
+
+You need Racket (full distribution) and at least one engine CLI that is
+installed and signed in (`doubao`, `zcode`, `claude`, `codex` or `agy`).
+There is no release yet; build from source:
 
 ```sh
-raco test troupe/core/ shared/engine/
+git clone https://github.com/turlamai-labs/troupe.git && cd troupe
+raco pkg install --auto git+https://github.com/turlamai-labs/glaze.git \
+  git+https://github.com/turlamai-labs/keel.git \
+  git+https://github.com/turlamai-labs/mcp-stdio.git crypto
+racket main.rkt                 # the desktop app
+racket server.rkt              # or: the browser entry (prints a token URL; loopback only)
+racket app/cli.rkt status       # the same Core from the terminal
+```
+
+1. On the **Engines** page, see which engines are installed and signed in.
+2. Create an agent: a name, an engine and one line on what it is for.
+3. Start a conversation and say what you want done.
+
+## From a terminal: `troupe-cli`
+
+The command line talks to the same Core as the app and prints JSON.
+
+```sh
+racket app/cli.rkt agents.list
+racket app/cli.rkt agents.create name=Scout engine=doubao description="Research: dependencies, sources, comparisons"
+racket app/cli.rkt chat.send agent=scout conversation=research text="Which WebSocket library fits Racket 9?"
+racket app/cli.rkt conversation.read conversation=research
+```
+
+Exit codes: `0` the operation succeeded, `1` it failed, `2` the command
+line was wrong. `racket app/cli.rkt --help` prints every operation with its
+parameters.
+
+## Add Troupe to another MCP client
+
+`app/mcp.rkt` is the same server the engines use. Any MCP client can run it
+and gets the operation table as tools (`troupe_status`, `troupe_agents_list`,
+`troupe_chat`, …):
+
+```json
+{
+  "mcpServers": {
+    "troupe": {
+      "command": "racket",
+      "args": ["/path/to/troupe/app/mcp.rkt"]
+    }
+  }
+}
+```
+
+## Development
+
+```sh
+raco make main.rkt verify.rkt app/cli.rkt app/mcp.rkt
+raco test troupe/core/ troupe/engines/ shared/engine/ app/
 raco glaze schema check --json
 racket verify.rkt
 ```
 
-## Design preview
+CI runs the same gates on Linux, Windows and macOS, and fails if
+`public/shared.css` differs from `design/prototype/shared.css`.
+[AGENTS.md](AGENTS.md) has the rules for contributing, human or agent.
 
-Open `design/prototype/index.html` in a browser; `design/DESIGN.md` lists the review parameters (theme, language, screens, states, phone width).
+**Stack:** Racket with the Glaze desktop shell, keel (the operation table),
+and mcp-stdio. No Node, no browser runtime beyond the system webview.
+
+## Documentation
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the system fits together,
+  the engine adapter and the engine status table (Chinese)
+- [docs/PRODUCT.md](docs/PRODUCT.md): who it is for, what it ships as, and
+  the trust boundary (Chinese)
+- [design/DESIGN.md](design/DESIGN.md): the review parameters of the
+  interface prototype (theme, language, screens, states, phone width)
+- [CHANGELOG.md](CHANGELOG.md): what changed
+
+## Install a release
+
+No release has been published yet. When the first release ships, install it
+from the [releases page](https://github.com/turlamai-labs/troupe/releases):
+
+- download the package for your platform and the matching `.sha256` file;
+- verify it before installing (`sha256sum -c Troupe-<version>-<platform>.zip.sha256`
+  on Linux, `shasum -a 256 -c ...` on macOS, `Get-FileHash` on Windows);
+- the app checks for updates itself against an Ed25519-signed manifest.
+
+The package carries two more programs next to the app; all three share one
+data directory:
+
+| Program | Where | What it is |
+| --- | --- | --- |
+| `troupe-cli` | Windows: top of the install directory; macOS: `Troupe.app/Contents/MacOS/`; Linux: the install directory | the command line, JSON output (`troupe-cli status`, `troupe-cli agents.list`) |
+| `troupe-server` | same | the browser entry: `troupe-server [port]` prints a token URL to open in a browser on the same machine |
+
+The desktop app and the browser entry are the same interface over the same
+data; the installer and the portable archive (`.zip` / `.tar.gz`) carry the
+same files.
 
 ## License
 

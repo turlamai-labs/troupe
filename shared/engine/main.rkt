@@ -8,22 +8,114 @@
 (require glaze
          glaze/api-macros
          glaze/types
+         keel/error
+         keel/operation
+         racket/string
          (prefix-in core: "../../troupe/core/version.rkt")
-         (prefix-in members: "../../troupe/core/members.rkt")
+         (prefix-in agents: "../../troupe/core/agents.rkt")
+         (only-in "../../troupe/core/chat.rkt" chat-turn! chat-cancel! chat-answer!)
+         (only-in "../../troupe/core/connectors.rkt" load-connectors save-connectors! connector-value)
+         (only-in "../../troupe/core/artifacts.rkt" artifacts artifact-read)
+         (prefix-in apps: "../../troupe/core/apps.rkt")
+         (only-in "../../troupe/core/app-server.rkt" start-app-server! app-server-origin app-url
+                                               current-agent-api-handler current-notify-handler)
+         (only-in "../../troupe/core/app-callbacks.rkt" make-agent-api make-app-notify!)
+         "../../troupe/core/schedules.rkt"
+         (prefix-in settings: "../../troupe/core/settings.rkt")
+         (prefix-in sys: glaze/sys/main)
+         (only-in "../../troupe/core/history.rkt" history-entries history-summary history-load history-rename! history-delete!)
+         (only-in "../../troupe/engines/status.rkt" engine-statuses)
+         (only-in "../../troupe/core/lark.rkt" lark-status lark-configure! lark-unbind! lark-reload!)
          "../../troupe/core/ops.rkt"
          "updater.rkt")
 
 (provide api
          troupe-app-id
          app-version
-         troupe-members
+         troupe-agents
          apply-shell-appearance
          set-shell-appearance-setter!)
 
 (define troupe-app-id "io.glaze.Troupe")
 (define app-version core:app-version)
 
-(define (troupe-members) (map members:member->app-value (current-members)))
+;; The agents the shell shows; archived ones stay in the file only. The
+;; Core value has string keys; the wire value needs symbols so it is legal
+;; JSON (the HTTP carrier validates that; the native bridge tolerated it).
+(define (troupe-agents)
+  (map string-keys->symbols (map agents:agent->app-value (agents:active-agents (agents-now)))))
+
+;; The engine An agent thinks with; unknown ids fall back to the first agent.
+(define (agent-engine-id id)
+  (define all (agents-now))
+  (define m (or (for/first ([m (in-list all)] #:when (equal? (agents:agent-id m) id)) m)
+                (car all)))
+  (agents:agent-engine m))
+
+;; The agent's standing text, or empty for an unknown agent.
+(define (agent-instructions id)
+  (define all (agents-now))
+  (define m (for/first ([m (in-list all)] #:when (equal? (agents:agent-id m) id)) m))
+  (if m (agents:agent-instructions m) ""))
+
+;; ---------- notifications -----------------------------------------------------
+;; A question from an engine is the one thing worth a desktop
+;; notification. The owner can turn it off, and quiet hours (23:00 to
+;; 08:00 local) hold it back; the question still waits in the app.
+(define (notify-owner! agent-id title)
+  (when (settings:setting-ref "notify.device" #t)
+    (define h (date-hour (seconds->date (current-seconds))))
+    (unless (and (settings:setting-ref "notify.quiet" #f) (or (>= h 23) (< h 8)))
+      (define m (for/first ([m (in-list (agents-now))] #:when (equal? (agents:agent-id m) agent-id)) m))
+      (with-handlers ([exn:fail? void])
+        (sys:notify! (format "Troupe · ~a" (if m (agents:agent-name m) agent-id))
+                     (if (and (string? title) (> (string-length title) 0)) title "The agent waits for you"))))))
+
+;; ---------- schedules ------------------------------------------------------
+;; One runner for the whole app. A due schedule runs one turn in a
+;; conversation of its own through the same chat path the page uses;
+;; the reply lands in the history and the sidebar picks it up.
+(define schedule-run!
+  (make-parameter (lambda (agent conversation prompt s)
+                    (define a (and (non-empty-string? (schedule-app s)) (apps:find-app (schedule-app s))))
+                    (if a
+                        ;; A schedule that names an app: its owner changes the
+                        ;; app (a new version), the text is the change request.
+                        (apps:application-change! a prompt)
+                        (chat-turn! (agent-engine-id agent) conversation prompt void #f #f (agent-instructions agent))))))
+
+(define schedules-box (start-scheduler! (lambda (m c p s) ((schedule-run!) m c p s))))
+
+;; ---------- Lark channel ------------------------------------------------
+;; One long connection for the whole app, brought up from the stored
+;; settings at start and restarted whenever the Channels page saves.
+(lark-reload!)
+
+;; ---------- application pages -------------------------------------------
+;; One loopback server for the whole app: every application's page is
+;; served from it, so the page and its backend share an origin and the
+;; page's own `fetch("api/…")` reaches the backend. Bound to the
+;; loopback interface only; the Host check in app-server keeps a page
+;; on the network from reading an app through it.
+(start-app-server!)
+
+;; What a running app may ask: the agents it can address, one question
+;; answered by an agent in a conversation of the app's own, and a way
+;; to tell the person. The same chat path the page uses.
+(current-agent-api-handler
+ (make-agent-api
+  (lambda (agent conversation prompt)
+    (chat-turn! (agent-engine-id agent) conversation prompt void #f #f (agent-instructions agent)))
+  (lambda ()
+    (map (lambda (m) (hash 'id (agents:agent-id m) 'name (agents:agent-name m) 'description (agents:agent-description m)))
+         (agents:active-agents (agents-now))))))
+(current-notify-handler
+ (make-app-notify!
+  (lambda (title body quiet)
+    (when (settings:setting-ref "notify.device" #t)
+      (define h (date-hour (seconds->date (current-seconds))))
+      (unless (and (or quiet (settings:setting-ref "notify.quiet" #f)) (or (>= h 23) (< h 8)))
+        (with-handlers ([exn:fail? void]) (sys:notify! title body)))))))
 
 ;; ---------- shell appearance ------------------------------------------
 ;; The page's theme choice reaches the native title bar through this
@@ -36,7 +128,7 @@
 
 (define (apply-shell-appearance mode)
   (define normalized
-    (cond [(member mode '("system" "light" "dark")) mode]
+    (cond [(ormap (lambda (m) (equal? m mode)) '("system" "light" "dark")) mode]
           [else #f]))
   (if normalized
       (begin ((shell-appearance-setter) normalized)
@@ -44,6 +136,39 @@
       (hasheq 'ok #f 'error "unknown mode" 'mode mode)))
 
 ;; ---------- routes -----------------------------------------------------
+
+;; An application result for the page: the application, or the code of
+;; the reason it was refused (name-taken, bad-source, no-way, not-found).
+;; The Core hands out string keys (the MCP and CLI shape); the bridge
+;; wants symbol keys at every level.
+(define (string-keys->symbols v)
+  (cond [(hash? v) (for/hasheq ([(k x) (in-hash v)])
+                     (values (if (string? k) (string->symbol k) k) (string-keys->symbols x)))]
+        [(list? v) (map string-keys->symbols v)]
+        [else v]))
+
+(define (app-outcome a)
+  (if (symbol? a)
+      (hasheq 'ok #f 'error (symbol->string a))
+      (hasheq 'ok #t 'application (live-app-value a))))
+
+;; An application with the loopback URL its page loads from.
+(define (live-app-value a)
+  (define v (apps:application->value a))
+  (string-keys->symbols
+   (if (app-server-origin)
+       (hash-set v "url" (app-url (apps:application-id a)))
+       v)))
+
+;; An operation's result in the page's shape: the value under its
+;; operation's key, or the code and the reason it was refused.
+(define (op-result name input)
+  (define result (call-operation troupe-operations name input))
+  (if (call-result-ok? result)
+      (hasheq 'ok #t 'result (string-keys->symbols (call-result-value result)))
+      (hasheq 'ok #f
+              'error (app-error-code (call-result-value result))
+              'message (app-error-message (call-result-value result)))))
 
 (define-api-routes api
   [(GET "api/health" #:returns (grecord "Health" "ok" GBool
@@ -55,9 +180,39 @@
    (app-meta)
    (hasheq 'name "Troupe" 'version app-version)]
 
-  [(POST "api/members" #:returns GValue)
-   (members)
-   (hasheq 'ok #t 'members (troupe-members))]
+  [(POST "api/agents" #:returns GValue)
+   (agents)
+   (hasheq 'ok #t 'agents (troupe-agents))]
+
+  ;; What the engine page shows: whether each engine can start here and
+  ;; the version it reports.
+  [(POST "api/engines" #:returns GValue)
+   (engines)
+   (hasheq 'ok #t 'engines (engine-statuses))]
+
+  ;; MCP servers the owner registered; a new engine session gets them all.
+  [(POST "api/connectors" #:returns GValue)
+   (connectors)
+   (hasheq 'ok #t 'connectors (map connector-value (load-connectors)))]
+
+  [(POST "api/connectors/save" #:returns GValue)
+   (connectors-save [connectors GValue])
+   (hasheq 'ok #t 'connectors (map connector-value (save-connectors! (body-list connectors 'connectors "connectors"))))]
+
+  ;; One agent at a time: create, change settings, archive. These call
+  ;; the same operations the CLI and the MCP server call, so two surfaces
+  ;; editing different agents never overwrite each other.
+  [(POST "api/agents/create" #:returns GValue)
+   (agents-create [fields GValue])
+   (agent-result (call-operation troupe-operations "agents.create" (body-map fields)))]
+
+  [(POST "api/agents/update" #:returns GValue)
+   (agents-update [fields GValue])
+   (agent-result (call-operation troupe-operations "agents.update" (body-map fields)))]
+
+  [(POST "api/agents/archive" #:returns GValue)
+   (agents-archive [id GString])
+   (agent-result (call-operation troupe-operations "agents.archive" (hash "id" id)))]
 
   [(POST "api/app/set-appearance" #:returns GValue)
    (app-set-appearance [mode GString "system"])
@@ -72,4 +227,226 @@
          (hasheq 'ok #t 'update-available #t
                  'version (hash-ref candidate 'version)
                  'url (hash-ref candidate 'url))
-         (hasheq 'ok #t 'update-available #f)))])
+         (hasheq 'ok #t 'update-available #f)))]
+
+  ;; One turn, streamed: "chunk" carries a piece of the reply as it
+  ;; arrives, "done" ends the turn, "error" ends it without a reply.
+  [(POST "api/chat" #:returns GValue)
+   (chat [agent GString] [conversation GString] [text GString])
+   (event-stream-response
+    (lambda (send)
+      (with-handlers ([exn:fail? (lambda (e) (send 'error (hasheq 'message (exn-message e))))])
+        (define result (chat-turn! (agent-engine-id agent) conversation text
+                                   (lambda (piece) (send 'chunk (hasheq 'text piece)))
+                                   (lambda (question) (notify-owner! agent (hash-ref question 'title "")) (send 'question question))
+                                   (lambda (tool) (send 'tool tool)) (agent-instructions agent)))
+        (send 'done (hasheq 'stopReason (hash-ref result 'stopReason "end_turn"))))))]
+
+  [(POST "api/chat/cancel" #:returns GValue)
+   (chat-cancel [conversation GString])
+   (hasheq 'ok #t 'cancelled (and (chat-cancel! conversation) #t))]
+
+  [(POST "api/chat/answer" #:returns GValue)
+   (chat-answer [conversation GString] [optionId GString])
+   (hasheq 'ok #t 'answered (and (chat-answer! conversation optionId) #t))]
+
+  ;; Every stored conversation for the sidebar, newest first. Each one
+  ;; carries the agent that owns it: the agent whose engine answered.
+  [(POST "api/conversations" #:returns GValue)
+   (conversations)
+   (hasheq 'ok #t
+           'conversations (for/list ([e (in-list (history-entries))])
+                            (define s (history-summary (car e)))
+                            (define owner (for/or ([m (in-list (troupe-agents))]
+                                                   #:when (equal? (hash-ref m 'engine) (hash-ref s 'engine)))
+                                            (hash-ref m 'id)))
+                            (hash-set* s 'at (cdr e) 'agent (or owner "assistant"))))]
+
+  ;; The events of one stored conversation, oldest first, as written.
+  [(POST "api/history" #:returns GValue)
+   (history [conversation GString])
+   (hasheq 'ok #t 'events (history-load conversation))]
+
+  ;; The owner names or removes a conversation.
+  [(POST "api/conversations/rename" #:returns GValue)
+   (conversations-rename [conversation GString] [title GString])
+   (hasheq 'ok #t 'title (history-rename! conversation title))]
+
+  [(POST "api/conversations/delete" #:returns GValue)
+   (conversations-delete [conversation GString])
+   (hasheq 'ok #t 'deleted (history-delete! conversation))]
+
+  ;; Files engines left in conversation directories, and one of them
+  ;; for the preview.
+  [(POST "api/apps" #:returns GValue)
+   (apps)
+   (hasheq 'ok #t 'artifacts (artifacts) 'applications (map live-app-value (apps-now)))]
+
+  [(POST "api/apps/file" #:returns GValue)
+   (apps-file [conversation GString] [name GString])
+   (define file (with-handlers ([exn:fail? (lambda (_) #f)]) (artifact-read conversation name)))
+   (if file (hasheq 'ok #t 'file file) (hasheq 'ok #f))]
+
+  ;; Applications: the record, built from a directory the agent wrote
+  ;; or from a brief the owning agent builds in a turn of its own.
+  [(POST "api/apps/create" #:returns GValue)
+   (apps-create [name GString] [description GString] [icon GString] [agent GString]
+                [conversation GString] [from GString] [brief GString])
+   ;; An application built from the Apps page gets a conversation of
+   ;; its own, named after it, so its build and changes are one thread
+   ;; in the sidebar.
+   (define conv
+     (if (string=? (string-trim conversation) "")
+         (format "app~a" (number->string (inexact->exact (floor (current-inexact-milliseconds))) 16))
+         conversation))
+   (define outcome
+     (apps:application-create! name description icon agent conv
+                               (if (string=? from "") #f from)
+                               (if (string=? brief "") #f brief)))
+   (when (and (apps:application? outcome) (string=? (string-trim conversation) ""))
+     (with-handlers ([exn:fail? void]) (history-rename! conv (format "App: ~a" (apps:application-name outcome)))))
+   (app-outcome outcome)]
+
+  [(POST "api/apps/open" #:returns GValue)
+   (apps-open [id GString] [version GString])
+   (define a (apps:find-app id))
+   (define v (string->number version))
+   (define file (and a (with-handlers ([exn:fail? (lambda (_) #f)]) (apps:application-read a (and v (exact-positive-integer? v) v)))))
+   (if file (hasheq 'ok #t 'file file) (hasheq 'ok #f))]
+
+  [(POST "api/apps/change" #:returns GValue)
+   (apps-change [id GString] [text GString])
+   (define a (apps:find-app id))
+   (if a (app-outcome (apps:application-change! a text)) (hasheq 'ok #f 'error "not-found"))]
+
+  [(POST "api/apps/update" #:returns GValue)
+   (apps-update [id GString] [name GString] [description GString] [icon GString] [from GString])
+   (define a (apps:find-app id))
+   (if a
+       (app-outcome (apps:application-update! a
+                                             #:name (if (string=? name "") #f name)
+                                             #:description (if (string=? description "") #f description)
+                                             #:icon (if (string=? icon "") #f icon)
+                                             #:from (if (string=? from "") #f from)))
+       (hasheq 'ok #f 'error "not-found"))]
+
+  [(POST "api/apps/restore" #:returns GValue)
+   (apps-restore [id GString] [version GString])
+   (define a (apps:find-app id))
+   (define v (string->number version))
+   (if (and a v)
+       (app-outcome (apps:application-restore! a v))
+       (hasheq 'ok #f 'error "not-found"))]
+
+  [(POST "api/apps/archive" #:returns GValue)
+   (apps-archive [id GString])
+   (define a (apps:find-app id))
+   (if a (app-outcome (apps:application-set-archived! a #t)) (hasheq 'ok #f 'error "not-found"))]
+
+  ;; Undoing an archive, and pinning an app to the sidebar.
+  [(POST "api/apps/unarchive" #:returns GValue)
+   (apps-unarchive [id GString])
+   (define a (apps:find-app id))
+   (if a (app-outcome (apps:application-set-archived! a #f)) (hasheq 'ok #f 'error "not-found"))]
+
+  [(POST "api/apps/pin" #:returns GValue)
+   (apps-pin [id GString] [pinned GBool])
+   (define a (apps:find-app id))
+   (if a (app-outcome (apps:application-set-pinned! a (if pinned (current-seconds) #f))) (hasheq 'ok #f 'error "not-found"))]
+
+  ;; What an app's manifest offers and the state of its backend, both
+  ;; read live; the same operations the MCP server exposes, so a tool
+  ;; list the agent sees and the one the page shows cannot disagree.
+  [(POST "api/apps/tools" #:returns GValue)
+   (apps-tools [id GString])
+   (op-result "apps.tools" (hash "id" id))]
+
+  [(POST "api/apps/backend" #:returns GValue)
+   (apps-backend [id GString])
+   (op-result "apps.backend" (hash "id" id))]
+
+  [(POST "api/apps/backend/stop" #:returns GValue)
+   (apps-backend-stop [id GString])
+   (op-result "apps.backend.stop" (hash "id" id))]
+
+  [(POST "api/apps/call" #:returns GValue)
+   (apps-call [id GString] [tool GString] [arguments GValue])
+   (op-result "apps.call" (hash "id" id "tool" tool "arguments" (if (hash? arguments) (body-map arguments) (hash))))]
+
+  ;; Schedules: the list the runner works from, replaced whole on save.
+  ;; A kept id keeps its last run so saving does not re-run today's turn.
+  [(POST "api/schedules" #:returns GValue)
+   (schedules)
+   (hasheq 'ok #t 'schedules (map schedule-value (unbox schedules-box)))]
+
+  [(POST "api/schedules/save" #:returns GValue)
+   (schedules-save [schedules GValue])
+   (define old (unbox schedules-box))
+   (define saved
+     (for/list ([v (in-list (body-list schedules 'schedules "schedules"))])
+       (define s (schedule-from-value v))
+       (define prev (for/first ([o (in-list old)] #:when (equal? (schedule-id o) (schedule-id s))) o))
+       (if prev (struct-copy schedule s [last (schedule-last prev)] [last-state (schedule-last-state prev)]) s)))
+   (set-box! schedules-box saved)
+   (save-schedules! saved)
+   (hasheq 'ok #t 'schedules (map schedule-value saved))]
+
+  ;; Owner preferences the Core reads (notifications and their quiet
+  ;; hours); one key at a time.
+  [(POST "api/settings" #:returns GValue)
+   (settings)
+   (hasheq 'ok #t 'settings (settings:settings-value))]
+
+  [(POST "api/settings/save" #:returns GValue)
+   (settings-save [key GString] [value GValue])
+   (settings:setting-set! key value)
+   (hasheq 'ok #t 'settings (settings:settings-value))]
+
+  ;; The Lark channel: whether the long connection is up, who is bound
+  ;; as the owner and which agent answers. The secret is never returned.
+  [(POST "api/lark" #:returns GValue)
+   (lark)
+   (hasheq 'ok #t 'lark (lark-status))]
+
+  [(POST "api/lark/save" #:returns GValue)
+   (lark-save [appId GString] [appSecret GString] [agent GString] [enabled GBool])
+   ;; An empty secret keeps the stored one, so the page can show the
+   ;; form without the secret.
+   (define secret (if (string=? (string-trim appSecret) "")
+                      (settings:setting-ref "lark.appSecret" "")
+                      appSecret))
+   (lark-configure! appId secret agent enabled)
+   (hasheq 'ok #t 'lark (lark-status))]
+
+  [(POST "api/lark/unbind" #:returns GValue)
+   (lark-unbind)
+   (hasheq 'ok #t 'lark (lark-unbind!))])
+
+;; An object from the page with every key spelled as a string, which is
+;; what the operation table's handlers read.
+(define (body-map v)
+  (if (hash? v)
+      (for/hash ([(k value) (in-hash v)])
+        (values (if (symbol? k) (symbol->string k) k) value))
+      (hash)))
+
+;; An agent operation's result for the page: the agent and the roster
+;; it now shows, or the error code and message.
+(define (agent-result result)
+  (if (call-result-ok? result)
+      (hasheq 'ok #t 'agent (call-result-value result) 'agents (troupe-agents))
+      (hasheq 'ok #f
+              'error (app-error-code (call-result-value result))
+              'message (app-error-message (call-result-value result))
+              'agents (troupe-agents))))
+
+;; The page posts {key: [...]}; GValue may hand the object over with
+;; symbol or string keys, so both spellings are accepted. A bare list is
+;; taken as is.
+(define (body-list v . keys)  (cond [(list? v) v]
+        [(hash? v)
+         (or (for/first ([k (in-list keys)] #:when (hash-has-key? v k))
+               (define l (hash-ref v k))
+               (and (list? l) l))
+             '())]
+        [else '()]))

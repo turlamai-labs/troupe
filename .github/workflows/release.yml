@@ -76,12 +76,12 @@ jobs:
       - name: Install glaze
         run: |
           raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/glaze.git#efa18d4e1a5620060a500abaa89dfb12d86c44f2
-          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404
+          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404 git+https://github.com/turlamai-labs/mcp-stdio.git#3df8c5cb7710c0e62c702476db48835e17be9d24
 
       # the updater verifies manifests through the crypto package (libcrypto
       # FFI bundled with the Racket distribution)
       - name: Install crypto
-        run: raco pkg install --auto --no-docs --skip-installed crypto
+        run: raco pkg install --auto --no-docs --skip-installed git+https://github.com/rmculpepper/crypto.git?path=crypto#713eaaf45a5e6c55bd3e97a32b2a90f61ef13c4f
       # The installer toolchains glaze degrades across: dpkg-deb is stock
       # on ubuntu runners, rpmbuild comes from apt, appimagetool ships as
       # an AppImage (run with APPIMAGE_EXTRACT_AND_RUN=1 — no FUSE on CI),
@@ -98,6 +98,18 @@ jobs:
             "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${TOOLARCH}.AppImage"
           chmod +x /usr/local/bin/appimagetool
           appimagetool --version || true
+
+      - name: Companion programs (troupe-cli, troupe-server)
+        run: |
+          # Standalone builds placed in dist before glaze's installer step,
+          # so every package (installer and portable) carries them next to
+          # the app: the command line and the self-hosted service use the
+          # app's data directory. Each is run once here.
+          mkdir -p dist
+          raco exe -o dist/troupe-cli app/cli.rkt
+          raco exe -o dist/troupe-server server.rkt
+          chmod u+w dist/troupe-cli dist/troupe-server
+          ./dist/troupe-cli status > /dev/null
 
       - name: Package
         run: |
@@ -246,23 +258,14 @@ jobs:
       - name: Install glaze
         run: |
           raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/glaze.git#efa18d4e1a5620060a500abaa89dfb12d86c44f2
-          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404
+          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404 git+https://github.com/turlamai-labs/mcp-stdio.git#3df8c5cb7710c0e62c702476db48835e17be9d24
 
       # the updater verifies manifests through the crypto package (libcrypto
       # FFI bundled with the Racket distribution)
       - name: Install crypto
-        run: raco pkg install --auto --no-docs --skip-installed crypto
+        run: raco pkg install --auto --no-docs --skip-installed git+https://github.com/rmculpepper/crypto.git?path=crypto#713eaaf45a5e6c55bd3e97a32b2a90f61ef13c4f
       - name: App icon (icns from icon-512.png)
-        run: |
-          ICONSET=dist/icon.iconset
-          mkdir -p "$ICONSET"
-          for spec in 16 32 128 256 512; do
-            sips -z $spec $spec assets/icon-512.png --out "$ICONSET/icon_${spec}x${spec}.png" >/dev/null
-            dbl=$((spec * 2))
-            sips -z $dbl $dbl assets/icon-512.png --out "$ICONSET/icon_${spec}x${spec}@2x.png" >/dev/null
-          done
-          iconutil -c icns "$ICONSET" -o dist/Troupe.icns
-          rm -rf "$ICONSET"
+        run: racket scripts/make-icons.rkt icns
 
       - name: Provision Developer ID certificate
         if: env.MACOS_SIGNING_CONFIGURED == 'true'
@@ -328,11 +331,26 @@ jobs:
           echo "::error::Tag releases must be production-signed: set the macOS signing secrets (DEVELOPER_ID_P12_B64, DEVELOPER_ID_P12_PASSWORD, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8_B64) on this repository before tagging."
           exit 1
 
+      - name: Companion programs (troupe-cli, troupe-server)
+        run: |
+          # Standalone builds moved into the bundle below (before the
+          # re-seal), so the command line and the self-hosted service ship
+          # inside the app, as the family's installer contract requires.
+          mkdir -p build
+          raco exe -o build/troupe-cli app/cli.rkt
+          raco exe -o build/troupe-server server.rkt
+          chmod u+w build/troupe-cli build/troupe-server
+          ./build/troupe-cli status > /dev/null
+
       - name: Inject app icon (raco exe --icns does not reach the .app wrapper)
         run: |
           APP=dist/Troupe.app
           cp dist/Troupe.icns "$APP/Contents/Resources/Troupe.icns"
           /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string Troupe" "$APP/Contents/Info.plist"
+          # The companion programs live in Contents/MacOS (family contract);
+          # the page they serve stays next to the app's own copy.
+          cp build/troupe-cli build/troupe-server "$APP/Contents/MacOS/"
+          "$APP/Contents/MacOS/troupe-cli" status > /dev/null
           # The Resources copy invalidated the previous seal: re-sign the
           # outer bundle (nested signatures stay); hardened runtime and a
           # secure timestamp are what notarization needs from a real identity.
@@ -428,12 +446,12 @@ jobs:
       - name: Install glaze
         run: |
           raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/glaze.git#efa18d4e1a5620060a500abaa89dfb12d86c44f2
-          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404
+          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404 git+https://github.com/turlamai-labs/mcp-stdio.git#3df8c5cb7710c0e62c702476db48835e17be9d24
 
       # the updater verifies manifests through the crypto package (libcrypto
       # FFI bundled with the Racket distribution)
       - name: Install crypto
-        run: raco pkg install --auto --no-docs --skip-installed crypto
+        run: raco pkg install --auto --no-docs --skip-installed git+https://github.com/rmculpepper/crypto.git?path=crypto#713eaaf45a5e6c55bd3e97a32b2a90f61ef13c4f
       # WiX pinned to v5.0.2 like the taskly/termpilot/bitsmith release
       # pipelines: v7 gates builds behind the OSMF EULA acceptance
       # (WIX7015). glaze falls back to NSIS, then zip, by tool
@@ -443,20 +461,20 @@ jobs:
         run: dotnet tool install --global wix --version 5.0.2
 
       - name: App icon (ico from icon-512.png)
-        shell: pwsh
+        shell: bash
+        run: racket scripts/make-icons.rkt ico
+
+      - name: Companion programs (troupe-cli.exe, troupe-server.exe)
+        shell: bash
         run: |
-          Add-Type -AssemblyName System.Drawing
-          New-Item -ItemType Directory -Force dist | Out-Null
-          $src = [System.Drawing.Image]::FromFile("$PWD/assets/icon-512.png")
-          $bmp = New-Object System.Drawing.Bitmap 256, 256
-          $g = [System.Drawing.Graphics]::FromImage($bmp)
-          $g.InterpolationMode = 'HighQualityBicubic'
-          $g.DrawImage($src, 0, 0, 256, 256)
-          $icon = [System.Drawing.Icon]::FromHandle($bmp.GetHicon())
-          $fs = [System.IO.File]::Create("$PWD/dist/Troupe.ico")
-          $icon.Save($fs)
-          $fs.Close()
-          $g.Dispose(); $bmp.Dispose(); $src.Dispose()
+          # Standalone builds placed in dist before glaze's installer step,
+          # so the MSI and the portable zip both carry them at the top of
+          # the install directory (the family's installer contract).
+          mkdir -p dist
+          raco exe -o dist/troupe-cli.exe app/cli.rkt
+          raco exe -o dist/troupe-server.exe server.rkt
+          chmod u+w dist/troupe-cli.exe dist/troupe-server.exe
+          ./dist/troupe-cli.exe status > /dev/null
 
       - name: Package
         shell: bash
@@ -519,7 +537,7 @@ jobs:
 
       - name: Install glaze and crypto
         run: |
-          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/glaze.git#efa18d4e1a5620060a500abaa89dfb12d86c44f2 git+https://github.com/turlamai-labs/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404 crypto
+          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/glaze.git#efa18d4e1a5620060a500abaa89dfb12d86c44f2 git+https://github.com/turlamai-labs/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404 git+https://github.com/turlamai-labs/mcp-stdio.git#3df8c5cb7710c0e62c702476db48835e17be9d24 crypto
 
       - name: Download all artifacts
         uses: actions/download-artifact@v4

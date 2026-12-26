@@ -1,0 +1,82 @@
+#lang racket/base
+
+;; A conversation turn over the ACP client against the stand-in engine:
+;; the reply streams back piece by piece, the turn ends with the
+;; engine's stop reason, an engine that cannot run yet is refused before
+;; any process starts, and cancelling with nothing running is a no-op.
+
+(require rackunit
+         racket/file
+         "history.rkt"
+         racket/runtime-path
+         racket/string
+         "chat.rkt")
+
+(define-runtime-path fake-agent "../engines/acp-fake-agent.rkt")
+(define-runtime-path fake-headless "../engines/headless-fake-agent.rkt")
+(define racket-exe (path->string (find-system-path 'exec-file)))
+
+(define work (make-temporary-file "troupe-chat-test-~a" (quote directory)))
+(define prompts null)
+
+(parameterize ([current-workspace work]
+               [current-history-dir work]
+               [current-launcher (lambda (id)
+                                   (cond [(equal? id "doubao") (list racket-exe (path->string fake-agent))]
+                                         [(equal? id "zcode") (list racket-exe (path->string fake-headless))]
+                                         [else #f]))]
+               [current-troupe-mcp #f])
+  (define chunks null)
+  (define result (chat-turn! "doubao" "c1" "ping" (lambda (piece) (set! chunks (append chunks (list piece))))))
+  (check-equal? (string-join chunks "") "pong")
+  (check-equal? (hash-ref result 'stopReason) "end_turn")
+  (check-true (directory-exists? (build-path work "c1")) "the engine got a working directory")
+
+  ;; A second turn in the same conversation reuses the engine session.
+  (set! chunks null)
+  (check-equal? (hash-ref (chat-turn! "doubao" "c1" "again" (lambda (piece) (set! chunks (append chunks (list piece))))) 'stopReason)
+                "end_turn")
+
+  ;; Listed engines whose launch command is not verified yet.
+  (check-exn #rx"还不能运行" (lambda () (chat-turn! "claude-code" "c1" "ping" void)))
+  (check-exn #rx"还不能运行" (lambda () (chat-turn! "no-such-engine" "c1" "ping" void)))
+
+  ;; A headless engine runs one process per turn and resumes the session
+  ;; of the conversation's first reply.
+  (check-equal? (hash-ref (chat-turn! "zcode" "c3" "hi" void) 'text) "fresh")
+  (check-equal? (hash-ref (chat-turn! "zcode" "c3" "again" void) 'text) "resumed")
+
+  (check-false (chat-cancel! "nothing-running"))
+  (check-exn exn:fail? (lambda () (chat-turn! "doubao" "c1" "   " void)) "empty text is refused")
+
+  ;; The engine asks before running a tool: the question reaches the
+  ;; owner during the turn and the answer goes back to the engine.
+  (define asked null)
+  (define asked-result
+    (chat-turn! "doubao" "c2" "run it" void
+                (lambda (q) (set! asked (list q)) (chat-answer! "c2" "allow"))))
+  (check-equal? (hash-ref (car asked) 'title) "run make")
+  (check-equal? (map (lambda (o) (hash-ref o 'optionId)) (hash-ref (car asked) 'options)) '("allow" "deny"))
+  (check-equal? (hash-ref asked-result 'outcome) "allow")
+
+  ;; Every turn lands in the conversation's history, questions included.
+  (define (types id) (map (lambda (e) (hash-ref e 'type)) (history-load id)))
+  (check-equal? (types "c1") '("user" "tool" "tool" "agent" "user" "tool" "tool" "agent"))
+  (check-equal? (hash-ref (list-ref (history-load "c1") 3) 'text) "pong")
+  (check-equal? (types "c2") '("user" "tool" "question" "tool" "agent"))
+  (check-equal? (hash-ref (list-ref (history-load "c2") 2) 'answer) "allow")
+  (check-equal? (hash-ref (list-ref (history-load "c2") 3) 'status) "completed")
+  (check-equal? (types "c3") '("user" "agent" "user" "agent"))
+
+  ;; The agent's standing text goes in front of the first prompt of a
+  ;; conversation only, and is recorded once in the history.
+  (chat-turn! "doubao" "c4" "first" void #f #f "Be brief.")
+  (chat-turn! "doubao" "c4" "second" void #f #f "Be brief.")
+  (check-equal? (types "c4") '("instructions" "user" "tool" "tool" "agent" "user" "tool" "tool" "agent"))
+  (check-equal? (hash-ref (car (history-load "c4")) 'text) "Be brief.")
+  (define sent (file->lines (build-path work "c4" "prompt.txt")))
+  (check-equal? sent '("Be brief." "" "---" "" "first" "second"))
+
+  (check-equal? (history-conversations) '("c4" "c2" "c3" "c1")))
+
+(delete-directory/files work)
