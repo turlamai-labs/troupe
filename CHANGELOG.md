@@ -36,6 +36,10 @@ machine registry key); on a machine without that, use the portable zip.
 
 History of the work, in order:
 
+Delivery pipeline decision (docs/PIPELINE.md): ideas land as GitHub
+issues, Troupe members split them into board tasks, implement and self-verify on
+self-hosted runners, and report three-state acceptance with screenshots.
+
 Project skeleton: the design contract and interactive prototype for the
 core screens, the Racket Core with its operation table (`status`,
 `agents.list`, `agents.get`), the `troupe-cli` adapter, the Glaze desktop

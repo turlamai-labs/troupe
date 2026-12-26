@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-kit-id="troupe">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Troupe — 自托管的长期运行智能体团队</title>
+    <meta name="description" content="Troupe 是自托管的 AI 智能体团队：成员按计划和后台任务持续工作、互相交接，只在需要决策时来找你。数据留在你自己的机器或服务器上。">
+    <link rel="canonical" href="https://troupe.jrtx.site/">
+    <meta name="theme-color" content="#D97757">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Troupe">
+    <meta property="og:title" content="Troupe — 自托管的长期运行智能体团队">
+    <meta property="og:description" content="Troupe 是自托管的 AI 智能体团队：成员按计划和后台任务持续工作、互相交接，只在需要决策时来找你。数据留在你自己的机器或服务器上。">
+    <meta property="og:url" content="https://troupe.jrtx.site/">
+    <meta name="twitter:card" content="summary">
+
+    <!-- Theme pre-paint: apply before the stylesheet paints, no flash. -->
+    <script>
+        (function () {
+            var t;
+            try { t = localStorage.getItem('troupe-theme'); } catch (e) { }
+            if (t !== 'dark' && t !== 'light') {
+                t = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+            }
+            document.documentElement.dataset.theme = t;
+        })();
+    </script>
+
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="family.css">
+    <link rel="stylesheet" href="site.css">
+    <link rel="preload" href="fonts/newsreader-latin-var.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="fonts/inter-latin-var.woff2" as="font" type="font/woff2" crossorigin>
+    <script src="family.js" defer></script>
+</head>
+
+<body>
+    <header class="kit-nav">
+        <div class="kit-container kit-nav-inner">
+            <a class="kit-brand" href="/">
+                <svg class="kit-brand-mark" viewBox="0 0 24 24" fill="var(--kit-accent)"><rect width="24" height="24" rx="6" /></svg>
+                <span data-i18n="nav.brand">Troupe</span>
+            </a>
+            <nav class="kit-nav-links">
+                <a href="#why" data-i18n="nav.why">为什么</a>
+                <a href="#how" data-i18n="nav.how">工作方式</a>
+                <a href="#status" data-i18n="nav.status">现状</a>
+                <a href="#start" data-i18n="nav.start">开始</a>
+                <a href="https://github.com/turlamai-labs/troupe" data-i18n="nav.github">GitHub</a>
+            </nav>
+            <div class="kit-nav-actions">
+                <div class="kit-lang">
+                    <button class="kit-lang-btn" type="button" aria-haspopup="true" aria-expanded="false">
+                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6.2" /><path d="M1.8 8h12.4M8 1.8c-4.6 4-4.6 8.4 0 12.4 4.6-4 4.6-8.4 0-12.4z" /></svg>
+                        <span class="kit-lang-current">简体中文</span>
+                    </button>
+                    <ul class="kit-lang-menu">
+                        <li><button type="button" data-kit-lang="zh">简体中文</button></li>
+                        <li><button type="button" data-kit-lang="en">English</button></li>
+                    </ul>
+                </div>
+                <button class="kit-icon-btn kit-theme-toggle" type="button" aria-pressed="false" aria-label="Theme">
+                    <svg class="kit-icon-sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="4" /><path d="M10 1.5v2M10 16.5v2M1.5 10h2M16.5 10h2M4 4l1.4 1.4M14.6 14.6L16 16M16 4l-1.4 1.4M5.4 14.6L4 16" /></svg>
+                    <svg class="kit-icon-moon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M16.5 12.2A7 7 0 0 1 7.8 3.5a7 7 0 1 0 8.7 8.7z" /></svg>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <style>
+        html[data-theme="light"] .kit-icon-moon { display: none; }
+        html[data-theme="dark"] .kit-icon-sun { display: none; }
+    </style>
+
+    <main>
+        <section class="kit-hero">
+            <div class="kit-container">
+                <span class="kit-eyebrow" data-i18n="hero.eyebrow">自托管 · 桌面、浏览器、CLI 与 MCP 共用一个 Racket Core</span>
+                <h1><span data-i18n="hero.h1">一支常驻的 AI 团队，在你离开时继续工作。</span></h1>
+                <p class="kit-lead" data-i18n="hero.lead">Troupe 的成员各有角色、可开关的能力、技能和连接器。它们按计划和后台任务持续运行、彼此交接，只在需要决策时来找你。数据留在你自己的机器或服务器上。</p>
+                <div class="kit-btn-row">
+                    <a class="kit-btn kit-btn--primary" href="https://github.com/turlamai-labs/troupe"><span data-i18n="hero.cta">查看 GitHub</span></a>
+                    <a class="kit-btn kit-btn--secondary" href="#start" data-i18n="hero.cta2">如何开始</a>
+                </div>
+                <p class="kit-hero-meta"><span class="kit-badge" data-i18n="hero.badge">项目骨架 · 尚未发布版本</span></p>
+            </div>
+        </section>
+
+        <section class="kit-section" id="why">
+            <div class="kit-container">
+                <span class="kit-kicker" data-i18n="why.kicker">为什么</span>
+                <h2 class="kit-h2" data-i18n="why.title">从真实任务出发。</h2>
+                <p class="kit-lead" data-i18n="why.lead">决定是否尝试之前，需要知道的几件事。</p>
+                <div class="kit-grid kit-grid--2" style="margin-top: 44px;">
+            <div class="kit-card">
+                <h3 data-i18n="why.c1.title">成员，而不是聊天窗口</h3>
+                <p data-i18n="why.c1.body">每个成员有自己的角色、可以开关的能力、技能和连接器。</p>
+            </div>            <div class="kit-card">
+                <h3 data-i18n="why.c2.title">待办集中在一处</h3>
+                <p data-i18n="why.c2.body">所有等你决定的事情放在同一个视图里，计划和后台任务不依赖浏览器持续运行。</p>
+            </div>            <div class="kit-card">
+                <h3 data-i18n="why.c3.title">账本记录改动</h3>
+                <p data-i18n="why.c3.body">你能看到哪个成员正在改哪些文件，成员之间不会互相覆盖。</p>
+            </div>            <div class="kit-card">
+                <h3 data-i18n="why.c4.title">自带引擎</h3>
+                <p data-i18n="why.c4.body">可以驱动 Claude Code、Codex 或 Gemini CLI，也可以用内置引擎配自己的 API key。</p>
+            </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="kit-section kit-section--alt" id="how">
+            <div class="kit-container">
+                <span class="kit-kicker" data-i18n="how.kicker">工作方式</span>
+                <h2 class="kit-h2" data-i18n="how.title">命令行就是同一个产品。</h2>
+                <p class="kit-lead" data-i18n="how.lead">下面是仓库里现在就能运行的命令。</p>
+                <div class="terminal">
+                    <div class="terminal-bar"><i></i><i></i><i></i><span>sh</span></div>
+<pre><code><span class="prompt">$ </span>    raco pkg install --auto git+https://github.com/turlamai-labs/glaze.git crypto
+<span class="prompt">$ </span>    racket main.rkt              # desktop shell over the current UI
+<span class="prompt">$ </span>    racket app/cli.rkt status
+<span class="prompt">$ </span>    raco test troupe/core/ shared/engine/
+</code></pre>
+                </div>
+            </div>
+        </section>
+
+        <section class="kit-section" id="status">
+            <div class="kit-container">
+                <span class="kit-kicker" data-i18n="status.kicker">现状</span>
+                <h2 class="kit-h2" data-i18n="status.title">现在有什么，接下来做什么</h2>
+                <div class="kit-grid kit-grid--2" style="margin-top: 44px;">
+                    <div class="kit-card">
+                        <h3 data-i18n="status.done.title">已就位</h3>
+                        <p data-i18n="status.done.body">设计契约与交互原型覆盖核心界面；Core、CLI 适配器和签名发布流水线已经建立。</p>
+                    </div>
+                    <div class="kit-card">
+                        <h3 data-i18n="status.next.title">下一步</h3>
+                        <p data-i18n="status.next.body">自托管服务、对话和计划任务在后续切片中落地。</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="kit-section kit-section--alt" id="start">
+            <div class="kit-container">
+                <span class="kit-kicker" data-i18n="start.kicker">开始</span>
+                <h2 class="kit-h2" data-i18n="start.title">三步上手。</h2>
+                <p class="kit-lead" data-i18n="start.note">还没有发布版本，目前从源码运行。</p>
+                <div class="kit-steps" style="margin-top: 44px;">
+                <div class="kit-step">
+                    <h3 data-i18n="start.s1.title">安装 Racket 与依赖</h3>
+                    <p data-i18n="start.s1.body">需要完整版 Racket，以及 glaze 和 crypto 包。</p>
+                </div>                <div class="kit-step">
+                    <h3 data-i18n="start.s2.title">从源码运行</h3>
+                    <p data-i18n="start.s2.body">racket main.rkt 打开桌面壳，racket app/cli.rkt status 查看 CLI 状态。</p>
+                </div>                <div class="kit-step">
+                    <h3 data-i18n="start.s3.title">看设计原型</h3>
+                    <p data-i18n="start.s3.body">在浏览器里打开 design/prototype/index.html，design/DESIGN.md 列出评审参数。</p>
+                </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <footer class="kit-footer">
+        <div class="kit-container">
+            <div class="kit-footer-grid">
+                <div>
+                    <a class="kit-brand" href="/">
+                        <svg class="kit-brand-mark" viewBox="0 0 24 24" fill="var(--kit-accent)"><rect width="24" height="24" rx="6" /></svg>
+                        <span data-i18n="nav.brand">Troupe</span>
+                    </a>
+                    <p class="kit-footer-tagline" data-i18n="footer.tagline">在你离开时继续工作的自托管智能体团队。</p>
+                </div>
+                <div>
+                    <h4 data-i18n="footer.product">产品</h4>
+                    <ul>
+                        <li><a href="#why" data-i18n="nav.why">为什么</a></li>
+                        <li><a href="#how" data-i18n="nav.how">工作方式</a></li>
+                        <li><a href="https://github.com/turlamai-labs/troupe/releases" data-i18n="footer.releases">版本发布</a></li>
+                    </ul>
+                </div>
+                <div>
+                    <h4 data-i18n="footer.family">家族</h4>
+                    <ul>
+                        <li><a href="https://jrtx.site/" data-i18n="footer.portal">全部产品</a></li>
+                        <li><a href="https://rivet.jrtx.site/">Rivet</a></li>
+                        <li><a href="https://glaze.jrtx.site/">Glaze</a></li>
+                    </ul>
+                </div>
+                <div>
+                    <h4 data-i18n="footer.legal">条款</h4>
+                    <ul>
+                        <li><a href="https://github.com/turlamai-labs/troupe/blob/main/LICENSE" data-i18n="footer.license">许可协议</a></li>
+                        <li><a href="https://github.com/turlamai-labs/troupe" data-i18n="nav.github">GitHub</a></li>
+                    </ul>
+                </div>
+            </div>
+            <div class="kit-footer-bottom">
+                <span data-i18n="footer.copyright">© 2026 turlamai · 本地优先，隐私默认。</span>
+                <span class="kit-mono">site-kit v1.3.1</span>
+            </div>
+        </div>
+    </footer>
+
+    <script type="application/json" id="kit-i18n">{
+  "zh": {
+    "nav.brand": "Troupe",
+    "nav.why": "为什么",
+    "nav.how": "工作方式",
+    "nav.status": "现状",
+    "nav.start": "开始",
+    "nav.github": "GitHub",
+    "hero.eyebrow": "自托管 · 桌面、浏览器、CLI 与 MCP 共用一个 Racket Core",
+    "hero.h1": "一支常驻的 AI 团队，在你离开时继续工作。",
+    "hero.lead": "Troupe 的成员各有角色、可开关的能力、技能和连接器。它们按计划和后台任务持续运行、彼此交接，只在需要决策时来找你。数据留在你自己的机器或服务器上。",
+    "hero.cta": "查看 GitHub",
+    "hero.cta2": "如何开始",
+    "hero.badge": "项目骨架 · 尚未发布版本",
+    "why.kicker": "为什么",
+    "why.title": "从真实任务出发。",
+    "why.lead": "决定是否尝试之前，需要知道的几件事。",
+    "how.kicker": "工作方式",
+    "how.title": "命令行就是同一个产品。",
+    "how.lead": "下面是仓库里现在就能运行的命令。",
+    "status.kicker": "现状",
+    "status.title": "现在有什么，接下来做什么",
+    "start.kicker": "开始",
+    "start.title": "三步上手。",
+    "start.note": "还没有发布版本，目前从源码运行。",
+    "footer.tagline": "在你离开时继续工作的自托管智能体团队。",
+    "footer.product": "产品",
+    "footer.family": "家族",
+    "footer.legal": "条款",
+    "footer.releases": "版本发布",
+    "footer.portal": "全部产品",
+    "footer.license": "许可协议",
+    "footer.copyright": "© 2026 turlamai · 本地优先，隐私默认。",
+    "why.c1.title": "成员，而不是聊天窗口",
+    "why.c1.body": "每个成员有自己的角色、可以开关的能力、技能和连接器。",
+    "why.c2.title": "待办集中在一处",
+    "why.c2.body": "所有等你决定的事情放在同一个视图里，计划和后台任务不依赖浏览器持续运行。",
+    "why.c3.title": "账本记录改动",
+    "why.c3.body": "你能看到哪个成员正在改哪些文件，成员之间不会互相覆盖。",
+    "why.c4.title": "自带引擎",
+    "why.c4.body": "可以驱动 Claude Code、Codex 或 Gemini CLI，也可以用内置引擎配自己的 API key。",
+    "status.done.title": "已就位",
+    "status.done.body": "设计契约与交互原型覆盖核心界面；Core、CLI 适配器和签名发布流水线已经建立。",
+    "status.next.title": "下一步",
+    "status.next.body": "自托管服务、对话和计划任务在后续切片中落地。",
+    "start.s1.title": "安装 Racket 与依赖",
+    "start.s1.body": "需要完整版 Racket，以及 glaze 和 crypto 包。",
+    "start.s2.title": "从源码运行",
+    "start.s2.body": "racket main.rkt 打开桌面壳，racket app/cli.rkt status 查看 CLI 状态。",
+    "start.s3.title": "看设计原型",
+    "start.s3.body": "在浏览器里打开 design/prototype/index.html，design/DESIGN.md 列出评审参数。"
+  },
+  "en": {
+    "nav.brand": "Troupe",
+    "nav.why": "Why",
+    "nav.how": "How it works",
+    "nav.status": "Status",
+    "nav.start": "Get started",
+    "nav.github": "GitHub",
+    "hero.eyebrow": "Self-hosted · desktop, browser, CLI and MCP share one Racket Core",
+    "hero.h1": "A resident AI team that keeps working while you are away.",
+    "hero.lead": "Troupe members each have a role, capabilities you switch on or off, skills and connectors. They run on schedules and background tasks, hand work to each other, and come to you only when a decision is needed. Your data stays on your own machine or server.",
+    "hero.cta": "View on GitHub",
+    "hero.cta2": "How to start",
+    "hero.badge": "Project skeleton · no release yet",
+    "why.kicker": "Why",
+    "why.title": "Start with a real task.",
+    "why.lead": "What you need to know before deciding to try it.",
+    "how.kicker": "How it works",
+    "how.title": "The command line is the same product.",
+    "how.lead": "These commands run from the repository today.",
+    "status.kicker": "Status",
+    "status.title": "What exists now, what comes next",
+    "start.kicker": "Get started",
+    "start.title": "Up and running in three steps.",
+    "start.note": "No release yet; run it from source for now.",
+    "footer.tagline": "A self-hosted team of agents that keeps working while you are away.",
+    "footer.product": "Product",
+    "footer.family": "Family",
+    "footer.legal": "Legal",
+    "footer.releases": "Releases",
+    "footer.portal": "All products",
+    "footer.license": "License",
+    "footer.copyright": "© 2026 turlamai · Local-first, private by default.",
+    "why.c1.title": "Members, not chat windows",
+    "why.c1.body": "Each member has a role, capabilities you can switch on or off, skills and connectors.",
+    "why.c2.title": "Everything that waits for you in one place",
+    "why.c2.body": "Schedules and background tasks keep running without a browser.",
+    "why.c3.title": "A ledger of changes",
+    "why.c3.body": "See which files a member is changing so members do not overwrite each other.",
+    "why.c4.title": "Bring your own engine",
+    "why.c4.body": "Drive Claude Code, Codex or Gemini CLI, or use the built-in engine with your own API key.",
+    "status.done.title": "In place",
+    "status.done.body": "The design contract and interactive prototype cover the core screens; the Core, the CLI adapter and the signed release pipeline are in place.",
+    "status.next.title": "Next",
+    "status.next.body": "The self-hosted service, conversations and schedules land in the next slices.",
+    "start.s1.title": "Install Racket and the packages",
+    "start.s1.body": "You need the full Racket distribution plus the glaze and crypto packages.",
+    "start.s2.title": "Run from source",
+    "start.s2.body": "racket main.rkt opens the desktop shell; racket app/cli.rkt status reports the CLI state.",
+    "start.s3.title": "Open the design preview",
+    "start.s3.body": "Open design/prototype/index.html in a browser; design/DESIGN.md lists the review parameters."
+  }
+}</script>
+</body>
+
+</html>
