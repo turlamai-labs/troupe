@@ -10,9 +10,9 @@
 #
 #   <tag>       release tag, e.g. v0.1.0 (must match VERSION)
 #   <dist-dir>  directory containing the release artifacts:
-#                 Troupe-<ver>-macos-arm64.zip  Troupe-<ver>-macos-x64.zip
+#                 Troupe-<ver>-macos-arm64.zip
 #                 Troupe-<ver>-windows-x64.zip
-#                 Troupe-<ver>-linux-x64.tar.gz  Troupe-<ver>-linux-arm64.tar.gz
+#                 Troupe-<ver>-linux-x64.tar.gz
 #   <key-path>  Ed25519 private key PEM or DER; no lingering local default —
 #               pass it explicitly or set UPDATE_KEY_PATH. For a local
 #               end-to-end run restore from the vault:
@@ -36,10 +36,8 @@ FILE_VERSION="$(cat "$ROOT/VERSION")"
   echo "error: tag $TAG does not match VERSION '$FILE_VERSION'" >&2; exit 1; }
 
 for artifact in "$DIST/Troupe-$VERSION-macos-arm64.zip" \
-                "$DIST/Troupe-$VERSION-macos-x64.zip" \
                 "$DIST/Troupe-$VERSION-windows-x64.zip" \
-                "$DIST/Troupe-$VERSION-linux-x64.tar.gz" \
-                "$DIST/Troupe-$VERSION-linux-arm64.tar.gz"; do
+                "$DIST/Troupe-$VERSION-linux-x64.tar.gz"; do
   [[ -f "$artifact" ]] || { echo "error: missing $artifact" >&2; exit 1; }
 done
 if [[ -z "$KEY" ]]; then
@@ -148,14 +146,10 @@ cat > "$SCRIPT" <<'RKT'
                    100
                    (list (artifact 'macos 'arm64
                                    (format "Troupe-~a-macos-arm64.zip" version) 'zip)
-                         (artifact 'macos 'x64
-                                   (format "Troupe-~a-macos-x64.zip" version) 'zip)
                          (artifact 'windows 'x64
                                    (format "Troupe-~a-windows-x64.zip" version) 'zip)
                          (artifact 'linux 'x64
-                                   (format "Troupe-~a-linux-x64.tar.gz" version) 'targz)
-                         (artifact 'linux 'arm64
-                                   (format "Troupe-~a-linux-arm64.tar.gz" version) 'targz))))
+                                   (format "Troupe-~a-linux-x64.tar.gz" version) 'targz))))
 
 ;; update-manifest->payload-bytes validates the struct against the manifest
 ;; schema before signing, so a malformed manifest fails the release instead
