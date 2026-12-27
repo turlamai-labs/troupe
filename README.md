@@ -14,8 +14,8 @@ A self-hosted team of long-lived AI agents that keep working while you are away.
 
 Install the pre-release from the [releases page](https://github.com/turlamai-labs/troupe/releases):
 
-- download the package for your platform and the matching `.sha256` file;
-- verify it before installing (`sha256sum -c Troupe-<version>-<platform>.zip.sha256` on Linux, `shasum -a 256 -c ...` on macOS, `Get-FileHash` on Windows);
+- download the package for your platform: `.dmg` on macOS (Apple silicon), `.msi` on Windows, `.AppImage` / `.deb` / `.rpm` / `.flatpak` on Linux x64, plus a `.zip` / `.tar.gz` archive per platform;
+- verify it before installing against the release's `SHA256SUMS` (`sha256sum -c --ignore-missing SHA256SUMS` on Linux, `shasum -a 256 -c --ignore-missing SHA256SUMS` on macOS, `Get-FileHash` on Windows); the Windows installer is not Authenticode-signed, so SmartScreen warns on first run;
 - the app checks for updates itself against an Ed25519-signed manifest.
 
 ### Build from source
