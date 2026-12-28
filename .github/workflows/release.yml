@@ -342,7 +342,13 @@ jobs:
           cp dist/Troupe.icns "$APP/Contents/Resources/Troupe.icns"
           /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string Troupe" "$APP/Contents/Info.plist"
           # The companion programs live in Contents/MacOS (family contract);
-          # the page they serve stays next to the app's own copy.
+          # the page they serve stays next to the app's own copy. Notarization
+          # rejects any unsigned Mach-O inside the bundle, and re-sealing the
+          # outer bundle never signs nested code: sign each companion first.
+          if [ "$MACOS_SIGNING_CONFIGURED" = true ]; then
+            codesign --force --options runtime --timestamp \
+              --sign "$MACOS_SIGN_IDENTITY" build/troupe-cli build/troupe-server
+          fi
           cp build/troupe-cli build/troupe-server "$APP/Contents/MacOS/"
           "$APP/Contents/MacOS/troupe-cli" status > /dev/null
           # The Resources copy invalidated the previous seal: re-sign the
@@ -355,6 +361,15 @@ jobs:
           fi
           /usr/libexec/PlistBuddy -c "Print :CFBundleIconFile" "$APP/Contents/Info.plist"
           test -f "$APP/Contents/Resources/Troupe.icns"
+          # Every Mach-O in the bundle must carry a Developer ID signature:
+          # notarization answers "Invalid" without naming the file otherwise.
+          find "$APP" -type f -print0 | while IFS= read -r -d '' f; do
+            if file -b "$f" | grep -q "Mach-O"; then
+              codesign --verify --strict "$f" 2>&1 | sed "s|^|$f: |"
+              codesign -dv "$f" 2>&1 | grep -E "^(Executable|Signature|TeamIdentifier|flags)" | sed "s|^|$f: |"
+            fi
+          done
+          codesign --verify --deep --strict --verbose=2 "$APP"
 
       - name: Notarize + staple the .app
         if: env.MACOS_SIGNING_CONFIGURED == 'true'
@@ -363,8 +378,20 @@ jobs:
           SUBMISSION="$RUNNER_TEMP/app-notary.zip"
           rm -f "$SUBMISSION"
           ditto -c -k --keepParent "dist/Troupe.app" "$SUBMISSION"
+          RESULT="$RUNNER_TEMP/app-notary.plist"
+          # notarytool exits 0 for "Invalid" too: read the status ourselves
+          # and print Apple's log, which names the file that was rejected.
           xcrun notarytool submit "$SUBMISSION" --keychain-profile ASC_NOTARY \
-            --keychain "$RUNNER_TEMP/build.keychain-db" --wait
+            --keychain "$RUNNER_TEMP/build.keychain-db" --wait \
+            --output-format plist > "$RESULT"
+          STATUS="$(/usr/libexec/PlistBuddy -c 'Print :status' "$RESULT")"
+          if [ "$STATUS" != "Accepted" ]; then
+            ID="$(/usr/libexec/PlistBuddy -c 'Print :id' "$RESULT")"
+            echo "::error::notarization ended with status $STATUS"
+            xcrun notarytool log "$ID" --keychain-profile ASC_NOTARY \
+              --keychain "$RUNNER_TEMP/build.keychain-db" || true
+            exit 1
+          fi
           # Apple's stapler can answer "Record not found" for a few seconds
           # after notarytool reports Accepted; retry before giving up.
           for attempt in 1 2 3 4 5 6; do
@@ -400,14 +427,25 @@ jobs:
         if: env.MACOS_SIGNING_CONFIGURED == 'true'
         run: |
           set -euo pipefail
-          xcrun notarytool submit "Troupe-$VERSION-macos-${{ matrix.arch }}.dmg" \
-            --keychain-profile ASC_NOTARY --keychain "$RUNNER_TEMP/build.keychain-db" --wait
+          DMG="Troupe-$VERSION-macos-${{ matrix.arch }}.dmg"
+          RESULT="$RUNNER_TEMP/dmg-notary.plist"
+          xcrun notarytool submit "$DMG" \
+            --keychain-profile ASC_NOTARY --keychain "$RUNNER_TEMP/build.keychain-db" --wait \
+            --output-format plist > "$RESULT"
+          STATUS="$(/usr/libexec/PlistBuddy -c 'Print :status' "$RESULT")"
+          if [ "$STATUS" != "Accepted" ]; then
+            ID="$(/usr/libexec/PlistBuddy -c 'Print :id' "$RESULT")"
+            echo "::error::DMG notarization ended with status $STATUS"
+            xcrun notarytool log "$ID" --keychain-profile ASC_NOTARY \
+              --keychain "$RUNNER_TEMP/build.keychain-db" || true
+            exit 1
+          fi
           for attempt in 1 2 3 4 5 6; do
-            xcrun stapler staple "Troupe-$VERSION-macos-${{ matrix.arch }}.dmg" && break
+            xcrun stapler staple "$DMG" && break
             sleep 15
           done
           xcrun stapler validate "dist/Troupe.app"
-          xcrun stapler validate "Troupe-$VERSION-macos-${{ matrix.arch }}.dmg"
+          xcrun stapler validate "$DMG"
           spctl --assess --type execute "dist/Troupe.app"
 
       - name: Per-asset .sha256 sidecars
