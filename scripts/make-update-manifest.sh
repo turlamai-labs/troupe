@@ -49,7 +49,8 @@ fi
   echo "error: missing signing key $KEY (see scripts/update-keys.sh)" >&2; exit 1; }
 
 BASE_URL="${RELEASE_ASSET_BASE_URL:-https://github.com/turlamai-labs/troupe/releases/download/$TAG}"
-KEY_ID="troupe-2026-12"
+# The key id is pinned in shared/update.rktd; the signer refuses any other.
+KEY_ID="${UPDATE_KEY_ID:-}"
 
 SCRIPT="$(mktemp "${TMPDIR:-/tmp}/Troupe-manifest-XXXXXX.rkt")"
 trap 'rm -f "$SCRIPT"' EXIT
@@ -73,7 +74,18 @@ cat > "$SCRIPT" <<'RKT'
 (define dist (path->complete-path (vector-ref (current-command-line-arguments) 2)))
 (define root (path->complete-path (vector-ref (current-command-line-arguments) 3)))
 (define key-path (path->complete-path (vector-ref (current-command-line-arguments) 4)))
-(define key-id (vector-ref (current-command-line-arguments) 5))
+(define given-key-id (vector-ref (current-command-line-arguments) 5))
+
+;; The trust root the client ships: application id and key id come from
+;; shared/update.rktd, so a feed can never be signed for another id by
+;; accident.
+(define config (call-with-input-file (build-path root "shared" "update.rktd") read))
+(define app-id (hash-ref config 'application-id))
+(define key-id (hash-ref config 'key-id))
+(unless (and (string? key-id) (or (string=? given-key-id "") (string=? given-key-id key-id)))
+  (error 'make-update-manifest
+         "the key id given (~s) must be empty or equal to the key id pinned in shared/update.rktd (~s)"
+         given-key-id key-id))
 
 (define (b64 value) (string-trim (bytes->string/utf-8 (base64-encode value ""))))
 
@@ -93,21 +105,23 @@ cat > "$SCRIPT" <<'RKT'
 
 (define private-key (load-private-key key-path))
 
-;; Release guard: the key signing this manifest must be the one the app
-;; embeds, or the release would ship a feed every client rejects.
-(define embedded-b64
-  (let* ([src (file->bytes (build-path root "shared" "engine" "updater.rkt"))]
-         [m (regexp-match #px"define update-public-key-b64\\s+\"([^\"]+)\""
-                          (bytes->string/utf-8 src))])
-    (or (and m (second m))
-        (error 'make-update-manifest
-               "embedded public key not found in shared/engine/updater.rkt"))))
+;; Release guard: the key signing this manifest must pair with the public
+;; key the client pins (shared/update-public.pem), or the release would ship
+;; a feed every client rejects.
+(define (read-pinned-public)
+  (define pem (file->bytes (build-path root "shared" (hash-ref config 'public-key))))
+  (define text (bytes->string/utf-8 pem))
+  (define body
+    (string-append* (for/list ([line (in-list (string-split text "\n"))]
+                               #:when (regexp-match? #px"^[A-Za-z0-9+/]+={0,2}$" (string-trim line)))
+                      (string-trim line))))
+  (datum->pk-key (base64-decode (string->bytes/utf-8 body)) 'SubjectPublicKeyInfo))
+(define pinned-b64 (b64 (pk-key->datum (read-pinned-public) 'SubjectPublicKeyInfo)))
 (define public-key
   (datum->pk-key (pk-key->datum private-key 'rkt-public) 'rkt-public))
-(unless (string=? (b64 (pk-key->datum public-key 'SubjectPublicKeyInfo))
-                  embedded-b64)
+(unless (string=? (b64 (pk-key->datum public-key 'SubjectPublicKeyInfo)) pinned-b64)
   (error 'make-update-manifest
-         "signing key does not match the public key embedded in shared/engine/updater.rkt"))
+         "signing key does not match the public key pinned in shared/update-public.pem"))
 
 (define (sha256-file/hex path)
   (bytes->hex-string
@@ -135,7 +149,7 @@ cat > "$SCRIPT" <<'RKT'
           (p2 (date-hour d)) (p2 (date-minute d)) (p2 (date-second d))))
 
 (define manifest
-  (update-manifest "io.glaze.Troupe"
+  (update-manifest app-id
                    version
                    1
                    'stable
