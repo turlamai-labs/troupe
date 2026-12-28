@@ -15,3 +15,7 @@ Thumbs.db
 
 # Build output
 dist/
+
+# glaze build scratch
+.glaze-build/
+glaze-build-entry.rkt

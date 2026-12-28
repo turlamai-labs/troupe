@@ -54,10 +54,17 @@ jobs:
         run: raco pkg install --auto --no-docs --skip-installed git+https://github.com/rmculpepper/crypto.git?path=crypto#713eaaf45a5e6c55bd3e97a32b2a90f61ef13c4f
 
       - name: Version consistency
-        run: bash scripts/check-release-version.sh
+        run: |
+          bash scripts/check-release-version.sh
+          raco glaze check-release-version
 
       - name: Core, CLI, MCP server and self-hosted service tests
         run: raco test troupe/core/ troupe/engines/ shared/engine/ app/ server-test.rkt
+
+      # The update trust root (shared/update.rktd + the pinned public key)
+      # and the client's fail-closed contract, from the glaze kit.
+      - name: Update trust root contract
+        run: raco test tests/update-test.rkt
 
       - name: Entry modules compile
         run: raco make main.rkt server.rkt verify.rkt app/cli.rkt app/mcp.rkt

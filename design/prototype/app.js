@@ -1620,6 +1620,33 @@ function renderSettings() {
     c7.appendChild(setting(L('语言', 'Language'), null, segL));
     s7.appendChild(c7); body.appendChild(s6); body.appendChild(s7);
   }
+    // About: the version this shell runs and the signed update feed. The
+    // check reports; the release page opens in the system browser. Shown
+    // under every settings tab.
+    var s8 = section(L('关于', 'About'));
+    var c8 = h('div', 'card'); c8.style.padding = '0 16px';
+    var shown = (typeof st !== 'undefined' && st && st.version) || (!live && '0.1.0') || '…';
+    var upd = pill('idle', 'v' + shown);
+    if (live) fetch('/api/health').then(function (r) { return r.json(); }).then(function (j) { if (!updReleaseUrl && upd.className === 'pill idle' && j.version) upd.textContent = 'v' + j.version; });
+    var updBtn = h('button', 'sm', L('检查更新', 'Check for updates'));
+    var updReleaseUrl = '';
+    var updCtl = h('span'); updCtl.style.cssText = 'display:inline-flex;align-items:center;gap:8px'; updCtl.appendChild(upd); updCtl.appendChild(updBtn);
+    updBtn.addEventListener('click', function () {
+      if (updReleaseUrl) { if (live) post('app/open-url', { url: updReleaseUrl }, function () {}); return; }
+      upd.className = 'pill working'; upd.textContent = L('检查中…', 'Checking…'); updBtn.disabled = true;
+      var found = function (version, url) {
+        upd.className = 'pill idle'; upd.textContent = L('有新版本 · v', 'Update available · v') + version;
+        updBtn.textContent = L('打开发布页', 'Open release page'); updBtn.disabled = false; updReleaseUrl = url || 'release';
+      };
+      if (!live) { setTimeout(function () { found('0.3.0'); }, 700); return; }
+      post('app/update-check', {}, function (j) {
+        if (j.updateAvailable) { found(j.version, j.url); return; }
+        upd.className = 'pill offline'; upd.textContent = L('已是最新', 'Up to date'); updBtn.disabled = false;
+      });
+    });
+    c8.appendChild(setting(L('软件更新', 'Software updates'), L('新版本以 Ed25519 签名的清单发布，应用只认签名正确的版本。', 'New versions ship as an Ed25519-signed feed; the app accepts only a correctly signed one.'), updCtl));
+    s8.appendChild(c8);
+    body.appendChild(s8);
 }
 $('settingsNav').querySelectorAll('.nav-item').forEach(function (b) { b.addEventListener('click', function () { settingsTab = b.getAttribute('data-s'); renderSettings(); }); });
 $('langToggle').addEventListener('click', function () { lang = lang === 'zh' ? 'en' : 'zh'; applyLang(); });
