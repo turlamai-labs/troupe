@@ -575,6 +575,14 @@ jobs:
       # The signed update feed is a release asset (the app reads
       # releases/latest/download/update-manifest.json) whose signature the
       # embedded public key verifies. Fail-closed: no secret, no release.
+      - name: Version alignment (tag, info.rkt, CHANGELOG, VERSION)
+        shell: bash
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            raco glaze check-release-version --carrier VERSION
+          else
+            raco glaze check-release-version "$GITHUB_REF_NAME" --carrier VERSION
+          fi
       - name: Sign and require trusted update feed (update-manifest.json)
         env:
           UPDATE_ED25519_PRIVATE_KEY_B64: ${{ secrets.UPDATE_ED25519_PRIVATE_KEY_B64 }}

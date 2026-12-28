@@ -49,6 +49,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/app/open-url"
+    },
+    {
+      "method": "POST",
       "path": "/api/chat"
     },
     {
@@ -226,6 +230,23 @@
         "errors": [],
         "name": "appMeta",
         "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "appOpenUrl",
+        "parameters": [
+          {
+            "name": "url",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
         "result": {
           "kind": "scalar",
           "name": "Value"

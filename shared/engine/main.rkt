@@ -27,6 +27,7 @@
          (only-in "../../troupe/engines/status.rkt" engine-statuses)
          (only-in "../../troupe/core/lark.rkt" lark-status lark-configure! lark-unbind! lark-reload!)
          "../../troupe/core/ops.rkt"
+         glaze/browser
          "updater.rkt")
 
 (provide api
@@ -228,6 +229,16 @@
                  'version (hash-ref candidate 'version)
                  'url (hash-ref candidate 'url))
          (hasheq 'ok #t 'update-available #f)))]
+
+  ;; Notify-and-open: the release page opens in the system browser. The
+  ;; page can make the shell open a browser, so only the project's own
+  ;; release pages pass.
+  [(POST "api/app/open-url" #:returns GValue)
+   (app-open-url [url GString])
+   (unless (regexp-match? #px"^https://github\\.com/turlamai-labs/troupe/" url)
+     (error 'open-url "only Troupe release pages open in a browser"))
+   (open-browser url)
+   (hasheq 'ok #t)]
 
   ;; One turn, streamed: "chunk" carries a piece of the reply as it
   ;; arrives, "done" ends the turn, "error" ends it without a reply.
