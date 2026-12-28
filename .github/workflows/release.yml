@@ -70,10 +70,11 @@ jobs:
         shell: bash
         run: echo "$HOME/tools/racket-9.3/bin" >> "$GITHUB_PATH"
 
-      - name: Install glaze
+      - name: Install keel and glaze
         run: |
+          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404
+          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/mcp-stdio.git#3df8c5cb7710c0e62c702476db48835e17be9d24
           raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/glaze.git#86ea649ec45439a2cedbbe65ca6726c54d7fb63d
-          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404 git+https://github.com/turlamai-labs/mcp-stdio.git#3df8c5cb7710c0e62c702476db48835e17be9d24
 
       # the updater verifies manifests through the crypto package (libcrypto
       # FFI bundled with the Racket distribution)
@@ -96,17 +97,21 @@ jobs:
           chmod +x /usr/local/bin/appimagetool
           appimagetool --version || true
 
-      - name: Companion programs (troupe-cli, troupe-server)
+      - name: Companion programs (troupe-cli, troupe-server, troupe-mcp)
         run: |
           # Standalone builds placed in dist before glaze's installer step,
           # so every package (installer and portable) carries them next to
           # the app: the command line and the self-hosted service use the
-          # app's data directory. Each is run once here.
+          # app's data directory. troupe-mcp is the app's own MCP server
+          # the engine starts over stdio (app/mcp.rkt). Each is run once
+          # here; troupe-mcp answers an MCP initialize on stdin.
           mkdir -p dist
           raco exe -o dist/troupe-cli app/cli.rkt
           raco exe -o dist/troupe-server server.rkt
-          chmod u+w dist/troupe-cli dist/troupe-server
+          raco exe -o dist/troupe-mcp app/mcp.rkt
+          chmod u+w dist/troupe-cli dist/troupe-server dist/troupe-mcp
           ./dist/troupe-cli status > /dev/null
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' | ./dist/troupe-mcp > /dev/null
 
       - name: Package
         run: |
@@ -245,10 +250,11 @@ jobs:
             echo "$HOME/tools/openssl/bin" >> "$GITHUB_PATH"
           fi
 
-      - name: Install glaze
+      - name: Install keel and glaze
         run: |
+          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404
+          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/mcp-stdio.git#3df8c5cb7710c0e62c702476db48835e17be9d24
           raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/glaze.git#86ea649ec45439a2cedbbe65ca6726c54d7fb63d
-          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404 git+https://github.com/turlamai-labs/mcp-stdio.git#3df8c5cb7710c0e62c702476db48835e17be9d24
 
       # the updater verifies manifests through the crypto package (libcrypto
       # FFI bundled with the Racket distribution)
@@ -325,7 +331,7 @@ jobs:
           echo "::error::Tag releases must be production-signed: set the macOS signing secrets (DEVELOPER_ID_P12_B64, DEVELOPER_ID_P12_PASSWORD, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8_B64) on this repository before tagging."
           exit 1
 
-      - name: Companion programs (troupe-cli, troupe-server)
+      - name: Companion programs (troupe-cli, troupe-server, troupe-mcp)
         run: |
           # Standalone builds moved into the bundle below (before the
           # re-seal), so the command line and the self-hosted service ship
@@ -333,8 +339,10 @@ jobs:
           mkdir -p build
           raco exe -o build/troupe-cli app/cli.rkt
           raco exe -o build/troupe-server server.rkt
-          chmod u+w build/troupe-cli build/troupe-server
+          raco exe -o build/troupe-mcp app/mcp.rkt
+          chmod u+w build/troupe-cli build/troupe-server build/troupe-mcp
           ./build/troupe-cli status > /dev/null
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' | ./build/troupe-mcp > /dev/null
 
       - name: Inject app icon (raco exe --icns does not reach the .app wrapper)
         run: |
@@ -345,11 +353,20 @@ jobs:
           # the page they serve stays next to the app's own copy. Notarization
           # rejects any unsigned Mach-O inside the bundle, and re-sealing the
           # outer bundle never signs nested code: sign each companion first.
+          # Racket compiles to native code at runtime (MAP_JIT), which the
+          # hardened runtime only allows with the allow-jit entitlement —
+          # the same one glaze puts on the main executable.
           if [ "$MACOS_SIGNING_CONFIGURED" = true ]; then
-            codesign --force --options runtime --timestamp \
-              --sign "$MACOS_SIGN_IDENTITY" build/troupe-cli build/troupe-server
+            ENTITLEMENTS="$RUNNER_TEMP/companions.entitlements"
+            printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+              '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+              '<plist version="1.0"><dict>' \
+              '  <key>com.apple.security.cs.allow-jit</key><true/>' \
+              '</dict></plist>' > "$ENTITLEMENTS"
+            codesign --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" \
+              --sign "$MACOS_SIGN_IDENTITY" build/troupe-cli build/troupe-server build/troupe-mcp
           fi
-          cp build/troupe-cli build/troupe-server "$APP/Contents/MacOS/"
+          cp build/troupe-cli build/troupe-server build/troupe-mcp "$APP/Contents/MacOS/"
           "$APP/Contents/MacOS/troupe-cli" status > /dev/null
           # The Resources copy invalidated the previous seal: re-sign the
           # outer bundle (nested signatures stay); hardened runtime and a
@@ -485,10 +502,11 @@ jobs:
         shell: bash
         run: echo "$HOME/tools/racket-9.3/bin" >> "$GITHUB_PATH"
 
-      - name: Install glaze
+      - name: Install keel and glaze
         run: |
+          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404
+          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/mcp-stdio.git#3df8c5cb7710c0e62c702476db48835e17be9d24
           raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/glaze.git#86ea649ec45439a2cedbbe65ca6726c54d7fb63d
-          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404 git+https://github.com/turlamai-labs/mcp-stdio.git#3df8c5cb7710c0e62c702476db48835e17be9d24
 
       # the updater verifies manifests through the crypto package (libcrypto
       # FFI bundled with the Racket distribution)
@@ -506,17 +524,21 @@ jobs:
         shell: bash
         run: racket scripts/make-icons.rkt ico
 
-      - name: Companion programs (troupe-cli.exe, troupe-server.exe)
+      - name: Companion programs (troupe-cli.exe, troupe-server.exe, troupe-mcp.exe)
         shell: bash
         run: |
           # Standalone builds placed in dist before glaze's installer step,
           # so the MSI and the portable zip both carry them at the top of
           # the install directory (the family's installer contract).
+          # troupe-mcp is the app's own MCP server the engine starts over
+          # stdio (app/mcp.rkt); run it once against an initialize.
           mkdir -p dist
           raco exe -o dist/troupe-cli.exe app/cli.rkt
           raco exe -o dist/troupe-server.exe server.rkt
-          chmod u+w dist/troupe-cli.exe dist/troupe-server.exe
+          raco exe -o dist/troupe-mcp.exe app/mcp.rkt
+          chmod u+w dist/troupe-cli.exe dist/troupe-server.exe dist/troupe-mcp.exe
           ./dist/troupe-cli.exe status > /dev/null
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' | ./dist/troupe-mcp.exe > /dev/null
 
       - name: Package
         shell: bash
@@ -575,9 +597,13 @@ jobs:
       - name: Use the Racket preinstalled on the shared runner
         shell: bash
         run: echo "$HOME/tools/racket-9.3/bin" >> "$GITHUB_PATH"
-      - name: Install glaze and crypto
+      # keel first: glaze's modules require it, and a runner with a fresh
+      # Racket home compiles glaze during its own install.
+      - name: Install keel, glaze and crypto
         run: |
-          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/glaze.git#86ea649ec45439a2cedbbe65ca6726c54d7fb63d git+https://github.com/turlamai-labs/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404 git+https://github.com/turlamai-labs/mcp-stdio.git#3df8c5cb7710c0e62c702476db48835e17be9d24 crypto
+          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404
+          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/mcp-stdio.git#3df8c5cb7710c0e62c702476db48835e17be9d24
+          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/glaze.git#86ea649ec45439a2cedbbe65ca6726c54d7fb63d crypto
 
       - name: Download all artifacts
         uses: actions/download-artifact@v4
@@ -671,7 +697,9 @@ jobs:
           # exactly the verified release-assets/ payload (eleven payloads +
           # SHA256SUMS + the signed update manifest).
           prerelease=""
-          if [ -z "$(gh release list --exclude-pre-releases --limit 1 --json tagName --jq '.[].tagName')" ]; then
+          # "First" means no release of any kind yet. Counting only stable
+          # releases would never let the second version become stable.
+          if [ -z "$(gh release list --limit 1 --json tagName --jq '.[].tagName')" ]; then
             prerelease="--prerelease"
           fi
           gh release create "v$VERSION" \

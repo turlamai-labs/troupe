@@ -130,7 +130,10 @@
 ;; ---------- Lark channel ------------------------------------------------
 ;; One long connection for the whole app, brought up from the stored
 ;; settings at start and restarted whenever the Channels page saves.
-(lark-reload!)
+;; The module body's bare calls are wrapped in void: `raco exe` prints
+;; every non-void top-level result, and a packaged GUI app that prints
+;; opens a console window (see main.rkt).
+(void (lark-reload!))
 
 ;; ---------- application pages -------------------------------------------
 ;; One loopback server for the whole app: every application's page is
@@ -138,25 +141,26 @@
 ;; page's own `fetch("api/…")` reaches the backend. Bound to the
 ;; loopback interface only; the Host check in app-server keeps a page
 ;; on the network from reading an app through it.
-(start-app-server!)
+(void (start-app-server!))
 
 ;; What a running app may ask: the agents it can address, one question
 ;; answered by an agent in a conversation of the app's own, and a way
 ;; to tell the person. The same chat path the page uses.
-(current-agent-api-handler
- (make-agent-api
-  (lambda (agent conversation prompt)
-    (chat-turn! (agent-engine-id agent) conversation prompt void #f #f (agent-instructions agent)))
-  (lambda ()
-    (map (lambda (m) (hash 'id (agents:agent-id m) 'name (agents:agent-name m) 'description (agents:agent-description m)))
-         (agents:active-agents (agents-now))))))
-(current-notify-handler
- (make-app-notify!
-  (lambda (title body quiet)
-    (when (settings:setting-ref "notify.device" #t)
-      (define h (date-hour (seconds->date (current-seconds))))
-      (unless (and (or quiet (settings:setting-ref "notify.quiet" #f)) (or (>= h 23) (< h 8)))
-        (with-handlers ([exn:fail? void]) (sys:notify! title body)))))))
+(void
+ (current-agent-api-handler
+  (make-agent-api
+   (lambda (agent conversation prompt)
+     (chat-turn! (agent-engine-id agent) conversation prompt void #f #f (agent-instructions agent)))
+   (lambda ()
+     (map (lambda (m) (hash 'id (agents:agent-id m) 'name (agents:agent-name m) 'description (agents:agent-description m)))
+          (agents:active-agents (agents-now))))))
+ (current-notify-handler
+  (make-app-notify!
+   (lambda (title body quiet)
+     (when (settings:setting-ref "notify.device" #t)
+       (define h (date-hour (seconds->date (current-seconds))))
+       (unless (and (or quiet (settings:setting-ref "notify.quiet" #f)) (or (>= h 23) (< h 8)))
+         (with-handlers ([exn:fail? void]) (sys:notify! title body))))))))
 
 ;; ---------- shell appearance ------------------------------------------
 ;; The page's theme choice reaches the native title bar through this

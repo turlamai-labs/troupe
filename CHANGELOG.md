@@ -3,6 +3,33 @@
 All notable changes to Troupe are documented here. The version here, the
 root `VERSION` file and `troupe/core/version.rkt` always hold the same value.
 
+## [0.2.2] — 2026-12-28
+
+Two fixes for sending a message in the installed app.
+
+- **Messages get a reply again**: the installed app told the engine to
+  start Troupe's own MCP server with a Racket and a source file that
+  only exist in a source tree, so every new session failed and nothing
+  came back. The release now ships `troupe-mcp` next to the app (all
+  three platforms) and the app starts that instead; from a source tree
+  it still runs `app/mcp.rkt` with the Racket next to it. CI builds
+  the companion on every platform and runs an `initialize` through it.
+- **The chat finds its agent**: sending a message in a conversation
+  did nothing, because the page looked the agent up by the wrong id and
+  gave up before sending. It now reads the agent the conversation
+  belongs to.
+
+## [0.2.1] — 2026-12-28
+
+A packaging fix for Windows.
+
+- **Silent launch**: the Windows app no longer opens a console window
+  showing `http://127.0.0.1:…` before the window, nor leaves one behind
+  after it closes. The entry module now discards the values `run-app`
+  and the engine's startup forms return, so nothing reaches Racket's
+  top-level printer. A source-level regression test guards every entry
+  module against value-producing top-level forms.
+
 ## [0.2.0] — 2026-12-28
 
 The app grows from a chat with agents into the place their work lives.

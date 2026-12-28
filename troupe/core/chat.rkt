@@ -11,7 +11,8 @@
          current-workspace
          current-launcher
          current-question-timeout
-         current-troupe-mcp)
+         current-troupe-mcp
+         troupe-mcp-spec)
 
 (require racket/async-channel
          racket/file
@@ -28,17 +29,47 @@
 ;; next to the owner's connectors. Through it An agent can read the
 ;; roster and hand a question to another agent inside its turn. #f
 ;; turns it off; tests do that so they never start the server.
-(define (default-troupe-mcp)
-  ;; The console binary next to the running one: Racket.exe (the GUI
-  ;; binary) has no console to hand to a stdio server on Windows.
-  (define exec (build-path (path-only (or (find-executable-path (find-system-path 'exec-file))
-                                          (path->complete-path (find-system-path 'exec-file))))
-                           (if (eq? (system-type 'os) 'windows) "racket.exe" "racket")))
-  (mcp-stdio-spec "troupe" (path->string exec)
-                  (list (path->string
-                         (simplify-path
-                          (build-path (path-only (syntax-source #'here))
-                                      ".." ".." "app" "mcp.rkt"))))))
+(define windows? (eq? (system-type 'os) 'windows))
+
+;; The console binary next to the running one: Racket.exe (the GUI
+;; binary) has no console to hand to a stdio server on Windows.
+(define (racket-next-to bin-dir)
+  (build-path bin-dir (if windows? "racket.exe" "racket")))
+
+;; The companion built from app/mcp.rkt by the release workflow; it
+;; sits next to the app in the installed layout, where there is no
+;; Racket to run a .rkt file. Linux packages (deb, rpm, AppImage) keep
+;; the app in bin/ and the companions one level up, so the parent
+;; directory is looked in as well.
+(define (find-troupe-mcp bin-dir)
+  (for/or ([dir (in-list (list bin-dir (build-path bin-dir 'up)))])
+    (define candidate (build-path dir (if windows? "troupe-mcp.exe" "troupe-mcp")))
+    (and (file-exists? candidate) candidate)))
+
+;; Two layouts run this code. From a source tree the console Racket
+;; next to the running one runs app/mcp.rkt; from an installed bundle
+;; there is no Racket and no source, so the companion troupe-mcp
+;; built from that same file is started instead. bin-dir defaults to
+;; the directory of the running executable.
+(define (troupe-mcp-spec [bin-dir
+                          (path-only (find-system-path 'exec-file))])
+  (define racket (racket-next-to bin-dir))
+  (cond
+    [(file-exists? racket)
+     (mcp-stdio-spec "troupe" (path->string racket)
+                     (list (path->string
+                            (simplify-path
+                             (build-path (path-only (syntax-source #'here))
+                                         ".." ".." "app" "mcp.rkt")))))]
+    [else
+     ;; Without the companion the engine reports the spawn failure
+     ;; for this one session; the app itself still starts.
+     (define companion
+       (or (find-troupe-mcp bin-dir)
+           (build-path bin-dir (if windows? "troupe-mcp.exe" "troupe-mcp"))))
+     (mcp-stdio-spec "troupe" (path->string (simplify-path companion)) '())]))
+
+(define (default-troupe-mcp) (troupe-mcp-spec))
 
 (define current-troupe-mcp (make-parameter (default-troupe-mcp)))
 
