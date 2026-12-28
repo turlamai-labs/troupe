@@ -34,11 +34,13 @@ jobs:
           fi
 
       # Family pins: the glaze and keel commits this slice was built
-      # against (the release legs use the same pins).
-      - name: Install glaze and keel
+      # against (the release legs use the same pins). keel first: glaze's
+      # modules require it, and a runner with a fresh Racket home compiles
+      # glaze during its own install.
+      - name: Install keel and glaze
         run: |
-          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/glaze.git#86ea649ec45439a2cedbbe65ca6726c54d7fb63d
           raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404 git+https://github.com/turlamai-labs/mcp-stdio.git#3df8c5cb7710c0e62c702476db48835e17be9d24
+          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/glaze.git#86ea649ec45439a2cedbbe65ca6726c54d7fb63d
 
       # the updater verifies manifests through the crypto package (libcrypto
       # FFI bundled with the Racket distribution). Installed from a pinned git
@@ -62,6 +64,26 @@ jobs:
 
       - name: Entry modules compile
         run: raco make main.rkt server.rkt verify.rkt app/cli.rkt app/mcp.rkt
+
+      # The installed bundle has no Racket, so the engine starts Troupe's
+      # own MCP server through the troupe-mcp companion built from
+      # app/mcp.rkt (troupe/core/chat.rkt). It must build from source
+      # and answer an initialize over stdio on every platform, then end
+      # at EOF.
+      - name: troupe-mcp companion
+        shell: bash
+        run: |
+          mkdir -p build
+          exe=build/troupe-mcp
+          case "$RUNNER_OS" in Windows) exe="$exe.exe" ;; esac
+          raco exe -o "$exe" app/mcp.rkt
+          chmod u+w "$exe"
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' > "$RUNNER_TEMP/mcp-init.jsonl"
+          # The server ends at EOF by itself; no `timeout` wrapper, since
+          # macOS runners have no coreutils one and Windows names a
+          # different tool.
+          "$exe" < "$RUNNER_TEMP/mcp-init.jsonl" > "$RUNNER_TEMP/mcp-init.json"
+          grep -q '"protocolVersion"' "$RUNNER_TEMP/mcp-init.json"
 
       # Entry modules must not print anything at the GUI's top level: Racket's
       # printer would force a console window on Windows.

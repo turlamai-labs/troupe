@@ -343,7 +343,9 @@ function stateLabel(s) {
 
 // ---- conversation -----------------------------------------------------------------
 var convState = {}; // per conversation: working | idle | offline
-function chatAgent() { return agentById(agentById(current.chat) && convById(current.chat).agent); }
+// The agent a conversation belongs to: looked up through the conversation,
+// never through its id (a conversation id never names an agent).
+function chatAgent() { var c = convById(current.chat); return c && agentById(c.agent); }
 function convById(id) { return convs.filter(function (c) { return c.id === id; })[0]; }
 function renderChatHead() {
   var c = convById(current.chat), a = agentById(c.agent);
