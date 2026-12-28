@@ -511,7 +511,7 @@ function renderThread() {
 function elMsg(who, text, showName) {
   var m = h('div', 'msg ' + who);
   if (who === 'agent' && showName) {
-    var w = h('div', 'who'); w.appendChild(h('span', 'avatar' + (showName.builtIn ? ' accent' : ''), showName.initial)); w.appendChild(document.createTextNode(showName.name));
+    var w = h('div', 'who'); w.appendChild(h('span', 'avatar' + (showName.builtIn ? ' accent' : ''), showName.initial)); w.appendChild(document.createTextNode(S(showName.name)));
     m.appendChild(w);
   }
   var body = h('div', 'body');
@@ -861,7 +861,7 @@ $('eSave').addEventListener('click', function () {
 // Calls one member operation; the answer carries the member and the
 // roster the page then shows.
 function agentAction(url, body, zh, en, keepEditing) {
-  fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fields: body }) })
     .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(function (j) {
       if (!j.ok) throw new Error(j.message || j.error || 'failed');
@@ -878,7 +878,7 @@ $('addMember').addEventListener('click', function () {
   if (!live) { setStatus(L('新建智能体：原型里不创建', 'New Agent: not created in the prototype')); return; }
   var name = L('新智能体', 'New agent');
   fetch('/api/agents/create', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: name, engine: 'doubao', model: 'default' }) })
+    body: JSON.stringify({ fields: { name: name, engine: 'doubao', model: 'default' } }) })
     .then(function (r) { return r.json(); })
     .then(function (j) {
       if (!j.ok) throw new Error(j.message || 'failed');

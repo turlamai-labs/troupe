@@ -65,9 +65,33 @@
 (define (png-bytes w h)
   (define bm (make-bitmap w h #t))
   (send bm set-argb-pixels 0 0 w h (shrink w h))
+  (when (<= w 24) (draw-small-mark bm w))
   (define path (make-temporary-file "troupe-icon~a.png"))
   (send bm save-file path 'png)
   (begin0 (file->bytes path) (delete-file path)))
+
+;; The title-bar icon is 16 px, where the rings of the full mark are
+;; one pixel wide and the whole figure reads as noise. Up to 24 px the
+;; box keeps its color and the mark becomes a hub: a center dot joined
+;; by thick spokes to the three satellites, as solid dots.
+(define (draw-small-mark bm size)
+  (define dc (make-object bitmap-dc% bm))
+  (define white (make-object color% 255 255 255))
+  (define (at fx) (* size fx))
+  (define hub-x (at 1/2)) (define hub-y (at 0.52))
+  (define satellites (list (cons (at 1/2) (at 1/4)) (cons (at 0.28) (at 0.64)) (cons (at 0.72) (at 0.64))))
+  (send dc set-smoothing 'aligned)
+  (send dc set-pen (make-object pen% white (* size 0.13) 'solid 'round 'round))
+  (send dc set-brush (make-object brush% white 'solid))
+  (for ([s (in-list satellites)])
+    (send dc draw-line hub-x hub-y (car s) (cdr s)))
+  (send dc set-pen (make-object pen% white 0 'transparent))
+  (for ([s (in-list satellites)])
+    (define r (* size 0.11))
+    (send dc draw-ellipse (- (car s) r) (- (cdr s) r) (* 2 r) (* 2 r)))
+  (define hub-r (* size 0.16))
+  (send dc draw-ellipse (- hub-x hub-r) (- hub-y hub-r) (* 2 hub-r) (* 2 hub-r))
+  (send dc set-bitmap #f))
 
 ;; 20/24/28 px are what Windows asks for at 125%/150%/175% scaling; without
 ;; an exact image it upscales the 16 px one and the title-bar icon smears.

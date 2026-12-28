@@ -3,6 +3,29 @@
 All notable changes to Troupe are documented here. The version here, the
 root `VERSION` file and `troupe/core/version.rkt` always hold the same value.
 
+## [0.2.3] — 2026-12-28
+
+A conversation answers when the engine cannot start Troupe's MCP
+server, and the member page works on first open.
+
+- **A message gets its reply without MCP**: when the engine could not
+  start the MCP servers (a security product holding the companion on
+  Windows, a connector that hangs), the session was refused and the
+  turn ended with no reply. The session is now opened again with
+  fewer servers, first without Troupe's own, then without any; other
+  failures still stop the turn.
+- **The member page shows the owner's agents from the start**: it
+  showed placeholder agents until something was edited.
+- **New member, edit and archive work**: the page sent the fields
+  in a shape the API did not read, and the answer was refused on
+  the way back, so creating a member did nothing visible. The HTTP
+  server test now covers the three operations.
+- **The reply names its agent**: the name showed as an object.
+- **The instructions of a turn are no longer drawn as a failed turn**:
+  they are a quiet line above the first message.
+- **The title-bar icon reads at 16 px**: the mark is a hub with three
+  spokes there instead of rings one pixel wide.
+
 ## [0.2.2] — 2026-12-28
 
 Two fixes for sending a message in the installed app.

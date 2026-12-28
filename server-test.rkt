@@ -11,11 +11,21 @@
          racket/string
          rackunit
          (only-in "troupe/core/version.rkt" app-version)
+         (only-in "troupe/core/agents.rkt" current-agents-file)
          "server.rkt")
 
 (define port 8791)
-(define-values (url shutdown) (troupe-serve! #:port port))
+;; The roster the agent operations below write lives in a temporary
+;; file, never in the owner's.
+(define agents-file (build-path (find-system-path 'temp-dir)
+                               (format "troupe-server-test-agents-~a" (current-process-milliseconds))))
+;; The agent operations below write a temporary file, never the
+;; owner's; the roster they start from is read, not changed.
+(define-values (url shutdown)
+  (parameterize ([current-agents-file agents-file])
+    (troupe-serve! #:port port)))
 (define token (cadr (regexp-match #px"glaze-token=([a-z0-9]+)" url)))
+(define cookie (string-append "glaze_token=" token))
 
 (define (get path [headers '()])
   (define-values (in out) (tcp-connect "127.0.0.1" port))
@@ -26,6 +36,21 @@
   (define text (port->string in))
   (close-input-port in)
   text)
+
+;; A JSON POST as the page sends it, answered with the parsed body.
+;; The body travels as UTF-8 bytes: its length is what the wire carries.
+(define (post path body)
+  (define payload (string->bytes/utf-8 (jsexpr->string body)))
+  (define-values (in out) (tcp-connect "127.0.0.1" port))
+  (write-bytes (string->bytes/utf-8
+                (format "POST ~a HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: application/json; charset=utf-8\r\nCookie: ~a\r\nContent-Length: ~a\r\n\r\n"
+                        path cookie (bytes-length payload)))
+               out)
+  (write-bytes payload out)
+  (close-output-port out)
+  (define text (port->string in))
+  (close-input-port in)
+  (string->jsexpr (cadr (regexp-match #px"\r\n\r\n(.*)$" text))))
 
 ;; The page carries the bridge client so the browser page is live too.
 (define index (get "/"))
@@ -44,4 +69,28 @@
 (check-true (string-prefix? bootstrap "HTTP/1.1 302"))
 (check-true (string-contains? bootstrap "Set-Cookie: glaze_token="))
 
+;; The agent operations in the shape the page sends them: the fields
+;; under one "fields" key. The answer carries the agent and the roster
+;; the page shows next, or the refusal with its reason.
+(define created (post "/api/agents/create"
+                      (hash 'fields (hash 'name "走查员" 'engine "doubao" 'model "default"))))
+(check-true (hash-ref created 'ok #f) (format "~s" created))
+(define walker (hash-ref created 'agent))
+(check-equal? (hash-ref walker 'name) "走查员")
+(check-true (ormap (lambda (a) (equal? (hash-ref a 'id) (hash-ref walker 'id)))
+                   (hash-ref created 'agents)))
+(define updated (post "/api/agents/update"
+                      (hash 'fields (hash 'id (hash-ref walker 'id) 'name "走查员" 'description "走查用的智能体"))))
+(check-true (hash-ref updated 'ok))
+(check-equal? (hash-ref (hash-ref updated 'agent) 'description) "走查用的智能体")
+(define archived (post "/api/agents/archive" (hash 'id (hash-ref walker 'id))))
+(check-true (hash-ref archived 'ok))
+(check-true (hash-ref (hash-ref archived 'agent) 'archived))
+(check-false (ormap (lambda (a) (equal? (hash-ref a 'id) (hash-ref walker 'id)))
+                    (hash-ref archived 'agents)))
+;; A page that still sends the fields flat is refused with the reason.
+(define flat (post "/api/agents/create" (hash 'name "平铺" 'engine "doubao")))
+(check-false (hash-ref flat 'ok #f))
+
+(delete-file agents-file)
 (shutdown)

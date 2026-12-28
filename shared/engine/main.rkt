@@ -449,7 +449,7 @@
 ;; it now shows, or the error code and message.
 (define (agent-result result)
   (if (call-result-ok? result)
-      (hasheq 'ok #t 'agent (call-result-value result) 'agents (troupe-agents))
+      (hasheq 'ok #t 'agent (string-keys->symbols (call-result-value result)) 'agents (troupe-agents))
       (hasheq 'ok #f
               'error (app-error-code (call-result-value result))
               'message (app-error-message (call-result-value result))
