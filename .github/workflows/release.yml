@@ -345,8 +345,17 @@ jobs:
           # the page they serve stays next to the app's own copy. Notarization
           # rejects any unsigned Mach-O inside the bundle, and re-sealing the
           # outer bundle never signs nested code: sign each companion first.
+          # Racket compiles to native code at runtime (MAP_JIT), which the
+          # hardened runtime only allows with the allow-jit entitlement —
+          # the same one glaze puts on the main executable.
           if [ "$MACOS_SIGNING_CONFIGURED" = true ]; then
-            codesign --force --options runtime --timestamp \
+            ENTITLEMENTS="$RUNNER_TEMP/companions.entitlements"
+            printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+              '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+              '<plist version="1.0"><dict>' \
+              '  <key>com.apple.security.cs.allow-jit</key><true/>' \
+              '</dict></plist>' > "$ENTITLEMENTS"
+            codesign --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" \
               --sign "$MACOS_SIGN_IDENTITY" build/troupe-cli build/troupe-server
           fi
           cp build/troupe-cli build/troupe-server "$APP/Contents/MacOS/"
