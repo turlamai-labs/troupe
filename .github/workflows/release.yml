@@ -594,9 +594,12 @@ jobs:
       - name: Use the Racket preinstalled on the shared runner
         shell: bash
         run: echo "$HOME/tools/racket-9.3/bin" >> "$GITHUB_PATH"
-      - name: Install glaze and crypto
+      # keel first: glaze's modules require it, and a runner with a fresh
+      # Racket home compiles glaze during its own install.
+      - name: Install keel, glaze and crypto
         run: |
-          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/glaze.git#86ea649ec45439a2cedbbe65ca6726c54d7fb63d git+https://github.com/turlamai-labs/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404 git+https://github.com/turlamai-labs/mcp-stdio.git#3df8c5cb7710c0e62c702476db48835e17be9d24 crypto
+          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404 git+https://github.com/turlamai-labs/mcp-stdio.git#3df8c5cb7710c0e62c702476db48835e17be9d24
+          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/glaze.git#86ea649ec45439a2cedbbe65ca6726c54d7fb63d crypto
 
       - name: Download all artifacts
         uses: actions/download-artifact@v4
