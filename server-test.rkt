@@ -58,8 +58,9 @@
                   (agent id id "test" "chosen" 'idle "" "" #f))]
                [current-turn
                 (lambda (_engine _conversation _prompt)
-                  (hasheq 'title "draft-only" 'goal "test" 'tasks '("step")
-                          'criteria '("restart") 'decision ""))]
+                  (jsexpr->string
+                   (hasheq 'title "draft-only" 'goal "test" 'tasks '("step")
+                           'criteria '("restart") 'decision "")))]
                [current-launcher (lambda (_) (list "stand-in"))]
                [current-delivery-command (lambda _ (error 'test "unexpected external operation"))])
   (call-with-output-file (delivery-file)
