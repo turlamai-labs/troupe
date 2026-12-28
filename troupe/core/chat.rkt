@@ -16,6 +16,7 @@
 
 (require racket/async-channel
          racket/file
+         racket/list
          racket/path
          racket/string
          "connectors.rkt"
@@ -200,9 +201,30 @@
                  (hash-set (current-troupe-mcp) 'env
                            (list (hasheq 'name "TROUPE_CONVERSATION" 'value conversation)
                                  (hasheq 'name "TROUPE_HISTORY_DIR" 'value (path->string (current-history-dir)))))))
-          (define servers (append (if troupe (list troupe) '())
-                                  (connectors->mcp (load-connectors))))
-          (define entry (list c (acp-new-session c (conversation-dir conversation) servers)))
+          ;; A server the engine cannot start (a security product holding
+          ;; the companion, a missing binary, a connector that hangs) must
+          ;; not take the conversation down: the session is asked for again
+          ;; with fewer servers — first without Troupe's own, then without
+          ;; any. Other failures are raised as they are.
+          (define attempts
+            (remove-duplicates
+             (list (append (if troupe (list troupe) '()) (connectors->mcp (load-connectors)))
+                   (connectors->mcp (load-connectors))
+                   '())))
+          (define (refused-mcp? err)
+            (regexp-match? #rx"(?i:mcp)" (exn-message err)))
+          (define session
+            (let loop ([remaining attempts])
+              (with-handlers ([exn:fail?
+                               (lambda (err)
+                                 (if (and (pair? (cdr remaining)) (refused-mcp? err))
+                                     (begin
+                                       (eprintf "session/new with MCP servers failed (~a); opening the session without them~a"
+                                                (exn-message err) #\newline)
+                                       (loop (cdr remaining)))
+                                     (raise err)))])
+                (acp-new-session c (conversation-dir conversation) (car remaining)))))
+          (define entry (list c session))
           (hash-set! sessions key entry)
           entry))
 

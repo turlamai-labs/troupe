@@ -7,6 +7,7 @@
 
 (require rackunit
          racket/file
+         "connectors.rkt"
          "history.rkt"
          racket/runtime-path
          racket/string
@@ -46,6 +47,20 @@
   (check-equal? (hash-ref (chat-turn! "zcode" "c3" "hi" void) 'text) "fresh")
   (check-equal? (hash-ref (chat-turn! "zcode" "c3" "again" void) 'text) "resumed")
 
+  ;; An engine that cannot start the MCP servers still gets the turn:
+  ;; the session is opened again without them (the stand-in refuses
+  ;; every session that names a server while FAKE_REFUSE_MCP_SERVERS is
+  ;; set).
+  (putenv "FAKE_REFUSE_MCP_SERVERS" "1")
+  (define refused-chunks null)
+  (define refused-result
+    (parameterize ([current-troupe-mcp (mcp-stdio-spec "troupe" "not-a-real-server" '())]
+                   [current-connectors-file (build-path work "no-connectors.json")])
+      (chat-turn! "doubao" "c0" "ping" (lambda (piece) (set! refused-chunks (append refused-chunks (list piece)))))))
+  (putenv "FAKE_REFUSE_MCP_SERVERS" "0")
+  (check-equal? (string-join refused-chunks "") "pong")
+  (check-equal? (hash-ref refused-result 'stopReason) "end_turn")
+
   (check-false (chat-cancel! "nothing-running"))
   (check-exn exn:fail? (lambda () (chat-turn! "doubao" "c1" "   " void)) "empty text is refused")
 
@@ -77,6 +92,6 @@
   (define sent (file->lines (build-path work "c4" "prompt.txt")))
   (check-equal? sent '("Be brief." "" "---" "" "first" "second"))
 
-  (check-equal? (history-conversations) '("c4" "c2" "c3" "c1")))
+  (check-equal? (history-conversations) '("c4" "c2" "c0" "c3" "c1")))
 
 (delete-directory/files work)

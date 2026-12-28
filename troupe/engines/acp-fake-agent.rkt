@@ -31,7 +31,16 @@
        (answer id (hasheq 'protocolVersion 1 'agentCapabilities (hasheq 'loadSession #f)))]
       [(equal? method "session/new")
        (set-box! cwd (hash-ref (hash-ref msg 'params (hasheq)) 'cwd (unbox cwd)))
-       (answer id (hasheq 'sessionId "fake-session"))]
+       (define servers (hash-ref (hash-ref msg 'params (hasheq)) 'mcpServers '()))
+       (cond
+         ;; With FAKE_REFUSE_MCP_SERVERS set, a session asked to start
+         ;; servers is refused the way an engine refuses one it cannot
+         ;; start; a session without servers is accepted.
+         [(and (pair? servers) (equal? (getenv "FAKE_REFUSE_MCP_SERVERS") "1"))
+          (send (hasheq 'jsonrpc "2.0" 'id id
+                        'error (hasheq 'code -32603
+                                      'message "Internal error: MCP servers did not become ready in time. {\"reason\":\"mcp_start_timeout\"}")))]
+         [else (answer id (hasheq 'sessionId "fake-session"))])]
       [(equal? method "session/prompt")
        ;; The prompt as received, kept beside the history so a test can
        ;; see what the client sent (cwd is the conversation directory).
