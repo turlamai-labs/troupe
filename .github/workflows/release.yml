@@ -19,7 +19,7 @@ permissions:
 jobs:
   validate:
     name: Validate release tag
-    runs-on: [self-hosted, linux, x64]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Check tag matches VERSION, engine app-version, and CHANGELOG
@@ -53,7 +53,7 @@ jobs:
         include:
           # Linux arm64 is not built while there is no arm64 runner of our
           # own (the family policy: Windows and Ubuntu arm64 untested).
-          - { arch: x64, runner: [self-hosted, linux, x64], racket-arch: x64 }
+          - { arch: x64, runner: ubuntu-latest, racket-arch: x64 }
     steps:
       - uses: actions/checkout@v4
 
@@ -66,9 +66,12 @@ jobs:
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
-      - name: Use the Racket preinstalled on the shared runner
-        shell: bash
-        run: echo "$HOME/tools/racket-9.3/bin" >> "$GITHUB_PATH"
+      - uses: Bogdanp/setup-racket@v1.15
+        with:
+          version: '9.3'
+          architecture: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
+          distribution: full
+          variant: CS
 
       - name: Install glaze
         run: |
@@ -205,7 +208,7 @@ jobs:
       matrix:
         include:
           - arch: arm64
-            runner: [self-hosted, macos-vmpal]
+            runner: macos-15
     steps:
       - uses: actions/checkout@v4
 
@@ -218,20 +221,12 @@ jobs:
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
-      - name: Use the Racket preinstalled on the shared runner
-        shell: bash
-        run: |
-          # Racket is preinstalled on every shared self-hosted runner.
-          version="stable"
-          case "$version" in stable|current) version=9.3 ;; esac
-          echo "$HOME/tools/racket-$version/bin" >> "$GITHUB_PATH"
-          if [ -d "$HOME/tools/cmake/CMake.app/Contents/bin" ]; then
-            echo "$HOME/tools/cmake/CMake.app/Contents/bin" >> "$GITHUB_PATH"
-          fi
-          # The system openssl is LibreSSL without Ed25519.
-          if [ -d "$HOME/tools/openssl/bin" ]; then
-            echo "$HOME/tools/openssl/bin" >> "$GITHUB_PATH"
-          fi
+      - uses: Bogdanp/setup-racket@v1.15
+        with:
+          version: '9.3'
+          architecture: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
+          distribution: full
+          variant: CS
 
       - name: Install glaze
         run: |
@@ -402,7 +397,7 @@ jobs:
   windows:
     name: Windows package
     needs: validate
-    runs-on: [self-hosted, windows, x64]
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -416,9 +411,12 @@ jobs:
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
-      - name: Use the Racket preinstalled on the shared runner
-        shell: bash
-        run: echo "$HOME/tools/racket-9.3/bin" >> "$GITHUB_PATH"
+      - uses: Bogdanp/setup-racket@v1.15
+        with:
+          version: '9.3'
+          architecture: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
+          distribution: full
+          variant: CS
 
       - name: Install glaze
         run: |
@@ -497,7 +495,7 @@ jobs:
   publish:
     name: Publish GitHub release
     needs: [linux, macos, windows]
-    runs-on: [self-hosted, linux, x64]
+    runs-on: ubuntu-latest
     if: github.event_name == 'push'
     steps:
       - uses: actions/checkout@v4
@@ -507,9 +505,13 @@ jobs:
 
       # Signing the update feed needs the same racket the app ships with
       # (glaze/update schema structs + the crypto package's libcrypto FFI).
-      - name: Use the Racket preinstalled on the shared runner
-        shell: bash
-        run: echo "$HOME/tools/racket-9.3/bin" >> "$GITHUB_PATH"
+      - uses: Bogdanp/setup-racket@v1.15
+        with:
+          version: '9.3'
+          architecture: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
+          distribution: full
+          variant: CS
+
       - name: Install glaze and crypto
         run: |
           raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/glaze.git#d64ef517803a4f1a58c1fa2285e74e97dd7fe773 git+https://github.com/turlamai-labs/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404 crypto
