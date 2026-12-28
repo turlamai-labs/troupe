@@ -171,10 +171,10 @@ CI 在 Linux、Windows 和 macOS 上跑同一套门禁，`public/shared.css` 和
 
 ## 安装发布版
 
-还没有发布版本。第一个版本发布后，在 [releases 页面](https://github.com/turlamai-labs/troupe/releases) 安装：
+在 [releases 页面](https://github.com/turlamai-labs/troupe/releases) 安装预览版：
 
-- 下载对应平台的安装包和同名 `.sha256` 文件；
-- 安装前校验（Linux 用 `sha256sum -c Troupe-<版本>-<平台>.zip.sha256`，macOS 用 `shasum -a 256 -c ...`，Windows 用 `Get-FileHash`）；
+- 下载对应平台的安装包：macOS（Apple 芯片）用 `.dmg`，Windows 用 `.msi`，Linux x64 用 `.AppImage` / `.deb` / `.rpm` / `.flatpak`，另有各平台的 `.zip` / `.tar.gz` 压缩包；
+- 安装前按发布页的 `SHA256SUMS` 校验（Linux 用 `sha256sum -c --ignore-missing SHA256SUMS`，macOS 用 `shasum -a 256 -c --ignore-missing SHA256SUMS`，Windows 用 `Get-FileHash`）；Windows 安装包没有 Authenticode 签名，首次运行时 SmartScreen 会提示；
 - 应用自己会按 Ed25519 签名的更新清单检查更新。
 
 安装包里除了应用还有两个程序，和应用共用同一份数据：
