@@ -1634,7 +1634,9 @@ function renderSettings() {
     // under every settings tab.
     var s8 = section(L('关于', 'About'));
     var c8 = h('div', 'card'); c8.style.padding = '0 16px';
-    var upd = pill('idle', 'v' + (st.version || '0.1.0'));
+    var shown = (typeof st !== 'undefined' && st && st.version) || (!live && '0.1.0') || '…';
+    var upd = pill('idle', 'v' + shown);
+    if (live) fetch('/api/health').then(function (r) { return r.json(); }).then(function (j) { if (!updReleaseUrl && upd.className === 'pill idle' && j.version) upd.textContent = 'v' + j.version; });
     var updBtn = h('button', 'sm', L('检查更新', 'Check for updates'));
     var updReleaseUrl = '';
     var updCtl = h('span'); updCtl.style.cssText = 'display:inline-flex;align-items:center;gap:8px'; updCtl.appendChild(upd); updCtl.appendChild(updBtn);
