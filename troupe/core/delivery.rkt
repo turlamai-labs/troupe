@@ -119,7 +119,7 @@
 (define (ask c members role task data [images '()])
   (define m (resolve-role c members role))
   (define conversation
-    (delivery-conversation c role (if (hash-has-key? data 'issue) (hash-ref data 'issue) "draft")))
+    (delivery-conversation c role (if (hash-has-key? data 'issueNumber) (hash-ref data 'issueNumber) "draft")))
   (define evidence (store-evidence! conversation images))
   (define prompt
     (string-append (agent-instructions m)
@@ -166,7 +166,7 @@
              (define response
                (ask c members role
                     "Implement the approved task including tests. Respond with {files:[{path,content}]} containing complete changed files from the supplied list only. No shell commands."
-                    (hasheq 'issue issue 'feedback feedback 'files sources)))
+                    (hasheq 'issueNumber id 'issue issue 'feedback feedback 'files sources)))
              (define edits (field response 'files))
              (need (and (pair? edits) (<= (length edits) (length files))) "缺少有效改动")
              (for ([edit edits])
@@ -332,7 +332,7 @@
            (define decision
              (ask c members 'reviewer
                   "Independently check every criterion against the patch, required checks and any screenshots. Missing evidence means unverified. JSON {sha,verdict:passed|failed|unverified,reason}."
-                  (hasheq 'sha sha 'issue spec 'diff diff 'scope (field c 'scope) 'checks (summary jobs)) images))
+                  (hasheq 'sha sha 'issueNumber id 'issue spec 'diff diff 'scope (field c 'scope) 'checks (summary jobs)) images))
            (need (equal? sha (field decision 'sha)) "验收提交不匹配")
            (define reason (text decision 'reason 1500))
            (define verdict (field decision 'verdict))

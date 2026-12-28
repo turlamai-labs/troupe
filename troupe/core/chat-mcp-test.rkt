@@ -50,3 +50,10 @@
 
 (delete-directory/files installed)
 (delete-directory/files source)
+
+;; From a source tree started as `racket main.rkt` or `racket -e`, the
+;; system reports only the word `racket` or nothing as the executable;
+;; the default still resolves to a spec instead of failing at load.
+(let ([spec-default (troupe-mcp-spec)])
+  (check-equal? (hash-ref spec-default 'name) "troupe")
+  (check-true (string? (hash-ref spec-default 'command))))
