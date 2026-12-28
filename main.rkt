@@ -11,6 +11,7 @@
 (define-runtime-path public "public")
 
 (module+ main
+  (start-delivery-worker!)
   (run-app #:public-dir public
            #:api api
            #:title "Troupe"

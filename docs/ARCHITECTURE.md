@@ -117,3 +117,7 @@ Doubao 还给这个 MCP 服务器一个空环境（没有 PATH、APPDATA、Syste
 
 - `app/update.rkt` 读取 `shared/update.rktd` 里的信任根（应用标识、密钥 id、公钥文件、清单地址）；`shared/engine/updater.rkt` 用它拉取并验证签名的更新清单。设置页「关于」显示当前版本并提供「检查更新」：有新版本时打开发布页，只通知、不自动安装。
 - 清单由 `scripts/make-update-manifest.sh` 在发布流水线里生成，签名私钥在仓库 secret 和家族密钥库，公钥嵌在客户端。
+
+## 可选交付工作流
+
+交付成员复用成员表，通过独立的结构化 CLI 或本地网关适配器显式传递已选模型。普通聊天的 ACP 入口不变。GitHub 交付控制器与角色授权见 [DELIVERY.md](DELIVERY.md)。服务和桌面显式启动工作进程，测试与模块导入不启动。

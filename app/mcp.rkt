@@ -134,7 +134,8 @@
 (define (troupe-tools)
   (define depth (delegation-depth))
   (for/list ([name (in-list (keel:operation-table-names troupe-operations))]
-             #:unless (or (string=? name "chat")
+             #:unless (or (regexp-match? #rx"^delivery[.]" name)
+                          (string=? name "chat")
                           (and (string=? name "chat.send") (>= depth max-depth))))
     (operation->tool (keel:lookup-operation troupe-operations name))))
 

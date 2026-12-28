@@ -1,8 +1,8 @@
 #lang racket/base
 
 ;; The owner binds roles to existing members. Model responses are data, never commands.
-(require json net/base64 racket/file racket/format racket/list racket/match racket/path
-         racket/port racket/string "agents.rkt" "net.rkt")
+(require json racket/file racket/format racket/list racket/match racket/path
+         racket/port racket/string "agents.rkt" "../engines/delivery.rkt")
 (provide delivery-file delivery-config delivery-member? delivery-message! delivery-tick!
          current-delivery-command current-completion current-change current-proof
          gate-state check-path resolve-role)
@@ -21,19 +21,21 @@
   v)
 (define (repo c)
   (define name (text c 'repo))
-  (need (regexp-match? #px"^(turlamai-labs|turlamai)/[a-zA-Z0-9][a-zA-Z0-9_.-]*$" name) "仓库未授权")
+  (need (regexp-match? #px"^[A-Za-z0-9][A-Za-z0-9-]*/[a-zA-Z0-9][a-zA-Z0-9_.-]*$" name) "仓库未授权")
   name)
 (define (resolve-role c roster role)
   (define id (field (field c 'roles) role))
   (define member (findf (lambda (a) (equal? id (agent-id a))) (active-agents roster)))
   (need member (format "~a 未绑定可用成员" role))
-  (define port (field (field c 'ports) (string->symbol (agent-engine member))))
-  (need (and (exact-integer? port) (<= 1 port 65535)
+  (define port (field (field c 'adapters) (string->symbol (agent-engine member))))
+  (need (and (adapter? port)
              (not (member-default? (agent-model member)))) "请明确指定成员的模型和本地网关")
   (values member port))
 (define (member-default? m) (member (string-downcase (string-trim m)) '("" "default" "auto")))
 (define (preflight c members)
   (repo c)
+  (need (regexp-match? #px"^[A-Za-z0-9][A-Za-z0-9-]*$" (text c 'account)) "无效 GitHub 账号")
+  (need (for/or ([a (active-agents members)]) (equal? (agent-id a) (field c 'inbox))) "缺少收件成员")
   (for ([role '(planner developer repair reviewer)])
     (define-values (m port) (resolve-role c members role))
     (when (memq role '(developer repair))
@@ -65,28 +67,9 @@
 (define (run program . args) ((current-delivery-command) program args))
 (define (gh . args) (apply run "gh" args))
 (define (api path) (string->jsexpr (gh "api" path)))
-(define (check-owner!)
-  (need (equal? (gh "api" "user" "--jq" ".login") "turlamai") "需要仓主的 GitHub 会话"))
+(define (check-owner! c)
+  (need (equal? (gh "api" "user" "--jq" ".login") (field c 'account)) "需要仓主的 GitHub 会话"))
 
-;; A local OpenAI-compatible gateway owns credentials and provider selection.
-(define (complete port model system prompt images)
-  (define content
-    (if (null? images) prompt
-        (cons (hasheq 'type "text" 'text prompt)
-              (for/list ([img images])
-                (hasheq 'type "image_url" 'image_url
-                        (hasheq 'url (string-append "data:image/png;base64,"
-                                                   (bytes->string/utf-8 (base64-encode img #"")))))))))
-  (define body
-    (hasheq 'model model 'stream #f
-            'messages (list (hasheq 'role "system" 'content system)
-                            (hasheq 'role "user" 'content content))))
-  (match (http-request "POST" "127.0.0.1" port "/v1/chat/completions"
-                       (hash "Content-Type" "application/json") (jsexpr->bytes body) 180)
-    [(list 200 _ bs)
-     (define reply (bytes->jsexpr bs))
-     (string->jsexpr (field (field (car (field reply 'choices)) 'message) 'content))]
-    [_ (error 'delivery "模型网关未响应，检查成员配置或额度。未切换模型。")]))
 (define current-completion (make-parameter complete))
 (define (ask c members role task data [images '()])
   (define-values (m port) (resolve-role c members role))
@@ -185,9 +168,9 @@
   (unless (equal? prev state)
     (gh "issue" "edit" (~a (field issue 'number)) "-R" (repo c)
         "--remove-label" prev "--add-label" state)))
-(define (eligible? issue)
+(define (eligible? c issue)
   (and (not (hash-has-key? issue 'pull_request))
-       (equal? "turlamai" (field (field issue 'user) 'login))
+       (equal? (field c 'account) (field (field issue 'user) 'login))
        (equal? "open" (field issue 'state))
        (string-prefix? (or (hash-ref issue 'body #f) "") marker)
        (state-of issue)))
@@ -213,14 +196,14 @@
          (need (and (equal? (repo c) (field (field (field pr 'head) 'repo) 'full_name))
                     (equal? (branch id) (field (field pr 'head) 'ref))
                     (equal? "main" (field (field pr 'base) 'ref))
-                    (equal? "turlamai" (field (field pr 'user) 'login))
-                    (equal? (field pr 'body) (format "~a\nRefs #~a" marker id))) "PR 来源或关联不匹配")
+                    (equal? (field c 'account) (field (field pr 'user) 'login))
+                    (equal? (string-trim (string-replace (field pr 'body) "\r\n" "\n")) (format "~a\nRefs #~a" marker id))) "PR 来源或关联不匹配")
          pr)))
 (define (summary jobs)
   (for/list ([j jobs])
     (hasheq 'check (field j 'name) 'result (field j 'conclusion) 'url (field j 'html_url))))
 (define (advance c members issue [approved #f])
-  (need (eligible? issue) "只接管仓主确认的 Troupe 工单")
+  (need (eligible? c issue) "只接管仓主确认的 Troupe 工单")
   (define id (field issue 'number))
   (define number (~a id))
   (define state (state-of issue))
@@ -232,25 +215,31 @@
     (gh "issue" "comment" number "-R" (repo c) "--body" why)
     why)
   (cond
-    [(equal? state "done")
+    [(and (equal? state "done") pr (eq? #t (field pr 'merged)))
      (gh "issue" "close" number "-R" (repo c)) "主线复验通过，已关闭"]
-    [(equal? state "needs-owner") "需要负责人处理"]
+    [(and (equal? state "needs-owner") (not approved)) "需要负责人处理"]
+    [(and approved (not pr)) (error 'delivery "缺少对应 PR")]
     [(not pr)
      (cond
        [(equal? state "ready")
         (set-state! c issue "in-progress")
+        (define claimed (api (format "repos/~a/issues/~a" (repo c) id)))
+        (need (and (eligible? c claimed) (equal? (state-of claimed) "in-progress")
+                   (equal? spec (field claimed 'body))) "领取冲突")
         (define sha ((current-change) c members 'developer spec id #f '()))
         (define url
           (gh "pr" "create" "-R" (repo c) "--base" "main" "--head" (branch id)
               "--title" (format "delivery: issue #~a" id) "--body" (format "~a\nRefs #~a" marker id)))
-        (move "review" (format "已提 PR ~a ~a" url sha))]
+        (set-state! c claimed "review")
+        (format "已提 PR ~a ~a" url sha)]
        [else (stop "实现中断，先核对远端分支，避免重复实现。")])]
     [(eq? (field pr 'merged) #t)
      (define sha (field pr 'merge_commit_sha))
-     (define gate (gate-state (field c 'checks) (jobs-for c sha)))
+     (define main-jobs (jobs-for c sha))
+     (define gate (gate-state (field c 'checks) main-jobs))
      (case gate
        [(passed)
-        ((current-proof) c sha (jobs-for c sha))
+        ((current-proof) c sha main-jobs)
         (move "done" "主线通过")
         (gh "issue" "close" number "-R" (repo c) "--comment" (format "主线复验通过 ~a" sha))
         "主线复验通过，已关闭"]
@@ -260,6 +249,7 @@
     [else
      (define sha (field (field pr 'head) 'sha))
      (define pn (~a (field pr 'number)))
+     (when approved (need (equal? approved sha) "批准的提交已变化"))
      (define jobs (jobs-for c sha))
      (define gate (gate-state (field c 'checks) jobs))
      (define (comment msg) (gh "pr" "comment" pn "-R" (repo c) "--body" msg))
@@ -306,7 +296,9 @@
                          (eq? #f (field fresh 'draft))
                          (equal? (field (field fresh 'head) 'sha) sha)
                          (equal? (field (field fresh 'base) 'sha) (field (field pr 'base) 'sha))
-                         (equal? (field (api (format "repos/~a/issues/~a" (repo c) id)) 'body) spec)
+                         (let ([now (api (format "repos/~a/issues/~a" (repo c) id))])
+                           (and (eligible? c now) (equal? state (state-of now))
+                                (equal? (field now 'body) spec)))
                          (eq? 'passed (gate-state (field c 'checks) (jobs-for c sha)))) "合并条件已变化")
               (gh "pr" "merge" pn "-R" (repo c) "--squash" "--match-head-commit" sha)
               (move "review" "已合并，等待主线复验")])])])]))
@@ -318,44 +310,71 @@
   (preflight c members)
   (locked
    (lambda ()
-     (check-owner!)
+     (check-owner! c)
      (define issues
-       (api (format "repos/~a/issues?creator=turlamai&state=open&per_page=100" (repo c))))
-     (for/list ([i issues] #:when (and (eligible? i) (not (equal? "needs-owner" (state-of i)))))
+       (append* (string->jsexpr
+                 (gh "api" "--paginate" "--slurp"
+                     (format "repos/~a/issues?creator=~a&state=open&per_page=100" (repo c) (field c 'account))))))
+     (for/list ([i issues] #:when (and (eligible? c i) (not (equal? "needs-owner" (state-of i)))))
        (with-handlers ([exn:fail? (lambda (e)
-                                    (set-state! c i "needs-owner")
+                                    (eprintf "Delivery #~a blocked: ~a\n" (field i 'number) (exn-message e))
+                                    (define fresh (api (format "repos/~a/issues/~a" (repo c) (field i 'number))))
+                                    (when (eligible? c fresh) (set-state! c fresh "needs-owner"))
                                     (format "#~a 运行阻塞，请检查本机日志" (field i 'number)))])
          (format "#~a ~a" (field i 'number) (advance c members i)))))))
 
-(define (draft-path)
-  (build-path (path-only (delivery-file)) "delivery-draft.json"))
+(define (draft-path conversation)
+  (define key (apply string-append
+                     (for/list ([b (in-bytes (sha256-bytes (string->bytes/utf-8 conversation)))])
+                       (~r b #:base 16 #:min-width 2 #:pad-string "0"))))
+  (build-path (path-only (delivery-file)) (format "delivery-~a.json" key)))
 (define (delivery-message! c members conversation input)
   (need c "请在 Troupe 偏好目录配置 delivery.json")
   (preflight c members)
   (define message (string-trim input))
-  (define draft (draft-path))
+  (define draft (draft-path conversation))
   (cond
+    [(regexp-match #px"^合并[ ]+#?([1-9][0-9]*)[ ]+([0-9a-f]{40})$" message)
+     => (lambda (m)
+          (locked
+           (lambda ()
+             (check-owner! c)
+             (define item (api (format "repos/~a/issues/~a" (repo c) (second m))))
+             (need (and (equal? (state-of item) "needs-owner") (pr-for c (second m))) "没有等待批准的 PR")
+             (advance c members item (third m)))))]
     [(regexp-match #px"^进度[ ]*#?([1-9][0-9]*)$" message)
      => (lambda (m)
           (define item (api (format "repos/~a/issues/~a" (repo c) (second m))))
-          (format "~a · ~a · ~a" (field item 'title) (state-of item) (field item 'html_url)))]
+          (define pr (and (eligible? c item) (pr-for c (second m))))
+          (format "~a · ~a · ~a~a" (field item 'title) (state-of item) (field item 'html_url)
+                  (if pr (format "\n~a · ~a" (field pr 'html_url) (field (field pr 'head) 'sha)) "")))]
+    [(equal? message "取消")
+     (locked (lambda () (when (file-exists? draft) (delete-file draft)) "已取消本次草案。"))]
     [(equal? message "确认")
      (locked
       (lambda ()
-        (check-owner!)
         (need (file-exists? draft) "没有待确认草案")
         (define d (call-with-input-file draft read-json))
         (need (and (equal? (repo c) (field d 'repo)) (equal? conversation (field d 'conversation)))
               "草案与当前会话或仓库不匹配")
+        (need (equal? "" (string-trim (field d 'decision))) "请先回答草案中的产品问题")
+        (check-owner! c)
+        (define labels (string->jsexpr (gh "label" "list" "-R" (repo c) "--limit" "500" "--json" "name")))
+        (for ([label statuses])
+          (need (ormap (lambda (row) (equal? label (field row 'name))) labels)
+                (format "请先配置状态标签 ~a" label)))
         ;; Consume the approval before the remote call. An ambiguous failure must not replay.
         (rename-file-or-directory draft (path-add-extension draft #".submitted") #t)
         (gh "issue" "create" "-R" (repo c) "--label" "ready"
             "--title" (field d 'title) "--body" (string-append marker "\n" (field d 'body)))))]
     [else
+     (define previous (and (file-exists? draft) (call-with-input-file draft read-json)))
+     (define prior (and previous (equal? conversation (field previous 'conversation))
+                        (equal? (repo c) (field previous 'repo)) (field previous 'body)))
      (define plan
        (ask c members 'planner
             "Turn a vague idea into a single small delivery. Decompose it yourself. Respond in the user's language as JSON {title,goal,tasks:[string],criteria:[string],decision}. Include a recovery case. Only surface important product choices in decision, otherwise use an empty string. No secrets, mentions or closing references."
-            (hasheq 'repo (repo c) 'idea message 'files (field c 'files))))
+            (hasheq 'repo (repo c) 'idea message 'previous prior 'files (field c 'files))))
      (define (rows k)
        (define xs (field plan k))
        (need (and (pair? xs) (<= (length xs) 20) (andmap non-empty-string? xs)) "缺少任务或验收标准")
@@ -368,10 +387,10 @@
      (locked
       (lambda ()
         (when (file-exists? draft) (delete-file draft))
-        (unless (non-empty-string? (string-trim question))
+        (let ()
           (call-with-output-file draft
             (lambda (out)
-              (write-json (hasheq 'repo (repo c) 'conversation conversation 'title title 'body body) out))))))
+              (write-json (hasheq 'repo (repo c) 'conversation conversation 'title title 'body body 'decision question) out))))))
      (format "~a · ~a\n~a\n\n~a" (repo c) title body
              (if (non-empty-string? (string-trim question)) question
                  "回复「确认」将在上方 GitHub 仓库创建可见工单并授权实现。"))]))

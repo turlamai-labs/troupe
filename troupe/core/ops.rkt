@@ -23,6 +23,7 @@
          (only-in "chat.rkt" chat-turn!)
          (only-in "history.rkt" history-append! history-load)
          "agents.rkt"
+         "delivery.rkt"
          "apps.rkt"
          (only-in "app-backends.rkt" backend-state-value backend-stop! backend-has?)
          (only-in "app-tools.rkt" call-app-tool!)
@@ -41,7 +42,7 @@
 ;; The schema the operation types reference. Revision bumps whenever a
 ;; record, enum, parameter or result changes in a way adapters must notice.
 (define troupe-schema
-  (make-app-schema "io.turlamai.troupe.core" 8
+  (make-app-schema "io.turlamai.troupe.core" 9
                    #:records
                    (list (schema-record "Agent"
                                         (list (schema-field "id" String)
@@ -245,9 +246,30 @@
 ;; failed to start or did not answer.
 (define unavailable "unavailable")
 
+(define (delivery-action proc)
+  (with-handlers ([exn:fail? (lambda (e)
+                               (make-app-error unavailable (exn-message e) (hash)))])
+    (define config (delivery-config))
+    (unless config (error 'delivery "请在 Troupe 偏好目录配置 delivery.json"))
+    (proc config (agents-now))))
+
 (define troupe-operations
   (make-operation-table
    (list
+    (make-operation "delivery.message"
+                    (list (schema-parameter "conversation" String) (schema-parameter "text" String))
+                    String (list unavailable)
+                    #:description "Plan a delivery or confirm the current conversation's draft."
+                    #:permission 'sensitive
+                    #:handler (lambda (input)
+                                (delivery-action
+                                 (lambda (c ms)
+                                   (delivery-message! c ms (hash-ref input "conversation")
+                                                      (hash-ref input "text"))))))
+    (make-operation "delivery.tick" '() (list-type String) (list unavailable)
+                    #:description "Advance owner-approved delivery issues by one transition."
+                    #:permission 'sensitive
+                    #:handler (lambda (_) (delivery-action delivery-tick!)))
     (make-operation "status" '() (reference-type "Status")
                     '()
                     #:description "The version, every agent and how many wait for the owner."

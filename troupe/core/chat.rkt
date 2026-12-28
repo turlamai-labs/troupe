@@ -31,7 +31,8 @@
 (define (default-troupe-mcp)
   ;; The console binary next to the running one: Racket.exe (the GUI
   ;; binary) has no console to hand to a stdio server on Windows.
-  (define exec (build-path (path-only (find-system-path 'exec-file))
+  (define exec (build-path (path-only (or (find-executable-path (find-system-path 'exec-file))
+                                          (path->complete-path (find-system-path 'exec-file))))
                            (if (eq? (system-type 'os) 'windows) "racket.exe" "racket")))
   (mcp-stdio-spec "troupe" (path->string exec)
                   (list (path->string
