@@ -96,17 +96,21 @@ jobs:
           chmod +x /usr/local/bin/appimagetool
           appimagetool --version || true
 
-      - name: Companion programs (troupe-cli, troupe-server)
+      - name: Companion programs (troupe-cli, troupe-server, troupe-mcp)
         run: |
           # Standalone builds placed in dist before glaze's installer step,
           # so every package (installer and portable) carries them next to
           # the app: the command line and the self-hosted service use the
-          # app's data directory. Each is run once here.
+          # app's data directory. troupe-mcp is the app's own MCP server
+          # the engine starts over stdio (app/mcp.rkt). Each is run once
+          # here; troupe-mcp answers an MCP initialize on stdin.
           mkdir -p dist
           raco exe -o dist/troupe-cli app/cli.rkt
           raco exe -o dist/troupe-server server.rkt
-          chmod u+w dist/troupe-cli dist/troupe-server
+          raco exe -o dist/troupe-mcp app/mcp.rkt
+          chmod u+w dist/troupe-cli dist/troupe-server dist/troupe-mcp
           ./dist/troupe-cli status > /dev/null
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' | timeout 60 ./dist/troupe-mcp > /dev/null
 
       - name: Package
         run: |
@@ -325,7 +329,7 @@ jobs:
           echo "::error::Tag releases must be production-signed: set the macOS signing secrets (DEVELOPER_ID_P12_B64, DEVELOPER_ID_P12_PASSWORD, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8_B64) on this repository before tagging."
           exit 1
 
-      - name: Companion programs (troupe-cli, troupe-server)
+      - name: Companion programs (troupe-cli, troupe-server, troupe-mcp)
         run: |
           # Standalone builds moved into the bundle below (before the
           # re-seal), so the command line and the self-hosted service ship
@@ -333,8 +337,10 @@ jobs:
           mkdir -p build
           raco exe -o build/troupe-cli app/cli.rkt
           raco exe -o build/troupe-server server.rkt
-          chmod u+w build/troupe-cli build/troupe-server
+          raco exe -o build/troupe-mcp app/mcp.rkt
+          chmod u+w build/troupe-cli build/troupe-server build/troupe-mcp
           ./build/troupe-cli status > /dev/null
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' | timeout 60 ./build/troupe-mcp > /dev/null
 
       - name: Inject app icon (raco exe --icns does not reach the .app wrapper)
         run: |
@@ -356,9 +362,9 @@ jobs:
               '  <key>com.apple.security.cs.allow-jit</key><true/>' \
               '</dict></plist>' > "$ENTITLEMENTS"
             codesign --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" \
-              --sign "$MACOS_SIGN_IDENTITY" build/troupe-cli build/troupe-server
+              --sign "$MACOS_SIGN_IDENTITY" build/troupe-cli build/troupe-server build/troupe-mcp
           fi
-          cp build/troupe-cli build/troupe-server "$APP/Contents/MacOS/"
+          cp build/troupe-cli build/troupe-server build/troupe-mcp "$APP/Contents/MacOS/"
           "$APP/Contents/MacOS/troupe-cli" status > /dev/null
           # The Resources copy invalidated the previous seal: re-sign the
           # outer bundle (nested signatures stay); hardened runtime and a
@@ -515,17 +521,21 @@ jobs:
         shell: bash
         run: racket scripts/make-icons.rkt ico
 
-      - name: Companion programs (troupe-cli.exe, troupe-server.exe)
+      - name: Companion programs (troupe-cli.exe, troupe-server.exe, troupe-mcp.exe)
         shell: bash
         run: |
           # Standalone builds placed in dist before glaze's installer step,
           # so the MSI and the portable zip both carry them at the top of
           # the install directory (the family's installer contract).
+          # troupe-mcp is the app's own MCP server the engine starts over
+          # stdio (app/mcp.rkt); run it once against an initialize.
           mkdir -p dist
           raco exe -o dist/troupe-cli.exe app/cli.rkt
           raco exe -o dist/troupe-server.exe server.rkt
-          chmod u+w dist/troupe-cli.exe dist/troupe-server.exe
+          raco exe -o dist/troupe-mcp.exe app/mcp.rkt
+          chmod u+w dist/troupe-cli.exe dist/troupe-server.exe dist/troupe-mcp.exe
           ./dist/troupe-cli.exe status > /dev/null
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' | timeout 60 ./dist/troupe-mcp.exe > /dev/null
 
       - name: Package
         shell: bash

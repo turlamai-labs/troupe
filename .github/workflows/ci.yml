@@ -63,6 +63,22 @@ jobs:
       - name: Entry modules compile
         run: raco make main.rkt server.rkt verify.rkt app/cli.rkt app/mcp.rkt
 
+      # The installed bundle has no Racket, so the engine starts Troupe's
+      # own MCP server through the troupe-mcp companion built from
+      # app/mcp.rkt (troupe/core/chat.rkt). It must build from source
+      # and answer an initialize over stdio on every platform, then end
+      # at EOF.
+      - name: troupe-mcp companion
+        shell: bash
+        run: |
+          mkdir -p build
+          exe=build/troupe-mcp
+          case "$RUNNER_OS" in Windows) exe="$exe.exe" ;; esac
+          raco exe -o "$exe" app/mcp.rkt
+          chmod u+w "$exe"
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' | timeout 120 "$exe" > "$RUNNER_TEMP/mcp-init.json"
+          grep -q '"protocolVersion"' "$RUNNER_TEMP/mcp-init.json"
+
       # Entry modules must not print anything at the GUI's top level: Racket's
       # printer would force a console window on Windows.
       - name: Silent entry modules
