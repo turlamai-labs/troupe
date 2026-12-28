@@ -65,9 +65,11 @@
                (cond
                  [(equal? (webview-title wv) "Troupe") (set! loaded? #t)]
                  [(< (current-inexact-milliseconds) deadline) (sleep 0.2) (loop)]))
+             ;; troupe-agents hands out symbol-keyed hashes (the page's API
+             ;; shape since the loopback HTTP service); compare by symbol.
              (set! agents-ok?
                    (and (pair? (troupe-agents))
-                        (equal? (hash-ref (car (troupe-agents)) "id") "assistant")))
+                        (equal? (hash-ref (car (troupe-agents)) 'id #f) "assistant")))
              (define shot (webview-capture! wv))
              (when shot (printf "[verify] capture = ~a\n" shot))
              (webview-close wv))))

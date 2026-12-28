@@ -162,7 +162,9 @@ function applyLang() {
   document.querySelectorAll('[data-zh-placeholder]').forEach(function (e) { e.setAttribute('placeholder', e.getAttribute(lang === 'zh' ? 'data-zh-placeholder' : 'data-en-placeholder')); });
   $('langToggle').textContent = lang === 'zh' ? 'EN' : '中文';
   $('themeToggle').setAttribute('aria-label', L('切换浅色/深色外观', 'Switch light/dark appearance'));
-  $('protoNote').textContent = L('原型 · 固定样例数据', 'Prototype · fixture data');
+  // The footer says which data the page shows; `live` is set below
+  // (hoisted var) before the first applyLang runs at boot.
+  $('protoNote').textContent = live ? L('Troupe · 真实引擎', 'Troupe · live engine') : L('原型 · 固定样例数据', 'Prototype · fixture data');
   document.title = 'Troupe';
   renderRecent(); renderChatHead(); renderThread(); renderAgents(); renderSchedules(); renderApps(); renderSettings();
   setStatus(L('就绪', 'Ready'));
@@ -346,7 +348,10 @@ var convState = {}; // per conversation: working | idle | offline
 function chatAgent() { return agentById(agentById(current.chat) && convById(current.chat).agent); }
 function convById(id) { return convs.filter(function (c) { return c.id === id; })[0]; }
 function renderChatHead() {
-  var c = convById(current.chat), a = agentById(c.agent);
+  var c = convById(current.chat), a = c && agentById(c.agent);
+  // `?chat=` may name a stored conversation the live list has not loaded
+  // yet; the head fills in once refreshConversations renders again.
+  if (!c || !a) return;
   $('chatMore').hidden = !live || /^new-/.test(c.id);
   closeChatMenu();
   $('chatAvatar').textContent = a.initial; $('chatAvatar').className = 'avatar lg' + (a.builtIn ? ' accent' : '');
@@ -594,7 +599,6 @@ function retry() {
 // server-sent events: chunk / done / error). The file:// preview has no
 // shell and keeps the fixture turn below.
 var liveAbort = null;
-if (live) $('protoNote').textContent = L('Troupe · 真实引擎', 'Troupe · live engine');
 
 // Stored conversations: inside the shell the sidebar lists what the Core
 // kept (POST /api/conversations) instead of the fixtures. A conversation
@@ -608,7 +612,7 @@ function refreshConversations(after) {
     local.concat(j.conversations.map(function (s) {
       return { id: s.id, agent: s.agent, title: s.title, time: clock(new Date(s.at * 1000)), state: s.state };
     })).forEach(function (c) { convs.push(c); });
-    renderRecent(); if (after) after();
+    renderRecent(); if (current.view === 'chat') renderChatHead(); if (after) after();
   })
   .catch(function () { if (after) after(); });
 }
@@ -651,7 +655,10 @@ function newChat(agentId) {
 }
 if (live) {
   convs.length = 0; Object.keys(threads).forEach(function (k) { delete threads[k]; });
-  refreshConversations(newChat);
+  // The first paint runs before /api/conversations answers, so the landing
+  // conversation exists now; the refresh keeps it above the stored ones.
+  newChat('assistant');
+  refreshConversations();
 }
 function sendLive(text) {
   var c = convById(current.chat), a = chatAgent();
@@ -1127,7 +1134,9 @@ function renderSideApps() {
 }
 function renderAppsList() {
   var box = $('appsList');
-  box.textContent = '';
+  // The draft form lives inside the list; clear only the rendered rows and
+  // notes around it, never the form itself.
+  Array.prototype.slice.call(box.children).forEach(function (el) { if (el.id !== 'appDraft') box.removeChild(el); });
   $('appDraft').hidden = !appDraft;
   if (appDraft) {
     var sel = $('draftOwner'); sel.textContent = '';

@@ -69,7 +69,11 @@
   (send bm save-file path 'png)
   (begin0 (file->bytes path) (delete-file path)))
 
-(define ico-sizes '(16 24 32 48 64 128 256))
+;; 20/24/28 px are what Windows asks for at 125%/150%/175% scaling; without
+;; an exact image it upscales the 16 px one and the title-bar icon smears.
+;; `raco exe --ico` drops them, so glaze's build writes the whole set into
+;; the exe itself (glaze build.rkt, Windows leg).
+(define ico-sizes '(16 20 24 28 32 48 64 128 256))
 ;; icns entry types by pixel size; the @2x entries repeat a size so
 ;; Retina screens get the larger one.
 (define icns-types '((16 . "icp4") (32 . "icp5") (64 . "icp6") (128 . "ic07")
