@@ -3,6 +3,26 @@
 All notable changes to Troupe are documented here. The version here, the
 root `VERSION` file and `troupe/core/version.rkt` always hold the same value.
 
+## [0.2.0] — 2026-12-28
+
+The app grows from a chat with agents into the place their work lives.
+
+- **Agents**: create, edit and archive agents in the app; the engine and
+  model per agent stay, the settings page shows each engine's install state
+  (Doubao CLI, ZCode, Claude Code, Codex, Antigravity).
+- **Schedules**: weekly and interval runs per agent with last result and
+  next run, created in the app.
+- **Apps**: agents build small web apps from a one-line brief; every change
+  is a new version you can open, restore or keep working on from the chat.
+- **Connections**: MCP servers the engine reaches, and a Lark channel where
+  a private chat's first writer becomes the owner.
+- **Updates**: Settings → About shows the running version and checks the
+  signed release feed; a new version opens its release page. The trust
+  root lives in `shared/update.rktd` and `shared/update-public.pem`.
+- **Fixes**: no console window on start, the title bar icon at every
+  Windows scale, the apps list no longer clears its own draft, a missing
+  conversation no longer breaks the chat head, the footer names the live
+  engine, and the UI says 智能体 everywhere.
 ## [0.1.0] — 2026-12-26
 
 First release. What you get:

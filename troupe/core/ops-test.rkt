@@ -12,7 +12,8 @@
          "history.rkt"
          "agents.rkt"
          "apps.rkt"
-         "ops.rkt")
+         "ops.rkt"
+         (only-in "version.rkt" app-version))
 
 (define (ok-value name [input (hash)])
   (define result (call-operation troupe-operations name input))
@@ -26,7 +27,7 @@
                 "chat" "chat.send" "conversation.read" "status"))
 
 (let ([status (ok-value "status")])
-  (check-equal? (hash-ref status "version") "0.1.0")
+  (check-equal? (hash-ref status "version") app-version)
   (check-equal? (length (hash-ref status "agents")) 4)
   (check-true (exact-integer? (hash-ref status "needs-owner"))))
 

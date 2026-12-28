@@ -10,6 +10,7 @@
          racket/tcp
          racket/string
          rackunit
+         (only-in "troupe/core/version.rkt" app-version)
          "server.rkt")
 
 (define port 8791)
@@ -35,7 +36,8 @@
 (check-true (string-prefix? denied "HTTP/1.1 401"))
 (define allowed (get "/api/health" (list (cons "Cookie" (string-append "glaze_token=" token)))))
 (check-true (string-prefix? allowed "HTTP/1.1 200"))
-(check-true (string-suffix? (string-trim allowed) "\"version\":\"0.1.0\"}"))
+(check-true (string-suffix? (string-trim allowed)
+                           (format "\"version\":\"~a\"}" app-version)))
 
 ;; The bootstrap URL exchanges the token once for the cookie.
 (define bootstrap (get (string-append "/?glaze-token=" token)))
