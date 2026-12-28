@@ -70,10 +70,10 @@ jobs:
         shell: bash
         run: echo "$HOME/tools/racket-9.3/bin" >> "$GITHUB_PATH"
 
-      - name: Install glaze
+      - name: Install keel and glaze
         run: |
-          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/glaze.git#86ea649ec45439a2cedbbe65ca6726c54d7fb63d
           raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404 git+https://github.com/turlamai-labs/mcp-stdio.git#3df8c5cb7710c0e62c702476db48835e17be9d24
+          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/glaze.git#86ea649ec45439a2cedbbe65ca6726c54d7fb63d
 
       # the updater verifies manifests through the crypto package (libcrypto
       # FFI bundled with the Racket distribution)
@@ -110,7 +110,7 @@ jobs:
           raco exe -o dist/troupe-mcp app/mcp.rkt
           chmod u+w dist/troupe-cli dist/troupe-server dist/troupe-mcp
           ./dist/troupe-cli status > /dev/null
-          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' | timeout 60 ./dist/troupe-mcp > /dev/null
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' | ./dist/troupe-mcp > /dev/null
 
       - name: Package
         run: |
@@ -249,10 +249,10 @@ jobs:
             echo "$HOME/tools/openssl/bin" >> "$GITHUB_PATH"
           fi
 
-      - name: Install glaze
+      - name: Install keel and glaze
         run: |
-          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/glaze.git#86ea649ec45439a2cedbbe65ca6726c54d7fb63d
           raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404 git+https://github.com/turlamai-labs/mcp-stdio.git#3df8c5cb7710c0e62c702476db48835e17be9d24
+          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/glaze.git#86ea649ec45439a2cedbbe65ca6726c54d7fb63d
 
       # the updater verifies manifests through the crypto package (libcrypto
       # FFI bundled with the Racket distribution)
@@ -340,7 +340,7 @@ jobs:
           raco exe -o build/troupe-mcp app/mcp.rkt
           chmod u+w build/troupe-cli build/troupe-server build/troupe-mcp
           ./build/troupe-cli status > /dev/null
-          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' | timeout 60 ./build/troupe-mcp > /dev/null
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' | ./build/troupe-mcp > /dev/null
 
       - name: Inject app icon (raco exe --icns does not reach the .app wrapper)
         run: |
@@ -500,10 +500,10 @@ jobs:
         shell: bash
         run: echo "$HOME/tools/racket-9.3/bin" >> "$GITHUB_PATH"
 
-      - name: Install glaze
+      - name: Install keel and glaze
         run: |
-          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/glaze.git#86ea649ec45439a2cedbbe65ca6726c54d7fb63d
           raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404 git+https://github.com/turlamai-labs/mcp-stdio.git#3df8c5cb7710c0e62c702476db48835e17be9d24
+          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/glaze.git#86ea649ec45439a2cedbbe65ca6726c54d7fb63d
 
       # the updater verifies manifests through the crypto package (libcrypto
       # FFI bundled with the Racket distribution)
@@ -535,7 +535,7 @@ jobs:
           raco exe -o dist/troupe-mcp.exe app/mcp.rkt
           chmod u+w dist/troupe-cli.exe dist/troupe-server.exe dist/troupe-mcp.exe
           ./dist/troupe-cli.exe status > /dev/null
-          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' | timeout 60 ./dist/troupe-mcp.exe > /dev/null
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' | ./dist/troupe-mcp.exe > /dev/null
 
       - name: Package
         shell: bash

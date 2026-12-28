@@ -33,7 +33,10 @@
   (define hello (acp-initialize! c))
   (check-equal? (hash-ref hello 'protocolVersion) 1)
 
-  (define session (acp-new-session c (current-directory)))
+  ;; The fake agent writes what it was asked into its cwd; a temporary
+  ;; directory, so the source tree stays clean.
+  (define cwd (make-temporary-directory "troupe-acp~a"))
+  (define session (acp-new-session c cwd))
   (check-equal? session "fake-session")
 
   (define result (acp-prompt c session "ping"))
@@ -43,6 +46,9 @@
   (check-equal? chunks '("pong"))
   (check-true (and (pair? asked)
                    (equal? (hash-ref (hash-ref (car asked) 'toolCall) 'toolCallId) "t1")))
+  (define (read-prompt-file) (file->string (build-path cwd "prompt.txt")))
+  (check-equal? (string-trim (read-prompt-file)) "ping")
+  (delete-directory/files cwd)
 
   (acp-cancel! c session)
   (acp-close c)
