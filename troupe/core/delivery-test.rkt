@@ -1,6 +1,6 @@
 #lang racket/base
 (require json rackunit racket/file racket/list racket/match racket/string
-         "delivery.rkt" "agents.rkt" (prefix-in adapter: "../engines/delivery.rkt"))
+         "delivery.rkt" "agents.rkt" "chat.rkt" "history.rkt")
 
 (define root (make-temporary-file "troupe-fixture~a" 'directory))
 (define roster
@@ -9,7 +9,7 @@
 (define config
   (hasheq 'account "owner" 'repo "owner/demo" 'inbox "plan" 'autoMerge #t
           'roles (hasheq 'planner "plan" 'developer "write" 'repair "fix" 'reviewer "review")
-          'checks '("test") 'adapters (hasheq 'local 19000) 'scope "contract"
+          'checks '("test") 'scope "contract"
           'files '("src/item.rkt")))
 (define owner (hasheq 'login "owner"))
 (define sha (make-string 40 #\a))
@@ -65,18 +65,24 @@
      (check-equal? (last args) sha) (check-not-false (member "--match-head-commit" args))
      (set! merged? #t) ""]
     [_ (error 'fixture "unexpected call ~a" args)]))
-(define (completion port model system prompt images)
-  (check-equal? port 19000)
-  (set! models (cons model models))
-  (cond [(equal? model "model-plan")
-         (hasheq 'goal "goal" 'title "small task" 'tasks '("implement") 'criteria '("restart") 'decision "")]
-        [(equal? model "model-review") (hasheq 'verdict "passed" 'sha sha 'reason "checks passed")]
-        [else (hasheq 'files (list (hasheq 'path "src/item.rkt" 'content "ok")))]))
+;; The stand-in turn stands in for the member's engine: it records the role
+;; encoded in the delivery conversation and answers like the engine would.
+(define (stand-in-turn engine conversation prompt)
+  (check-equal? engine "local")
+  (define role (third (string-split conversation "-")))
+  (set! models (cons role models))
+  (jsexpr->string
+   (cond [(equal? role "planner")
+          (hasheq 'goal "goal" 'title "small task" 'tasks '("implement") 'criteria '("restart") 'decision "")]
+         [(equal? role "reviewer") (hasheq 'verdict "passed" 'sha sha 'reason "checks passed")]
+         [else (hasheq 'files (list (hasheq 'path "src/item.rkt" 'content "ok")))])))
 (define (tick [c config]) (delivery-tick! c roster))
 (define (say s) (delivery-message! config roster "owner-session" s))
 (parameterize ([delivery-file (build-path root "delivery.json")]
                [current-delivery-command fake-command]
-               [current-completion completion])
+               [current-turn stand-in-turn]
+               [current-launcher (lambda (id) (and (equal? id "local") (list "stand-in")))]
+               [current-workspace root])
   (check-false (delivery-config))
   (check-exn exn:fail? (lambda () (tick (hash-remove config 'roles))))
   (check-exn exn:fail? (lambda () (tick (hash-set config 'scope "ui"))))
@@ -92,11 +98,11 @@
   (check-true pr?)
   (check-equal? state "review")
   (void (tick))
-  (check-equal? models '("model-write" "model-plan"))
+  (check-equal? models '("developer" "planner"))
   (set! conclusion "failure")
   (void (tick))
   (check-equal? commits 2)
-  (check-equal? (car models) "model-fix")
+  (check-equal? (car models) "repair")
   (set! conclusion "success")
   (void (tick (hash-remove config 'autoMerge)))
   (check-equal? state "needs-owner")
@@ -120,8 +126,19 @@
 (check-equal? (gate-state '("test") '()) 'missing)
 (check-equal? (gate-state '("test") (list (job) (job))) 'missing)
 (check-equal? (gate-state '("test") (list (hash-set (job) 'conclusion "skipped"))) 'blocked)
+(check-equal? (hash-ref (reply-json "{\"a\":1}") 'a) 1)
+(check-equal? (hash-ref (reply-json "Here it is:\n```json\n{\"a\": {\"b\": 2}}\n```\ndone") 'a) (hasheq 'b 2))
+(check-false (reply-json "no object here"))
+(check-false (reply-json "{\"a\":"))
+;; The default turn is the real chat turn: a headless engine launched by
+;; the launcher answers through chat-turn! and the reply text is returned.
 (define exe (path->string (find-executable-path "racket")))
-(define command (list exe "-e" "(begin (require json) (write-json (read-json)))" "--" "{model}"))
-(check-true (adapter:adapter? command))
-(check-equal? (hash-ref (adapter:complete command "chosen" "" "text" '()) 'model) "chosen")
+(parameterize ([current-launcher
+                (lambda (id)
+                  (list exe "-e"
+                        "(begin (require json) (displayln (jsexpr->string (hash (quote response) \"{\\\"ok\\\":true}\" (quote sessionId) \"s1\"))))"
+                        "--"))]
+               [current-workspace root]
+               [current-history-dir (build-path root "history")])
+  (check-equal? (hash-ref (reply-json (turn "zcode" "delivery-demo-planner-1" "p")) 'ok) #t))
 (delete-directory/files root)

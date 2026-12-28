@@ -49,22 +49,23 @@
 ;; Check the real authenticated chat route with isolated settings and a
 ;; deterministic model. No access to the owner's credentials or repositories.
 (require racket/file "troupe/core/delivery.rkt" "troupe/core/ops.rkt"
-         "troupe/core/agents.rkt" "troupe/core/history.rkt")
+         "troupe/core/agents.rkt" "troupe/core/history.rkt" "troupe/core/chat.rkt")
 (define scratch (make-temporary-file "troupe-intake~a" 'directory))
 (parameterize ([delivery-file (build-path scratch "delivery.json")]
                [current-history-dir scratch]
                [current-agents
                 (for/list ([id '("p" "d" "r")])
                   (agent id id "test" "chosen" 'idle "" "" #f))]
-               [current-completion
-                (lambda (_port _model _system _prompt _images)
+               [current-turn
+                (lambda (_engine _conversation _prompt)
                   (hasheq 'title "draft-only" 'goal "test" 'tasks '("step")
                           'criteria '("restart") 'decision ""))]
+               [current-launcher (lambda (_) (list "stand-in"))]
                [current-delivery-command (lambda _ (error 'test "unexpected external operation"))])
   (call-with-output-file (delivery-file)
     (lambda (out)
       (write-json (hasheq 'account "owner" 'repo "owner/demo" 'inbox "p" 'scope "contract"
-                          'files '("lib.rkt") 'checks '("ci") 'adapters (hasheq 'test 8888)
+                          'files '("lib.rkt") 'checks '("ci")
                           'roles (hasheq 'planner "p" 'developer "d" 'repair "d" 'reviewer "r")) out)))
   (define-values (address stop) (troupe-serve! #:port (add1 port)))
   (define key (cadr (regexp-match #px"glaze-token=([a-z0-9]+)" address)))
