@@ -63,6 +63,11 @@ jobs:
       - name: Entry modules compile
         run: raco make main.rkt server.rkt verify.rkt app/cli.rkt app/mcp.rkt
 
+      # Entry modules must not print anything at the GUI's top level: Racket's
+      # printer would force a console window on Windows.
+      - name: Silent entry modules
+        run: raco test tests/silent-entry-test.rkt
+
       - name: Schema check (zero breaking)
         run: raco glaze schema check --json
 

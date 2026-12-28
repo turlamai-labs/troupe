@@ -3,6 +3,17 @@
 All notable changes to Troupe are documented here. The version here, the
 root `VERSION` file and `troupe/core/version.rkt` always hold the same value.
 
+## [0.2.1] — 2026-12-28
+
+A packaging fix for Windows.
+
+- **Silent launch**: the Windows app no longer opens a console window
+  showing `http://127.0.0.1:…` before the window, nor leaves one behind
+  after it closes. The entry module now discards the values `run-app`
+  and the engine's startup forms return, so nothing reaches Racket's
+  top-level printer. A source-level regression test guards every entry
+  module against value-producing top-level forms.
+
 ## [0.2.0] — 2026-12-28
 
 The app grows from a chat with agents into the place their work lives.
