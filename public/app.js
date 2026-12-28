@@ -72,7 +72,7 @@ function applyLiveAgents(list) {
   liveAgents = list;
   agents = list.map(function (m) {
     var old = agentById(m.id) || {};
-    return { id: m.id, name: m.name, initial: (m.name || '?').slice(0, 1), builtIn: !!old.builtIn, engine: engineName(m.engine), engineId: m.engine,
+    return { id: m.id, name: m.name, initial: S(m.name || '?').slice(0, 1), builtIn: !!old.builtIn, engine: engineName(m.engine), engineId: m.engine,
       model: m.model || '—', state: m.state || 'idle', description: m.description || '', instructions: m.instructions || '',
       capabilities: [], skills: [], conns: old.conns || [], memory: old.memory || '' };
   });
@@ -494,6 +494,7 @@ function renderThread() {
     lastWho = it.type;
     if (it.type === 'tool') box.appendChild(elTool(it));
     else if (it.type === 'card') box.appendChild(elCard(it));
+    else if (it.type === 'instructions') box.appendChild(h('div', 'queue-note', L('已把职责说明发给引擎：', 'Instructions given to the engine: ') + S(it.text)));
     else if (it.type === 'artifact') box.appendChild(elArtifact(it));
     else if (it.type === 'handoff') {
       var ho = h('div', 'handoff'); ho.appendChild(icon('handoff'));
@@ -516,7 +517,7 @@ function renderThread() {
 function elMsg(who, text, showName) {
   var m = h('div', 'msg ' + who);
   if (who === 'agent' && showName) {
-    var w = h('div', 'who'); w.appendChild(h('span', 'avatar' + (showName.builtIn ? ' accent' : ''), showName.initial)); w.appendChild(document.createTextNode(showName.name));
+    var w = h('div', 'who'); w.appendChild(h('span', 'avatar' + (showName.builtIn ? ' accent' : ''), showName.initial)); w.appendChild(document.createTextNode(S(showName.name)));
     m.appendChild(w);
   }
   var body = h('div', 'body');
@@ -624,6 +625,7 @@ function fromEvent(e) {
   var t = function (s) { return { zh: s, en: s }; };
   if (e.type === 'user') return { type: 'user', text: t(e.text) };
   if (e.type === 'agent') return { type: 'agent', text: t(e.text || '') };
+  if (e.type === 'instructions') return { type: 'instructions', text: t(e.text || '') };
   if (e.type === 'card') return { type: 'card', app: e.app || '', tool: e.tool || '', card: e.card || {} };
   if (e.type === 'tool') return { type: 'tool', id: e.toolCallId, cmd: e.title || e.kind, state: e.status === 'completed' ? 'done' : e.status === 'failed' ? 'fail' : 'done', ms: '' };
   if (e.type === 'question') {
@@ -868,7 +870,7 @@ $('eSave').addEventListener('click', function () {
 // Calls one member operation; the answer carries the member and the
 // roster the page then shows.
 function agentAction(url, body, zh, en, keepEditing) {
-  fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fields: body }) })
     .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(function (j) {
       if (!j.ok) throw new Error(j.message || j.error || 'failed');
@@ -885,7 +887,7 @@ $('addMember').addEventListener('click', function () {
   if (!live) { setStatus(L('新建智能体：原型里不创建', 'New Agent: not created in the prototype')); return; }
   var name = L('新智能体', 'New agent');
   fetch('/api/agents/create', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: name, engine: 'doubao', model: 'default' }) })
+    body: JSON.stringify({ fields: { name: name, engine: 'doubao', model: 'default' } }) })
     .then(function (r) { return r.json(); })
     .then(function (j) {
       if (!j.ok) throw new Error(j.message || 'failed');
@@ -1682,6 +1684,9 @@ $('langToggle').addEventListener('click', function () { lang = lang === 'zh' ? '
   if (demo === 'error') current.chat = 'build';
   applyLang();
   show((q && q.get('view')) || 'chat', { chat: current.chat });
+  // The roster comes from the Core before anything is edited: the
+  // fixture agents never stand in for the owner's own.
+  if (live) refreshAgents(function () { if (current.view === 'chat') renderThread(); });
   // Phone: without an explicit page the sidebar is the landing screen.
   if (current.narrow && !(q && (q.get('view') || q.get('chat')))) { current.open = false; syncLayout(); }
   if (q && q.get('panel') === '1') { var art = threads[current.chat].filter(function (i) { return i.type === 'artifact'; })[0]; if (art) openDetail(art.name); }
