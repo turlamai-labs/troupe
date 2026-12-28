@@ -680,7 +680,9 @@ jobs:
           # exactly the verified release-assets/ payload (eleven payloads +
           # SHA256SUMS + the signed update manifest).
           prerelease=""
-          if [ -z "$(gh release list --exclude-pre-releases --limit 1 --json tagName --jq '.[].tagName')" ]; then
+          # "First" means no release of any kind yet. Counting only stable
+          # releases would never let the second version become stable.
+          if [ -z "$(gh release list --limit 1 --json tagName --jq '.[].tagName')" ]; then
             prerelease="--prerelease"
           fi
           gh release create "v$VERSION" \
