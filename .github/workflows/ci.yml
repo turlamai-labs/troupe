@@ -31,24 +31,63 @@ jobs:
           distribution: full
           variant: CS
 
-      - name: Install glaze and keel
+      # Family pins: the glaze and keel commits this slice was built
+      # against (the release legs use the same pins). keel first: glaze's
+      # modules require it, and a runner with a fresh Racket home compiles
+      # glaze during its own install.
+      - name: Install keel and glaze
         run: |
-          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/glaze.git#d64ef517803a4f1a58c1fa2285e74e97dd7fe773
           raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/keel.git#09c6f93aead2faaed75cc143ed05ffe243bd0404
+          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/mcp-stdio.git#3df8c5cb7710c0e62c702476db48835e17be9d24
+          raco pkg install --auto --no-docs --skip-installed git+https://github.com/turlamai-labs/glaze.git#86ea649ec45439a2cedbbe65ca6726c54d7fb63d
 
       # the updater verifies manifests through the crypto package (libcrypto
-      # FFI bundled with the Racket distribution)
+      # FFI bundled with the Racket distribution). Installed from a pinned git
+      # commit: the catalog download goes through Racket's HTTPS stack, which
+      # fails to load the Windows certificate store on some runners.
       - name: Install crypto
-        run: raco pkg install --auto --no-docs --skip-installed crypto
+        run: raco pkg install --auto --no-docs --skip-installed git+https://github.com/rmculpepper/crypto.git?path=crypto#713eaaf45a5e6c55bd3e97a32b2a90f61ef13c4f
 
       - name: Version consistency
-        run: bash scripts/check-release-version.sh
+        run: |
+          bash scripts/check-release-version.sh
+          raco glaze check-release-version
 
-      - name: Core, CLI and updater tests
-        run: raco test troupe/core/ shared/engine/ app/cli.rkt
+      - name: Core, CLI, MCP server and self-hosted service tests
+        run: raco test troupe/core/ troupe/engines/ shared/engine/ app/ server-test.rkt
+
+      # The update trust root (shared/update.rktd + the pinned public key)
+      # and the client's fail-closed contract, from the glaze kit.
+      - name: Update trust root contract
+        run: raco test tests/update-test.rkt
 
       - name: Entry modules compile
-        run: raco make main.rkt verify.rkt
+        run: raco make main.rkt server.rkt verify.rkt app/cli.rkt app/mcp.rkt
+
+      # The installed bundle has no Racket, so the engine starts Troupe's
+      # own MCP server through the troupe-mcp companion built from
+      # app/mcp.rkt (troupe/core/chat.rkt). It must build from source
+      # and answer an initialize over stdio on every platform, then end
+      # at EOF.
+      - name: troupe-mcp companion
+        shell: bash
+        run: |
+          mkdir -p build
+          exe=build/troupe-mcp
+          case "$RUNNER_OS" in Windows) exe="$exe.exe" ;; esac
+          raco exe -o "$exe" app/mcp.rkt
+          chmod u+w "$exe"
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' > "$RUNNER_TEMP/mcp-init.jsonl"
+          # The server ends at EOF by itself; no `timeout` wrapper, since
+          # macOS runners have no coreutils one and Windows names a
+          # different tool.
+          "$exe" < "$RUNNER_TEMP/mcp-init.jsonl" > "$RUNNER_TEMP/mcp-init.json"
+          grep -q '"protocolVersion"' "$RUNNER_TEMP/mcp-init.json"
+
+      # Entry modules must not print anything at the GUI's top level: Racket's
+      # printer would force a console window on Windows.
+      - name: Silent entry modules
+        run: raco test tests/silent-entry-test.rkt
 
       - name: Schema check (zero breaking)
         run: raco glaze schema check --json

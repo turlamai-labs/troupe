@@ -21,7 +21,8 @@
          net/base64
          net/url
          racket/port
-         racket/string)
+         racket/string
+(rename-in "../../app/update.rkt" [update-key-id pinned-key-id] [update-public-key-b64 pinned-public-key-b64]))
 
 ;; Factory set pinned to libcrypto at module load: factory FFIs load at
 ;; import time and the gmp factory kills packaged runtimes on hosts
@@ -40,27 +41,16 @@
 
 ;; ---------- release identity ----------
 
-;; application_id inside the signed manifest (glaze build derives the same
-;; io.glaze.<Name> identifier from --name Troupe).
-(define app-identifier "io.glaze.Troupe")
-
-;; YYYY-MM of the key's introduction; the signing script rejects a key
-;; that does not match the public key embedded here.
-(define update-key-id "troupe-2026-12")
-
-;; SubjectPublicKeyInfo DER, base64 — generated once by
-;; scripts/update-keys.sh (private half: the secrets vault [Troupe]
-;; section + the CI secret UPDATE_ED25519_PRIVATE_KEY_B64; it never ships).
-;; Rotate by shipping a build that trusts the next key before signing
-;; releases exclusively with it.
-(define update-public-key-b64 "MCowBQYDK2VwAyEAgcijOcyDtEz9SONBvgDvVO9thTSw4q7Sa9xSj96m3vg=")
+;; The trust root (application id, key id, public key, feed URL) is data in
+;; shared/update.rktd; app/update.rkt reads it. Nothing here pins a key, so
+;; rotating the key ships as a config change next to the public key file.
+(define app-identifier (application-id))
+(define update-key-id (pinned-key-id))
 
 (define release-page-base
   "https://github.com/turlamai-labs/troupe/releases")
 
-;; The release pipeline pins artifact URLs to the concrete tag; the
-;; manifest itself lives at the moving "latest" location.
-;; Troupe_UPDATE_MANIFEST overrides the base for tests and local
+;; Troupe_UPDATE_MANIFEST overrides the manifest URL for tests and local
 ;; end-to-end runs. An empty value counts as unset.
 ;;
 ;; dl.jrtx.site is a Cloudflare worker in front of the GitHub release: the
@@ -68,7 +58,6 @@
 ;; China. The edge is tried first and GitHub remains the fallback; nothing
 ;; about trust changes, because the manifest signature and the artifact
 ;; SHA-256 are verified whichever host delivered the bytes.
-(define edge-release-base "https://dl.jrtx.site/turlamai-labs/troupe/releases")
 (define github-release-base "https://github.com/turlamai-labs/troupe/releases")
 
 (define (manifest-override)
@@ -77,16 +66,21 @@
        (non-empty-string? (string-trim override))
        override))
 
+;; The full manifest URL: the configured feed (shared/update.rktd) unless a
+;; test or local run points elsewhere.
 (define (manifest-url)
   (string-trim
    (or (manifest-override)
-       (string-append edge-release-base "/latest/download"))
+       (feed-url)
+       (error 'manifest-url "the update trust root is not configured; run scripts/update-keys.sh and fill feed-url in shared/update.rktd"))
    "/" #:right? #t))
 
 ;; ---------- crypto primitives (libcrypto FFI, no CLI) ----------
 
 (define (base64-string->bytes value)
   (base64-decode (string->bytes/utf-8 value)))
+
+(define update-public-key-b64 (pinned-public-key-b64))
 
 (define (embedded-public-key)
   (datum->pk-key (base64-string->bytes update-public-key-b64)
@@ -159,13 +153,13 @@
 ;; (tests, local end-to-end runs) gets one attempt.
 (define (fetch-manifest)
   (if (manifest-override)
-      (fetch-verified-manifest (string-append (manifest-url) "/update-manifest.json"))
+      (fetch-verified-manifest (manifest-url))
       (with-handlers
           ([exn:fail?
             (lambda (_)
               (fetch-verified-manifest
                (string-append github-release-base "/latest/download/update-manifest.json")))])
-        (fetch-verified-manifest (string-append (manifest-url) "/update-manifest.json")))))
+        (fetch-verified-manifest (manifest-url)))))
 
 ;; Fetches and verifies the signed manifest, selects this platform's
 ;; artifact, and answers {version, url} for the update-check route.
