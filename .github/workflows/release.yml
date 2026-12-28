@@ -365,7 +365,13 @@ jobs:
           ditto -c -k --keepParent "dist/Troupe.app" "$SUBMISSION"
           xcrun notarytool submit "$SUBMISSION" --keychain-profile ASC_NOTARY \
             --keychain "$RUNNER_TEMP/build.keychain-db" --wait
-          xcrun stapler staple "dist/Troupe.app"
+          # Apple's stapler can answer "Record not found" for a few seconds
+          # after notarytool reports Accepted; retry before giving up.
+          for attempt in 1 2 3 4 5 6; do
+            xcrun stapler staple "dist/Troupe.app" && break
+            sleep 15
+          done
+          xcrun stapler validate "dist/Troupe.app"
           rm -f "$SUBMISSION"
 
       - name: Portable zip (.app at the archive root)
@@ -396,7 +402,10 @@ jobs:
           set -euo pipefail
           xcrun notarytool submit "Troupe-$VERSION-macos-${{ matrix.arch }}.dmg" \
             --keychain-profile ASC_NOTARY --keychain "$RUNNER_TEMP/build.keychain-db" --wait
-          xcrun stapler staple "Troupe-$VERSION-macos-${{ matrix.arch }}.dmg"
+          for attempt in 1 2 3 4 5 6; do
+            xcrun stapler staple "Troupe-$VERSION-macos-${{ matrix.arch }}.dmg" && break
+            sleep 15
+          done
           xcrun stapler validate "dist/Troupe.app"
           xcrun stapler validate "Troupe-$VERSION-macos-${{ matrix.arch }}.dmg"
           spctl --assess --type execute "dist/Troupe.app"
