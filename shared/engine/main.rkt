@@ -23,14 +23,16 @@
          "../../troupe/core/schedules.rkt"
          (prefix-in settings: "../../troupe/core/settings.rkt")
          (prefix-in sys: glaze/sys/main)
-         (only-in "../../troupe/core/history.rkt" history-entries history-summary history-load history-rename! history-delete!)
+         (only-in "../../troupe/core/history.rkt" history-append! history-entries history-summary history-load history-rename! history-delete!)
          (only-in "../../troupe/engines/status.rkt" engine-statuses)
          (only-in "../../troupe/core/lark.rkt" lark-status lark-configure! lark-unbind! lark-reload!)
          "../../troupe/core/ops.rkt"
+         "../../troupe/core/delivery.rkt"
          glaze/browser
          "updater.rkt")
 
-(provide api
+(provide start-delivery-worker!
+         api
          troupe-app-id
          app-version
          troupe-agents
@@ -71,6 +73,44 @@
       (with-handlers ([exn:fail? void])
         (sys:notify! (format "Troupe · ~a" (if m (agents:agent-name m) agent-id))
                      (if (and (string? title) (> (string-length title) 0)) title "The agent waits for you"))))))
+
+(define delivery-signal (make-semaphore 0))
+(define (delivery-operation name input)
+  (define result (call-operation troupe-operations name input))
+  (if (call-result-ok? result)
+      (call-result-value result)
+      (error 'delivery "~a" (app-error-message (call-result-value result)))))
+
+;; Start only on the machine explicitly designated by the owner. Polling
+;; reconciles GitHub state. No turn runs just because a timer elapsed.
+(define (worker-enabled?)
+  (with-handlers ([exn:fail? (lambda (_) #f)])
+    (define c (delivery-config))
+    (and c (eq? #t (hash-ref c 'worker #f)))))
+
+(define delivery-worker #f)
+(define (start-delivery-worker!)
+  (when (and (not delivery-worker) (worker-enabled?))
+    (set! delivery-worker
+       (thread
+        (lambda ()
+          (let loop ()
+            (when (worker-enabled?)
+              (with-handlers ([exn:fail? (lambda (_) (eprintf "Troupe delivery reconciliation blocked\n"))])
+                (define messages (delivery-operation "delivery.tick" (hash)))
+                (for ([m messages] #:unless (regexp-match? #rx"等待必需检查|等待主线检查" m))
+                  (notify-owner! (hash-ref (delivery-config) 'inbox) m)))
+              (sync/timeout 90 delivery-signal)
+              (loop))))))))
+
+(define (owner-delivery! conversation text send)
+  (define answer
+    (delivery-operation "delivery.message" (hash "conversation" conversation "text" text)))
+  (history-append! conversation (hash 'type "user" 'text text))
+  (history-append! conversation (hash 'type "agent" 'text answer 'stopReason "end_turn"))
+  (when (and delivery-worker (equal? (string-trim text) "确认")) (semaphore-post delivery-signal))
+  (send 'chunk (hasheq 'text answer))
+  (hasheq 'stopReason "end_turn"))
 
 ;; ---------- schedules ------------------------------------------------------
 ;; One runner for the whole app. A due schedule runs one turn in a
@@ -251,10 +291,13 @@
    (event-stream-response
     (lambda (send)
       (with-handlers ([exn:fail? (lambda (e) (send 'error (hasheq 'message (exn-message e))))])
-        (define result (chat-turn! (agent-engine-id agent) conversation text
+        (define result
+          (if (delivery-member? agent)
+              (owner-delivery! conversation text send)
+              (chat-turn! (agent-engine-id agent) conversation text
                                    (lambda (piece) (send 'chunk (hasheq 'text piece)))
                                    (lambda (question) (notify-owner! agent (hash-ref question 'title "")) (send 'question question))
-                                   (lambda (tool) (send 'tool tool)) (agent-instructions agent)))
+                                   (lambda (tool) (send 'tool tool)) (agent-instructions agent))))
         (send 'done (hasheq 'stopReason (hash-ref result 'stopReason "end_turn"))))))]
 
   [(POST "api/chat/cancel" #:returns GValue)

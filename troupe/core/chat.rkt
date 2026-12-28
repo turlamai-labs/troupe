@@ -52,23 +52,36 @@
 ;; there is no Racket and no source, so the companion troupe-mcp
 ;; built from that same file is started instead. bin-dir defaults to
 ;; the directory of the running executable.
-(define (troupe-mcp-spec [bin-dir
-                          (path-only (find-system-path 'exec-file))])
-  (define racket (racket-next-to bin-dir))
+;; The directory of the Racket running this file. Started as `racket
+;; main.rkt` the system reports the word `racket`, not its path, and
+;; under `racket -e` nothing at all; the executable is looked up then.
+(define (running-racket-dir)
+  (define exec (find-system-path 'exec-file))
+  (cond [(path? exec) (path-only exec)]
+        [exec (let ([found (find-executable-path exec)]) (and found (path-only found)))]
+        [else #f]))
+(define (troupe-mcp-spec [bin-dir (running-racket-dir)])
   (cond
-    [(file-exists? racket)
-     (mcp-stdio-spec "troupe" (path->string racket)
-                     (list (path->string
-                            (simplify-path
-                             (build-path (path-only (syntax-source #'here))
-                                         ".." ".." "app" "mcp.rkt")))))]
+    [(not bin-dir)
+     ;; Racket itself cannot be located; the engine reports the spawn
+     ;; failure for this one session, the app still starts.
+     (mcp-stdio-spec "troupe" "troupe-mcp" '())]
     [else
-     ;; Without the companion the engine reports the spawn failure
-     ;; for this one session; the app itself still starts.
-     (define companion
-       (or (find-troupe-mcp bin-dir)
-           (build-path bin-dir (if windows? "troupe-mcp.exe" "troupe-mcp"))))
-     (mcp-stdio-spec "troupe" (path->string (simplify-path companion)) '())]))
+     (define racket (racket-next-to bin-dir))
+     (cond
+       [(file-exists? racket)
+        (mcp-stdio-spec "troupe" (path->string racket)
+                        (list (path->string
+                               (simplify-path
+                                (build-path (path-only (syntax-source #'here))
+                                            ".." ".." "app" "mcp.rkt")))))]
+       [else
+        ;; Without the companion the engine reports the spawn failure
+        ;; for this one session; the app itself still starts.
+        (define companion
+          (or (find-troupe-mcp bin-dir)
+              (build-path bin-dir (if windows? "troupe-mcp.exe" "troupe-mcp"))))
+        (mcp-stdio-spec "troupe" (path->string (simplify-path companion)) '())])]))
 
 (define (default-troupe-mcp) (troupe-mcp-spec))
 

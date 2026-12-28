@@ -24,7 +24,7 @@
               '("agents.archive" "agents.create" "agents.get" "agents.list" "agents.update"
                 "apps.archive" "apps.backend" "apps.backend.stop" "apps.call" "apps.change" "apps.create" "apps.get" "apps.list" "apps.pin"
                 "apps.restore" "apps.tools" "apps.update"
-                "chat" "chat.send" "conversation.read" "status"))
+                "chat" "chat.send" "conversation.read" "delivery.message" "delivery.tick" "status"))
 
 (let ([status (ok-value "status")])
   (check-equal? (hash-ref status "version") app-version)
