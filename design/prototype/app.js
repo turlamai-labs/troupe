@@ -838,7 +838,7 @@ $('mTalk').addEventListener('click', function () {
 // the shell.
 var editing = false;
 function openEdit(open) {
-  if (open && !live) { setStatus(L('成员设置只在应用里可改', 'Agent settings are editable in the app')); return; }
+  if (open && !live) { setStatus(L('智能体设置只在应用里可改', 'Agent settings are editable in the app')); return; }
   editing = open; $('mEditForm').hidden = !open;
   if (!open) return;
   var a = agentById(selectedAgent), sel = $('eEngine'); sel.textContent = '';
@@ -888,10 +888,10 @@ $('addMember').addEventListener('click', function () {
     .catch(function (e) { setStatus(L('没有创建：' + e.message, 'Not created: ' + e.message)); });
 });
 if (live) {
-  var rm = h('button', 'quiet sm', L('归档成员', 'Archive')); rm.style.color = 'var(--danger, #b42318)';
+  var rm = h('button', 'quiet sm', L('归档智能体', 'Archive')); rm.style.color = 'var(--danger, #b42318)';
   rm.addEventListener('click', function () {
     var a = agentById(selectedAgent);
-    if ((liveAgents || []).length < 2) { setStatus(L('至少保留一个成员', 'Keep at least one member')); return; }
+    if ((liveAgents || []).length < 2) { setStatus(L('至少保留一个智能体', 'Keep at least one member')); return; }
     agentAction('/api/agents/archive', { id: a.id }, L('已归档 ' + S(a.name) + '，对话记录保留', 'Archived ' + S(a.name) + '; its conversations stay'), false);
     selectedAgent = 'assistant';
   });
@@ -1468,7 +1468,7 @@ function loadLark(after) {
 if (live) loadLark(function () { if (current.view === 'settings' && settingsTab === 'channels') renderSettings(); });
 function renderLark(body) {
   var st = liveLark || {};
-  var s = section(L('飞书', 'Lark'), L('在飞书里给机器人发消息，成员就在那里回答。私聊里第一个发消息的人成为主人；群里只有主人 @机器人 时才回答。', 'Write to the bot in Lark and a member answers there. The first person to write privately becomes the owner; in a group only the owner, naming the bot, gets an answer.'));
+  var s = section(L('飞书', 'Lark'), L('在飞书里给机器人发消息，智能体就在那里回答。私聊里第一个发消息的人成为主人；群里只有主人 @机器人 时才回答。', 'Write to the bot in Lark and an agent answers there. The first person to write privately becomes the owner; in a group only the owner, naming the bot, gets an answer.'));
   var card = h('div', 'card'); card.style.padding = '0 16px';
   function row(label, desc, control) { var r = h('div', 'setting'); var t = h('span', 'txt'); t.appendChild(h('div', 'l', label)); if (desc) t.appendChild(h('div', 'd', desc)); r.appendChild(t); if (control) r.appendChild(control); return r; }
   function labelled(text, node) { var w = h('label', null, text); w.style.display = 'flex'; w.style.flexDirection = 'column'; w.style.gap = '4px'; w.style.fontSize = '12.5px'; w.appendChild(node); return w; }
@@ -1485,7 +1485,7 @@ function renderLark(body) {
   var fOn = h('label', 'switch'); var fOnInput = document.createElement('input'); fOnInput.type = 'checkbox'; fOnInput.checked = !!st.enabled; fOn.appendChild(fOnInput);
   form.appendChild(labelled(L('App ID', 'App ID'), fId));
   form.appendChild(labelled(L('App Secret', 'App Secret'), fSecret));
-  form.appendChild(labelled(L('回答的成员', 'The member that answers'), fMember));
+  form.appendChild(labelled(L('回答的智能体', 'The agent that answers'), fMember));
   var onRow = h('div'); onRow.style.display = 'flex'; onRow.style.justifyContent = 'space-between'; onRow.style.alignItems = 'center'; onRow.appendChild(h('span', null, L('开启飞书渠道', 'Turn on the Lark channel'))); onRow.appendChild(fOn); form.appendChild(onRow);
   var save = h('button', 'sm', L('保存', 'Save'));
   save.addEventListener('click', function () {
@@ -1592,7 +1592,7 @@ function renderSettings() {
     if (live) {
       // The MCP server every client can add (POST /api/lark shows the Lark side above).
       var snip = h('span', 'mono', 'racket app/mcp.rkt');
-      c7.appendChild(setting(L('MCP 客户端', 'MCP clients'), L('Claude、ZCode 或任何 MCP 客户端把 Troupe 加为服务器，就能和成员对话、把活交给别的成员。', 'Claude, ZCode or any MCP client adds Troupe as a server to talk to members and hand work to another member.'), snip));
+      c7.appendChild(setting(L('MCP 客户端', 'MCP clients'), L('Claude、ZCode 或任何 MCP 客户端把 Troupe 加为服务器，就能和智能体对话、把活交给别的智能体。', 'Claude, ZCode or any MCP client adds Troupe as a server to talk to agents and hand work to another agent.'), snip));
     } else {
       c7.appendChild(setting(L('外部渠道', 'Outside channels'), L('飞书等聊天工具的接入还没有做；做之前智能体只能在这个应用里对话。', 'Chat tools such as Lark are not connected yet; until then agents talk only inside this app.'), h('span', 'pill offline', L('未接入', 'Not connected'))));
     }
