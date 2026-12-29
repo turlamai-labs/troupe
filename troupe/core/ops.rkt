@@ -33,6 +33,7 @@
          troupe-operations
          troupe-status
          current-agents
+         roster-reset!
          agents-now
          agents-store!
          apps-now
@@ -164,6 +165,11 @@
 (define stored-roster (box (or (load-agents) (default-agents))))
 (define current-agents (make-parameter #f))
 (define (agents-now) (or (current-agents) (unbox stored-roster)))
+
+;; The roster in memory as a fresh install has it. Tests that count on
+;; the default agents call this first, with current-agents-file pointing
+;; at a file of their own so the owner's roster is not written.
+(define (roster-reset!) (set-box! stored-roster (default-agents)))
 
 ;; The roster store. Every change replaces one agent in the box and
 ;; writes the whole file, so two surfaces editing different agents

@@ -3,6 +3,35 @@
 All notable changes to Troupe are documented here. The version here, the
 root `VERSION` file and `troupe/core/version.rkt` always hold the same value.
 
+## [Unreleased]
+
+Claude Code is the engine Troupe is driven with first, and the one the
+fresh-install assistant runs on.
+
+- **Claude Code drives conversations**: the ACP client starts the ACP
+  project's `claude-agent-acp` adapter (a command of its own when
+  installed, otherwise `npx -y`) and points it at the `claude` on the
+  machine through `CLAUDE_CODE_EXECUTABLE`, so the version, model and
+  permissions are the owner's own (`~/.claude/settings.json`, a local
+  gateway such as Magpie behind `ANTHROPIC_BASE_URL`). Checked on a real
+  machine: streaming reply, a tool call recorded in the history, a call
+  into Troupe's own MCP server and a cancelled turn. Doubao CLI moves
+  down the list; it is not a standard agent (an empty environment for
+  the session's MCP servers, its own `session/new` validation) and is
+  no longer the default.
+- **The Engines page says "installed" by the engine's own program**
+  (`claude --version`), not by the adapter's; a missing adapter is
+  fetched by npx and does not count as "not installed".
+- **New members get the first installed engine**, not a fixed one, in
+  the app and the prototype.
+- **`scripts/engine-check.rkt <engine id>`** drives a real engine
+  through the Core for the whole of a turn; `scripts/acp-smoke.rkt`
+  stays the quick handshake check.
+- **Tests no longer read the owner's data directory**: the operation
+  table and app server tests start from the fresh-install roster and
+  write to temporary files, so they pass on a machine with a stored
+  roster and leave it alone.
+
 ## [0.2.3] — 2026-12-28
 
 A conversation answers when the engine cannot start Troupe's MCP

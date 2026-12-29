@@ -62,12 +62,17 @@
 (define (agent-state? value) (and (memq value agent-states) #t))
 
 ;; The agents a fresh install starts with. Assistant is the built-in
-;; operations agent; the others are examples the owner can rename or
-;; archive. The instructions are what the engine is told at the start of
-;; every conversation.
+;; operations agent, on Claude Code: the standard engine, driven first
+;; on a real machine (any model can sit behind it through a local
+;; gateway such as Magpie). The others are examples the owner can
+;; rename or archive. The instructions are what the engine is told at
+;; the start of every conversation. "default" leaves the model to the
+;; engine's own settings.
+(define default-engine "claude-code")
+
 (define (default-agents)
   (list
-   (agent "assistant" "助理" "doubao" "doubao" 'needs
+   (agent "assistant" "助理" default-engine "default" 'needs
           "运营：日程、日报、发布"
           "你负责日常运转：每个工作日早上整理前一天的进展；发布前检查测试结果，切换流量前必须等用户确认。文件统一放在 notes/ 目录。"
           #f)
@@ -121,7 +126,7 @@
   (define archived (let ([v (get "archived" #f)]) (and (boolean? v) v)))
   (agent (or (get-string "id") (and fallback (agent-id fallback)) "agent")
           (or (get-string "name") (and fallback (agent-name fallback)) "Agent")
-          (or (get-string "engine") (and fallback (agent-engine fallback)) "doubao")
+          (or (get-string "engine") (and fallback (agent-engine fallback)) default-engine)
           (or (get-string "model") (and fallback (agent-model fallback)) "")
           'idle
           (or (get-string "description") (get-string "role") (and fallback (agent-description fallback)) "")

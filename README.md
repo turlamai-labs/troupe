@@ -47,7 +47,7 @@ the terminal:
      
  --- --- 
   **Agent**   A durable assistant: a name, a one-line description, instructions, an engine and a model. It owns its conversations and schedules. An archived agent leaves every list but keeps its conversations.  
-  **Engine**   The CLI that does the thinking: Doubao CLI, ZCode, Claude Code, Codex or Antigravity CLI, with the sign-in the CLI already has on your machine. The Engines page shows which are installed and logged in. An agent does not know which engine runs it.  
+  **Engine**   The CLI that does the thinking: Claude Code, Doubao CLI, ZCode, Codex or Antigravity CLI, with the sign-in the CLI already has on your machine. The Engines page shows which are installed and logged in. An agent does not know which engine runs it.  
   **Conversation**   A session with one agent and a working directory. Replies stream in, tool calls are shown as they happen, and the history is kept on disk.  
   **Delegation**   An agent hands a turn to another agent through Troupe's own MCP server and reads the reply. An agent that was itself called by an agent does not get this tool, so a chain cannot loop.  
   **Connector**   An MCP server (stdio command or HTTP URL) that is passed to every engine session that accepts one.  
@@ -108,11 +108,14 @@ The details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (Chinese).
 
 ## Status
 
-What works today, end to end with Doubao CLI and ZCode:
+What works today, end to end with Claude Code, Doubao CLI and ZCode:
 
-- **Engines.** Doubao (ACP) and ZCode (headless) drive conversations; Claude
-  Code, Codex and Antigravity are detected when installed and will be driven
-  through the same adapter.
+- **Engines.** Claude Code (ACP through the ACP project's `claude-agent-acp`
+  adapter, running the `claude` installed on the machine with its own settings,
+  so any model behind a local gateway works), Doubao (ACP) and ZCode (headless)
+  drive conversations; Codex and Antigravity are detected when installed and
+  will be driven through the same adapter. The fresh-install assistant runs on
+  Claude Code.
 - **Agents.** Created, changed and archived one at a time in the app or from
   the command line.
 - **Conversations.** Streaming replies, tool calls as they happen, rename
@@ -144,7 +147,9 @@ What works today, end to end with Doubao CLI and ZCode:
 
 - The Lark channel is covered by protocol tests; it has not yet been run
   against a real Feishu app. Images, files and audio are not read yet.
-- Claude Code, Codex and Antigravity have not been driven yet.
+- Codex and Antigravity have not been driven yet.
+- Claude Code is driven through the ACP adapter on Windows (through a local
+  gateway); macOS and Linux installs are not verified yet.
 - Doubao CLI is started with `--permission-mode bypass_permissions`: in its
   default mode it asks the client before a session-level MCP tool call and
   then fails the call anyway (see `docs/ARCHITECTURE.md`). File and command

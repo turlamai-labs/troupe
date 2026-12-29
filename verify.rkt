@@ -14,6 +14,8 @@
          racket/format
          racket/runtime-path
          "main.rkt"
+         (prefix-in agents: "troupe/core/agents.rkt")
+         (only-in "troupe/core/ops.rkt" agents-now)
          "shared/engine/main.rkt")
 
 (define-runtime-path public-dir "public")
@@ -65,11 +67,16 @@
                (cond
                  [(equal? (webview-title wv) "Troupe") (set! loaded? #t)]
                  [(< (current-inexact-milliseconds) deadline) (sleep 0.2) (loop)]))
-             ;; troupe-agents hands out symbol-keyed hashes (the page's API
-             ;; shape since the loopback HTTP service); compare by symbol.
+             ;; troupe-agents is what api/agents hands the page. It is the
+             ;; Core's active roster in its order, whatever this machine
+             ;; stores: the first member is the Core's first active agent.
+             (define active (agents:active-agents (agents-now)))
              (set! agents-ok?
                    (and (pair? (troupe-agents))
-                        (equal? (hash-ref (car (troupe-agents)) 'id #f) "assistant")))
+                        (pair? active)
+                        (equal? (hash-ref (car (troupe-agents)) 'id #f)
+                                (agents:agent-id (car active)))
+                        (= (length (troupe-agents)) (length active))))
              (define shot (webview-capture! wv))
              (when shot (printf "[verify] capture = ~a\n" shot))
              (webview-close wv))))

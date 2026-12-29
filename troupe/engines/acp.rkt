@@ -5,6 +5,7 @@
 ;; line, over its stdin and stdout. One client serves every engine that
 ;; speaks ACP, so an engine is only a launch command:
 ;;
+;;   claude-agent-acp        Claude Code through the ACP project's adapter
 ;;   doubao acp serve
 ;;   agy acp
 ;;
@@ -166,9 +167,18 @@
       (cons (path->string (cmd-exe)) (cons "/c" (cons (path->string exe) args)))
       (cons (path->string exe) args)))
 
+;; Runs thunk with each (name . value) pair added to the environment
+;; the child inherits. The app's own environment is not touched.
+(define (call-with-environment environment thunk)
+  (define env (environment-variables-copy (current-environment-variables)))
+  (for ([kv (in-list environment)])
+    (environment-variables-set! env (string->bytes/locale (car kv) #f) (string->bytes/locale (cdr kv) #f)))
+  (parameterize ([current-environment-variables env]) (thunk)))
+
 (define (acp-open cmd
                   #:on-update [on-update void]
-                  #:on-permission [on-permission (lambda (params) #f)])
+                  #:on-permission [on-permission (lambda (params) #f)]
+                  #:environment [environment '()])
   (unless (pair? cmd) (raise-argument-error 'acp-open "(non-empty-listof string?)" cmd))
   (adopt-launch-environment!)
   (define exe (engine-executable (car cmd)))
@@ -182,7 +192,11 @@
     (with-handlers ([exn:fail? (lambda (e)
                                  (raise (exn:fail (format "engine ~a did not start: ~a" (car cmd) (exn-message e))
                                                   (current-continuation-marks))))])
-      (apply subprocess #f #f #f (launch-command exe (cdr cmd)))))
+      ;; Variables the engine reads at start (an adapter told which
+      ;; Claude Code to run). The child gets them with its copy of the
+      ;; environment; the app's own environment is left as it was.
+      (call-with-environment environment
+                             (lambda () (apply subprocess #f #f #f (launch-command exe (cdr cmd)))))))
   ;; subprocess yields (process child-stdout child-stdin pid): the
   ;; engine's stdout is what we read, its stdin is what we write.
   (define c (acp-conn p o i pid (make-hash) 0 (make-semaphore 1) on-update on-permission #t))

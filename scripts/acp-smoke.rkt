@@ -6,7 +6,12 @@
 ;;   racket scripts/acp-smoke.rkt <cwd> <engine command and args...>
 ;;
 ;; Example:
+;;   racket scripts/acp-smoke.rkt . claude-agent-acp
 ;;   racket scripts/acp-smoke.rkt . doubao acp serve
+;;
+;; scripts/engine-check.rkt drives an engine id through the Core for the
+;; whole of a turn (tool call, MCP server, cancel); this one is the
+;; quick handshake check.
 
 (require racket/format
          racket/string
