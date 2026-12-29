@@ -32,11 +32,11 @@
 ;; installed, otherwise npx -y with the package named.
 (let ([cmd (engine-command (engine-by-id "claude-code"))])
   (when cmd
-    (check-true (or (regexp-match? #rx"claude-agent-acp" (car cmd))
-                    (and (regexp-match? #rx"npx" (car cmd))
-                         (member "-y" cmd)
-                         (member "@agentclientprotocol/claude-agent-acp" cmd)))
-                  (string-join cmd " "))))
+    (define via-adapter (regexp-match? #rx"claude-agent-acp" (car cmd)))
+    (define via-npx (and (regexp-match? #rx"npx" (car cmd))
+                         (andmap (lambda (s) (member s cmd))
+                                 '("-y" "@agentclientprotocol/claude-agent-acp"))))
+    (check-true (or via-adapter via-npx) (string-join cmd " "))))
 
 (check-equal? (launch-command-for "no-such-engine") #f)
 (check-equal? (launch-command-for "builtin") #f)
