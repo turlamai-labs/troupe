@@ -374,7 +374,7 @@ function renderChatHead() {
   var blocked = pending;
   $('composer').classList.toggle('blocked', blocked);
   $('composer').querySelector('textarea').disabled = blocked;
-  $('sendBtn').disabled = blocked || st === 'working';
+  $('sendBtn').disabled = blocked;
   $('stopBtn').hidden = st !== 'working';
   $('composerHint').className = 'hint' + (blocked ? ' warn' : '');
   $('composerHint').textContent = blocked ? L('先回答上面的问题', 'Answer the question above first')
@@ -489,10 +489,11 @@ function renderThread() {
   var box = $('thread'); box.textContent = '';
   var a = chatAgent(), lastWho = null;
   threads[current.chat].forEach(function (it) {
-    if (it.type === 'user') { box.appendChild(elMsg('user', S(it.text), null)); lastWho = 'user'; return; }
+    if (it.type === 'user') { box.appendChild(elMsg('user', S(it.text), null)); if (live && it.idx !== undefined) box.lastChild.appendChild(elTurnActs(it)); lastWho = 'user'; return; }
     if (it.type === 'agent') { box.appendChild(elMsg('agent', S(it.text), lastWho === 'user' ? a : null)); lastWho = 'agent'; return; }
     lastWho = it.type;
     if (it.type === 'tool') box.appendChild(elTool(it));
+    else if (it.type === 'queued') box.appendChild(elQueued(it));
     else if (it.type === 'card') box.appendChild(elCard(it));
     else if (it.type === 'instructions') box.appendChild(h('div', 'queue-note', L('已把职责说明发给引擎：', 'Instructions given to the engine: ') + S(it.text)));
     else if (it.type === 'artifact') box.appendChild(elArtifact(it));
@@ -640,7 +641,7 @@ function loadHistory(id) {
   fetch('/api/history', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversation: id }) })
   .then(function (r) { return r.json(); })
   .then(function (j) {
-    threads[id] = (j.events || []).map(fromEvent).reduce(function (acc, it) {
+    threads[id] = (j.events || []).map(function (e, i) { var it = fromEvent(e); if (it.type === 'user') it.idx = i; return it; }).reduce(function (acc, it) {
       // A tool call is stored when it starts and when it ends; the thread shows it once, as it ended.
       if (it.type === 'tool') {
         var prior = acc.filter(function (x) { return x.type === 'tool' && x.id === it.id; })[0];
@@ -664,8 +665,67 @@ if (live) {
   newChat('assistant');
   refreshConversations();
 }
+// ---- conversation control ---------------------------------------------------
+// Under a message the owner sent: take the conversation back to before
+// it (the engine then answers with only what came before in mind), or
+// start a second conversation from that point. Both are the Core's
+// (POST /api/conversations/rewind, /fork); neither works mid-turn.
+function elTurnActs(it) {
+  var acts = h('div', 'acts');
+  var back = h('button', 'quiet sm', L('回退到这里', 'Rewind to here'));
+  var fork = h('button', 'quiet sm', L('从这里分叉', 'Fork from here'));
+  back.addEventListener('click', function () { rewindTo(convById(current.chat), it.idx); });
+  fork.addEventListener('click', function () { forkFrom(convById(current.chat), it.idx); });
+  acts.appendChild(back); acts.appendChild(fork); return acts;
+}
+function rewindTo(c, keep) {
+  if (convState[c.id] === 'working') { setStatus(L('这一轮结束后再回退', 'Rewind after this turn')); return; }
+  fetch('/api/conversations/rewind', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ conversation: c.id, keep: keep }) })
+  .then(function (r) { return r.json(); })
+  .then(function (j) {
+    if (!j.ok) { setStatus(L('这一轮结束后再回退', 'Rewind after this turn')); return; }
+    setStatus(L('已回退到第 ', 'Rewound to before message ') + (keep + 1));
+    loadHistory(c.id); refreshConversations();
+  });
+}
+function forkFrom(c, keep) {
+  fetch('/api/conversations/fork', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ conversation: c.id, keep: keep }) })
+  .then(function (r) { return r.json(); })
+  .then(function (j) {
+    if (!j.ok || !j.conversation) return;
+    setStatus(L('已分叉出一条新对话', 'Forked into a new conversation'));
+    refreshConversations(function () { show('chat', { chat: j.conversation }); });
+  });
+}
+// A message sent while a turn runs waits its turn: it is shown in the
+// thread with a way to cut in (stop the running turn and send it now)
+// or to take it back.
+var queued = {}; // conversation id -> [{ text }]
+function elQueued(it) {
+  var c = convById(current.chat);
+  var q = h('div', 'queued');
+  q.appendChild(h('span', null, S(it.text)));
+  var now = h('button', 'quiet sm', L('立即发送', 'Send now'));
+  var drop = h('button', 'quiet sm', L('撤回', 'Remove'));
+  now.addEventListener('click', function () { unqueue(c.id, it); stop(); send(it.text); });
+  drop.addEventListener('click', function () { unqueue(c.id, it); });
+  q.appendChild(now); q.appendChild(drop); return q;
+}
+function unqueue(id, it) {
+  queued[id] = (queued[id] || []).filter(function (t) { return t !== it.text; });
+  threads[id] = threads[id].filter(function (x) { return x !== it; });
+  renderThread();
+}
 function sendLive(text) {
   var c = convById(current.chat), a = chatAgent();
+  // A turn is running: the message waits behind it.
+  if (convState[c.id] === 'working') {
+    queued[c.id] = (queued[c.id] || []); queued[c.id].push(text);
+    threads[c.id].push({ type: 'queued', text: { zh: text, en: text } });
+    $('input').value = ''; autosize(); renderThread(); return;
+  }
   threads[c.id].push({ type: 'user', text: { zh: text, en: text } });
   // The first message names a new conversation, as the stored title will.
   if (/^new-/.test(c.id) && S(c.title) === L('新对话', 'New conversation')) c.title = text.length > 40 ? text.slice(0, 40) + '…' : text;
@@ -727,6 +787,13 @@ function finishTurn(c) {
   // The Core now has this conversation; list it where it belongs.
   refreshConversations();
   if (current.view === 'apps') loadArtifacts(function () { renderAppsList(); });
+  // The next message waiting behind this turn goes out now.
+  var q = queued[c.id] || [];
+  if (q.length) {
+    var next = q.shift();
+    threads[c.id] = threads[c.id].filter(function (it) { return !(it.type === 'queued' && S(it.text) === next); });
+    send(next);
+  }
 }
 // The engine asks before editing or running something: a confirmation
 // card in the thread, answered with the option the owner picks.

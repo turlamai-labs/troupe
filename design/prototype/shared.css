@@ -447,6 +447,10 @@ label { font-size: 13px; }
 .msg .body.md hr { border: 0; border-top: 1px solid var(--border); margin: var(--space-3) 0; }
 .msg.user { align-items: flex-end; }
 .msg.user .body { background: var(--user-bubble); padding: var(--space-2) var(--space-3); border-radius: var(--radius-lg); max-width: 85%; }
+.msg.user .acts { display: flex; gap: 2px; opacity: 0; transition: opacity 0.15s; }
+.msg.user:hover .acts, .msg.user .acts:focus-within { opacity: 1; }
+.queued { display: flex; align-items: center; gap: 4px; align-self: flex-end; max-width: 85%; padding: 4px 6px 4px 12px; border: 1px dashed var(--border); border-radius: var(--radius-lg); color: var(--muted); font-size: 13px; }
+.queued span { overflow-wrap: anywhere; }
 
 /* Tool call: one quiet mono row; expands to its output in place. */
 .tool { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-1); overflow: hidden; }

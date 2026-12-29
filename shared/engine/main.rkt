@@ -13,7 +13,7 @@
          racket/string
          (prefix-in core: "../../troupe/core/version.rkt")
          (prefix-in agents: "../../troupe/core/agents.rkt")
-         (only-in "../../troupe/core/chat.rkt" chat-turn! chat-cancel! chat-answer!)
+         (only-in "../../troupe/core/chat.rkt" chat-turn! chat-cancel! chat-answer! chat-running? chat-forget!)
          (only-in "../../troupe/core/connectors.rkt" load-connectors save-connectors! connector-value)
          (only-in "../../troupe/core/artifacts.rkt" artifacts artifact-read)
          (prefix-in apps: "../../troupe/core/apps.rkt")
@@ -23,7 +23,7 @@
          "../../troupe/core/schedules.rkt"
          (prefix-in settings: "../../troupe/core/settings.rkt")
          (prefix-in sys: glaze/sys/main)
-         (only-in "../../troupe/core/history.rkt" history-append! history-entries history-summary history-load history-rename! history-delete!)
+         (only-in "../../troupe/core/history.rkt" history-append! history-entries history-summary history-load history-rename! history-delete! history-rewind! history-fork!)
          (only-in "../../troupe/engines/status.rkt" engine-statuses)
          (only-in "../../troupe/core/lark.rkt" lark-status lark-configure! lark-unbind! lark-reload!)
          "../../troupe/core/ops.rkt"
@@ -333,6 +333,22 @@
   [(POST "api/conversations/delete" #:returns GValue)
    (conversations-delete [conversation GString])
    (hasheq 'ok #t 'deleted (history-delete! conversation))]
+
+  ;; Conversation control. Rewind takes the conversation back to its
+  ;; first `keep` events: the engine's session is dropped, and the next
+  ;; turn opens a new one told the record that remains. Fork starts a
+  ;; second conversation from that point. Neither is allowed while a
+  ;; turn is running.
+  [(POST "api/conversations/rewind" #:returns GValue)
+   (conversations-rewind [conversation GString] [keep GInt64])
+   (if (chat-running? conversation)
+       (hasheq 'ok #f 'reason "running")
+       (begin (chat-forget! conversation)
+              (hasheq 'ok #t 'kept (history-rewind! conversation keep))))]
+
+  [(POST "api/conversations/fork" #:returns GValue)
+   (conversations-fork [conversation GString] [keep GInt64])
+   (hasheq 'ok #t 'conversation (history-fork! conversation keep))]
 
   ;; Files engines left in conversation directories, and one of them
   ;; for the preview.
