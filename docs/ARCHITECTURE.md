@@ -76,7 +76,7 @@ flowchart TB
 | ZCode | `zcode -p <提示> --json --cwd <目录> --mode <模式> --no-color`（headless，非 ACP） | 本机实测一轮对话通过 |
 | Doubao CLI | `doubao acp serve --permission-mode bypass_permissions` | 本机实测：握手、建会话、流式回复、`end_turn`、调用 Troupe 的 MCP 工具（委托并拿到回复）全部通过。`session/new` 必须带 `mcpServers` 数组（空数组也要带），客户端已处理。不是标准 agent：给会话级 MCP 服务器空环境、`session/new` 校验自己的格式，所以不再作默认引擎 |
 | Antigravity CLI | `agy acp` | 只做安装检测，未驱动 |
-| Codex | `codex-acp`（没装时 `npx -y @agentclientprotocol/codex-acp`） | 只做安装检测，未驱动 |
+| Codex | `codex-acp`（全局装的 `@agentclientprotocol/codex-acp`；没装时 `npx -y` 拉起） | 本机实测（Codex CLI 0.180，`~/.codex/config.toml` 里 `model_provider` 指向 Magpie 的 `/v1`、`wire_api = "responses"`）：流式回复、工具调用、Troupe 的 MCP 服务器、取消全部通过，而且真正发了 `session/request_permission`，页面确认后工具才执行（`scripts/engine-check.rkt codex`）。模型不在 Codex 自己的目录里时，它会在会话开头往回复里塞一行 "Model metadata not found" 的警告，是 Codex 的行为 |
 
 Claude Code 没有自己的 ACP，用的是 ACP 项目的适配器 `claude-agent-acp`（基于 Claude Agent SDK）。适配器默认用 SDK 自带的 Claude Code 副本；Troupe 启动时设置 `CLAUDE_CODE_EXECUTABLE` 指向本机的 `claude`（Windows 上 npm 生成的 `claude.cmd` 也行），所以智能体用的就是终端里那个版本和同一份 `~/.claude/settings.json`——模型、权限、以及通过 `ANTHROPIC_BASE_URL` 接的本地网关（如 Magpie，后面可接任意模型）都照用户的配置走，Troupe 不管模型。引擎页按 `claude --version` 判断是否已安装，适配器缺了不算未安装（`npx` 会拉）。
 

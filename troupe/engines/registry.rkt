@@ -72,10 +72,13 @@
   (list
    (engine "claude-code" "Claude Code" "acp" (adapter-command "claude-agent-acp" "@agentclientprotocol/claude-agent-acp") '("claude" "--version") #f (claude-code-environment))
    (engine "zcode" "ZCode" "headless" (zcode-command) (zcode-version-command) "ZCode is not installed here" '())
-   ;; Codex and Antigravity have no ACP of their own either; the ACP
-   ;; project's adapters give them one. Commands from the ACP registry;
-   ;; not yet run through scripts/acp-smoke here.
+   ;; Antigravity has no ACP of its own either; the ACP project's
+   ;; adapter gives it one. Command from the ACP registry; not yet run
+   ;; through scripts/acp-smoke here.
    (engine "antigravity" "Antigravity CLI" "acp" '("agy" "acp") '("agy" "--version") #f '())
+   ;; Codex through the ACP project's codex-acp adapter over the Codex
+   ;; app-server; the model and provider are Codex's own config
+   ;; (~/.codex/config.toml), a local gateway included.
    (engine "codex" "Codex" "acp" (adapter-command "codex-acp" "@agentclientprotocol/codex-acp") '("codex" "--version") #f '())
    ;; Doubao CLI 2.40.2 asks the client to approve a session MCP tool
    ;; call and then fails the approved call ("Connector tool execution
