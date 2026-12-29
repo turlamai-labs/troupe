@@ -70,11 +70,13 @@ HTTPS 由反向代理负责：`troupe-server` 自己只讲 HTTP，监听本机�
 
 `server.rkt`：`racket server.rkt [端口]`（默认 8087）。它用 glaze 的本地 HTTP 服务提供同一份 `public/` 页面和同一张 `api` 路由表，所以浏览器里打开的就是桌面应用那一套界面和数据（同一个数据目录、同一个日程运行器、同一个应用回环服务）。每次启动生成一个新的随机令牌，进程打印带令牌入口地址（`http://127.0.0.1:端口/?glaze-token=…`），浏览器打开一次后换成 HttpOnly cookie，之后接口只认这个 cookie 或 `X-Glaze-Token` 头；不带令牌的请求一律 401，Host 不是本机回环的请求一律 403。页面的 `index.html` 引了 `/glaze/api.js`，桌面壳和浏览器用的是同一份页面。
 
-还没做的：桌面端连接远程服务、事件通过 WebSocket / SSE 推送（页面目前靠轮询）、许可证与用量、无桌面环境的服务器打包（引擎模块仍依赖 glaze）。
+服务器不需要桌面：`deploy/` 里的单元文件用 Racket 加家族包从源码目录直接跑 `server.rkt`（引擎模块依赖 glaze 的只有 HTTP 服务这一层，不加载 WebView）。还没做的：桌面端连接远程服务、事件通过 WebSocket / SSE 推送（页面目前靠轮询）、许可证与用量。
 
 ### 服务器入口（反向代理之后，已实现）
 
-`racket server.rkt --public [端口]`：回环服务之外，只在 `127.0.0.1` 再监听「端口 + 1」，给同一台机器上的反向代理转发。Caddy 的写法就是 `reverse_proxy 127.0.0.1:8088`；代理和局域网入口用同一段代码，把 `Host`、`Origin`、`Sec-Fetch-Site` 改写成回环服务认的「本机、同源」，`X-Forwarded-Proto` 原样透传——外面走的是 HTTPS 时，登录 cookie 自动带 `Secure`。启动时打印的带令牌地址就是安装令牌：运维的人在浏览器打开一次、认领管理员，之后成员用自己的账号登录，不再需要令牌。
+`racket server.rkt --public [端口]`：回环服务之外，只在 `127.0.0.1` 再监听「端口 + 1」，给同一台机器上的反向代理转发。Caddy 的写法就是 `reverse_proxy 127.0.0.1:8088`；代理和局域网入口用同一段代码，把 `Host`、`Origin`、`Sec-Fetch-Site` 改写成回环服务认的「本机、同源」，`X-Forwarded-Proto` 原样透传——外面走的是 HTTPS 时，登录 cookie 自动带 `Secure`。启动时打印的带令牌地址就是安装令牌：运维的人在浏览器打开一次、认领管理员。认领之后代理给每个请求补上回环服务要的能力 cookie，门禁换成了账号会话：成员直接打开域名登录，不再需要令牌；没有会话的请求答 401 `account-required`，页面弹出登录层。认领之前什么都不补，所以只有拿到打印地址的人能认领。
+
+装成服务（systemd）时没有「平台配置目录」可用，`TROUPE_ROOT` 环境变量指定数据根目录（`troupe/core/accounts.rkt`）。单元文件、目录布局、安装和升级步骤在 `deploy/`。
 
 ### 手机访问（局域网直连，已实现）
 
