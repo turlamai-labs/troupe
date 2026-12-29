@@ -16,6 +16,13 @@ fresh-install assistant runs on. Codex is driven the same way.
   are told the paths and the protocol in front of the agent's standing
   text. Checked on a real machine: what one conversation told the agent
   was recalled in a new one.
+- **Conversation control**: a message sent while a turn runs waits
+  behind it (or cuts in by stopping the turn); under any message of
+  yours, rewind to before it or fork a second conversation from that
+  point. Both work on Troupe's own record and the engine's new session
+  is told what remains, so they need no engine support. A session that
+  starts in the middle of a conversation (after a rewind, a fork or a
+  restart) is told the record instead of answering without context.
 
 - **Codex drives conversations** through the ACP project's `codex-acp`
   adapter, with the model and provider from Codex's own config (a local

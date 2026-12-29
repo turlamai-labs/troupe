@@ -122,7 +122,11 @@ What works today, end to end with Claude Code, Codex, Doubao CLI and ZCode:
   conversations (markdown directories beside the roster; Claude Code's
   native memory is pointed at it, other engines are told the paths).
 - **Conversations.** Streaming replies, tool calls as they happen, rename
-  and delete, a desktop notification when an agent asks a question.
+  and delete, a desktop notification when an agent asks a question. A
+  message sent while a turn runs waits behind it (or cuts in by stopping
+  the turn). Under any message of yours: rewind to before it, or fork a
+  second conversation from that point; the engine's new session is told
+  the record that remains.
 - **Delegation.** Verified between two Doubao sessions: one agent calls the
   other through `troupe_chat` and gets its reply.
 - **Connectors.** MCP servers are passed to engines that accept them.

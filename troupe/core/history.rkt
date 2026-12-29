@@ -3,7 +3,9 @@
 ;; What was said in a conversation, kept as one JSON object per line in
 ;; the conversation's own directory (history.jsonl under the workspace).
 ;; Appending is the only write: a crash leaves the last line short, which
-;; loading skips, and nothing earlier is ever rewritten.
+;; loading skips, and nothing earlier is ever rewritten. Taking a
+;; conversation back to an earlier point is a marker, not a cut: it
+;; says how many of the events before it still count.
 
 (provide current-history-dir
          history-append!
@@ -13,7 +15,9 @@
          history-summary
          history-rename!
          history-title
-         history-delete!)
+         history-delete!
+         history-rewind!
+         history-fork!)
 
 (require json
          racket/file
@@ -54,16 +58,52 @@
   stamped)
 
 ;; The events of a conversation, oldest first. A line that is not a
-;; complete JSON object (an interrupted write) is skipped.
+;; complete JSON object (an interrupted write) is skipped. A rewind
+;; marker cuts the events before it down to its count and is not
+;; itself part of the conversation.
 (define (history-load conversation)
   (define file (history-file conversation))
   (if (file-exists? file)
-      (for/list ([line (in-list (file->lines file))]
-                 #:unless (string=? (string-trim line) "")
-                 #:when (with-handlers ([exn:fail? (lambda (_) #f)])
-                          (hash? (string->jsexpr line))))
-        (string->jsexpr line))
+      (let loop ([lines (file->lines file)] [kept '()])
+        (cond [(null? lines) (reverse kept)]
+              [else
+               (define line (car lines))
+               (define e (and (not (string=? (string-trim line) ""))
+                              (with-handlers ([exn:fail? (lambda (_) #f)])
+                                (define v (string->jsexpr line))
+                                (and (hash? v) v))))
+               (cond [(not e) (loop (cdr lines) kept)]
+                     [(equal? (hash-ref e 'type #f) "rewind")
+                      ;; kept is newest first; the cut counts from the start
+                      (loop (cdr lines)
+                            (reverse (take (reverse kept) (min (hash-ref e 'keep 0) (length kept)))))]
+                     [else (loop (cdr lines) (cons e kept))])]))
       '()))
+
+;; Takes the conversation back to its first `keep` events: what follows
+;; is marked as not counting any more. Answers the count kept.
+(define (history-rewind! conversation keep)
+  (define n (length (history-load conversation)))
+  (define k (min (max 0 keep) n))
+  (history-append! conversation (hash 'type "rewind" 'keep k))
+  k)
+
+;; A second line from the same conversation: a new conversation whose
+;; record is a copy of the first `keep` events, title included. Answers
+;; the new conversation's id.
+(define (history-fork! conversation keep)
+  (define events (take (history-load conversation)
+                       (min (max 0 keep) (length (history-load conversation)))))
+  (define id (format "fork~a" (number->string (inexact->exact (floor (current-inexact-milliseconds))) 16)))
+  (define file (history-file id))
+  (make-directory* (path-only file))
+  (with-output-to-file file
+    (lambda ()
+      (for ([e (in-list events)])
+        (display (jsexpr->string e)) (newline))))
+  (define title (history-title conversation))
+  (when title (history-rename! id title))
+  id)
 
 ;; Every conversation that has a history, newest first. The time is the
 ;; last event's own stamp (ties fall back to the file, then to the name

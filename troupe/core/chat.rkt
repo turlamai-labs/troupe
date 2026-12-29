@@ -8,6 +8,8 @@
 (provide chat-turn!
          chat-cancel!
          chat-answer!
+         chat-running?
+         chat-forget!
          current-workspace
          current-launcher
          current-question-timeout
@@ -99,11 +101,31 @@
 
 (define sessions (make-hash))       ; (cons engine-id conversation) -> (list conn session-id)
 (define running (make-hash))        ; conversation -> (list conn session-id)
+(define locks (make-hash))          ; conversation -> semaphore, one turn at a time
+(define fresh (make-hash))          ; (cons engine-id conversation) -> #t, session not yet told the record
 ;; Keyed by identity: the conn's mutable fields change during a turn,
 ;; which would move it under an equal?-based hash.
 (define sinks (make-hasheq))
 (define tool-sinks (make-hasheq))      ; conn -> procedure receiving tool calls
 (define question-sinks (make-hasheq)) ; conn -> procedure receiving this turn's questions
+
+;; A turn in a conversation runs alone: a second one (a message queued
+;; behind the first, a schedule, a bridge) waits for it to end.
+(define (conversation-lock conversation)
+  (unless (hash-has-key? locks conversation)
+    (hash-set! locks conversation (make-semaphore 1)))
+  (hash-ref locks conversation))
+
+(define (chat-running? conversation) (hash-has-key? running conversation))
+
+;; Makes the conversation's engine sessions start over: the next turn
+;; opens a new session, which is told the record so far (see transcript).
+(define (chat-forget! conversation)
+  (for ([k (in-hash-keys sessions)]
+        #:when (equal? (cdr k) conversation))
+    (define entry (hash-ref sessions k))
+    (hash-remove! sessions k)
+    (unless (eq? (car entry) 'headless) (acp-close (car entry)))))
 
 ;; A tool call of the engine: kept in the history as it starts and as
 ;; it ends, and handed to the interface live. The id lets both the
@@ -187,9 +209,28 @@
          ;; native memory is pointed at this agent's directory.
          (open-acp-session! e cmd conversation
                             (append (engine-environment e)
-                                    (if agent-id (agent-environment engine-id agent-id) '()))))]))
+                                    (if agent-id (agent-environment engine-id agent-id) '())) agent-id))]))
 
-(define (open-acp-session! e cmd conversation environment)
+;; A session that starts in the middle of a conversation (after a
+;; rewind, a fork or a restart) is told what was said before, so the
+;; engine answers with the earlier turns in mind. Instructions the
+;; owner set earlier are repeated as part of the record.
+(define (transcript conversation)
+  (define parts
+    (for/list ([e (in-list (history-load conversation))]
+               #:when (member (hash-ref e 'type #f) '("instructions" "user" "agent")))
+      (define text (string-trim (hash-ref e 'text "")))
+      (and (non-empty-string? text)
+           (string-append (case (hash-ref e 'type #f)
+                            [("instructions") "Standing instructions given earlier:"]
+                            [("user") "Owner:"]
+                            [else "Assistant:"])
+                          (string-append (if (equal? (hash-ref e 'type #f) "instructions") "\n" " ") text)))))
+  (define lines (filter values parts))
+  (if (null? lines) ""
+      (string-append "Earlier in this conversation, from the record, so you have the context:" (string-join (cons "" lines) "\n\n") "\n\n---\n\n")))
+
+(define (open-acp-session! e cmd conversation environment agent-id)
   (define key (cons (engine-id e) conversation))
   (define c
     (acp-open cmd
@@ -245,6 +286,7 @@
                 (acp-new-session c (conversation-dir conversation) (car remaining)))))
           (define entry (list c session))
           (hash-set! sessions key entry)
+          (hash-set! fresh key #t)
           entry))
 
 ;; Runs one turn to its end. on-chunk receives each piece of the reply
@@ -259,10 +301,19 @@
 (define (chat-turn! engine-id conversation text on-chunk [on-question #f] [on-tool #f] [instructions ""] [agent-id #f])
   (unless (non-empty-string? (string-trim text))
     (raise-argument-error 'chat-turn! "non-empty text" text))
+  ;; One turn at a time in a conversation; a second caller waits here.
+  (call-with-semaphore (conversation-lock conversation)
+                      (lambda () (turn! engine-id conversation text on-chunk on-question on-tool instructions agent-id))))
+
+(define (turn! engine-id conversation text on-chunk on-question on-tool instructions agent-id)
   (define entry (open-session! engine-id conversation agent-id))
   (define headless? (eq? (car entry) 'headless))
   (define c (and (not headless?) (car entry)))
   (define sid (cadr entry))
+  ;; A session opened just now is told the record first (transcript).
+  (define key (cons engine-id conversation))
+  (define replay (and (not headless?) (hash-ref fresh key #f)))
+  (when replay (hash-remove! fresh key))
   (define rules
     (string-trim
      (if agent-id
@@ -272,9 +323,11 @@
          instructions)))
   (define told? (for/or ([e (in-list (history-load conversation))])
                   (equal? (hash-ref e 'type #f) "instructions")))
-  (define lead (if (and (non-empty-string? rules) (not told?))
-                   (string-append rules "\n\n---\n\n")
-                   ""))
+  (define lead (string-append
+                (if (and (non-empty-string? rules) (not told?))
+                    (string-append rules "\n\n---\n\n")
+                    "")
+                (if replay (transcript conversation) "")))
   (when (non-empty-string? lead)
     (history-append! conversation (hash 'type "instructions" 'text rules 'engine engine-id)))
   ;; The turn is written to the conversation's history as it happens:
