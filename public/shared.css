@@ -919,3 +919,22 @@ input, select, textarea { accent-color: var(--accent); }
   .web { padding: 16px; }
   #appsList .row-item .side .when { display: none; }
 }
+
+/* Sign-in sheet: covers the page until the session is back. */
+.login {
+  position: fixed; inset: 0; z-index: 100;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--bg); padding: var(--space-4);
+}
+.login-card {
+  width: 100%; max-width: 360px;
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg, 0 8px 24px rgba(0, 0, 0, 0.08));
+  padding: var(--space-6) var(--space-5); display: flex; flex-direction: column; gap: var(--space-3);
+}
+.login-card h2 { margin: 0; font-size: 20px; }
+.login-card p.sub { margin: 0 0 var(--space-2); color: var(--muted); font-size: 13px; line-height: 1.5; }
+.login-card .field { flex-direction: column; align-items: stretch; gap: 6px; }
+.login-card input { width: 100%; min-width: 0 !important; }
+.login-card .login-error { min-height: 18px; font-size: 13px; color: var(--error); }
+.login-card button.primary { height: 36px; margin-top: var(--space-1); }

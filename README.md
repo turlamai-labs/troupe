@@ -167,11 +167,16 @@ What works today, end to end with Claude Code, Codex, Doubao CLI and ZCode:
   fails the call anyway (see `docs/ARCHITECTURE.md`). File and command
   permissions stay with the engine's own settings.
 - Schedules run only while the app is open.
+- **Accounts**: an installation has an owner (admin) and the members the
+  owner invites; each account's data lives in its own directory under the
+  installation root. The desktop app and `troupe-cli` are the owner and
+  never sign in; a browser signs in with a name and a password (the
+  Settings page claims the installation and invites members). See
+  `docs/ARCHITECTURE.md`.
 
-**Not yet:** a self-hosted server with HTTPS, invitations and
-multi-user access, and a native phone app. The phone reaches the app
-today over the LAN entry (`troupe-server --lan`). Those pages say so
-instead of showing empty controls.
+**Not yet:** a self-hosted server with HTTPS, and a native phone app. The
+phone reaches the app today over the LAN entry (`troupe-server --lan`).
+Those pages say so instead of showing empty controls.
 
 ## Quick start
 

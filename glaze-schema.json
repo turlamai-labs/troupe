@@ -81,6 +81,14 @@
     },
     {
       "method": "POST",
+      "path": "/api/conversations/rewind"
+    },
+    {
+      "method": "POST",
+      "path": "/api/conversations/fork"
+    },
+    {
+      "method": "POST",
       "path": "/api/apps"
     },
     {
@@ -162,10 +170,210 @@
     {
       "method": "POST",
       "path": "/api/lark/unbind"
+    },
+    {
+      "method": "POST",
+      "path": "/api/account/me"
+    },
+    {
+      "method": "POST",
+      "path": "/api/account/claim"
+    },
+    {
+      "method": "POST",
+      "path": "/api/account/login"
+    },
+    {
+      "method": "POST",
+      "path": "/api/account/logout"
+    },
+    {
+      "method": "POST",
+      "path": "/api/account/password"
+    },
+    {
+      "method": "POST",
+      "path": "/api/accounts/create"
+    },
+    {
+      "method": "POST",
+      "path": "/api/accounts/remove"
+    },
+    {
+      "method": "POST",
+      "path": "/api/accounts/password"
+    },
+    {
+      "method": "POST",
+      "path": "/api/accounts"
     }
   ],
   "schema": {
     "commands": [
+      {
+        "errors": [],
+        "name": "accountClaim",
+        "parameters": [
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "password",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "accountLogin",
+        "parameters": [
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "password",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "accountLogout",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "accountMe",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "accountPassword",
+        "parameters": [
+          {
+            "name": "oldPassword",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "newPassword",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "accounts",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "accountsCreate",
+        "parameters": [
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "password",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "accountsPassword",
+        "parameters": [
+          {
+            "name": "id",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "password",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "accountsRemove",
+        "parameters": [
+          {
+            "name": "id",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
       {
         "errors": [],
         "name": "agents",
@@ -753,6 +961,30 @@
       },
       {
         "errors": [],
+        "name": "conversationsFork",
+        "parameters": [
+          {
+            "name": "conversation",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "keep",
+            "type": {
+              "kind": "scalar",
+              "name": "Int64"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
         "name": "conversationsRename",
         "parameters": [
           {
@@ -767,6 +999,30 @@
             "type": {
               "kind": "scalar",
               "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "conversationsRewind",
+        "parameters": [
+          {
+            "name": "conversation",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "keep",
+            "type": {
+              "kind": "scalar",
+              "name": "Int64"
             }
           }
         ],

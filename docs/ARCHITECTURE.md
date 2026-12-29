@@ -11,7 +11,7 @@
 - **入口**（蓝）：桌面壳、同一网络里的浏览器或手机（`--lan`）、飞书长连接、任意外部 MCP 客户端。它们最后都落到同一张 HTTP 路由表或同一个 MCP 服务器。
 - **Core**（绿，`troupe/core/`）：一张操作表（`ops.rkt`），每条用例一条记录；对话、智能体、应用、日程、交付都是操作表的使用者。Core 只依赖文件，不认识界面和 HTTP。
 - **引擎会话**（米）：每篇对话一个引擎进程，由 `troupe/engines/acp.rkt` 通过 ACP（stdio）驱动；Claude Code 是主力，Codex 同等接入，Doubao 不作默认。模型由引擎自己的配置决定，经 Magpie 这类本地网关可以接任意模型。
-- **数据目录**（灰）：普通 JSON / JSONL，桌面、命令行、MCP 服务器共用一份。
+- **数据目录**（灰）：普通 JSON / JSONL，按账号分层，桌面、命令行、MCP 服务器共用一份。
 
 图里今天已经落地的是：桌面应用、`troupe-cli`、MCP 服务器、飞书渠道（协议层）、日程、连接、产出文件、应用和自托管服务的本机回环入口与局域网入口。事件推送和手机原生应用是下面的设计，还没有实现。
 
@@ -20,7 +20,7 @@
 - 位置：`troupe/core/`。不依赖 WebView、HTTP、WebSocket 或任何操作系统接口。
 - 操作表：`troupe/core/ops.rkt`。每条用例是一条记录（名字、输入结构、输出结构、所需权限、处理函数）。CLI、MCP、HTTP 路由、界面都只是它的适配层。
 - 权限：读文件、改文件、运行命令的权限由引擎自己的设置管（Claude Code、Codex 等各自有权限配置），Troupe 不再给每个智能体加一层开关。发消息、发布这类做了就收不回来的动作，Troupe 在执行前让用户确认。
-- 持久化：Core 持有数据目录（`%APPDATA%\Racket\Troupe\` 一类的平台位置；名册 `agents.json`、每个对话一个 `work/<对话>/history.jsonl`、应用 `apps.json` 和每个应用的版本快照 `apps/<应用>/v<版本>/`、`settings`、`engines.json`、`environment.json`），都是普通 JSON / JSONL 文件，桌面应用、命令行和 MCP 服务器共用同一份。
+- 持久化：Core 持有数据目录（`%APPDATA%\Racket\Troupe\` 一类的平台位置），都是普通 JSON / JSONL 文件，桌面应用、命令行和 MCP 服务器共用同一份。目录按账号分层，见下面的「账号」。
 - 应用：`troupe/core/apps.rkt`。应用是 Core 里的记录（名字大小写不敏感唯一、所属智能体、状态 building / ready / failed、版本列表），真源仍是文件。两种来路：`from` 登记对话工作目录里已写好的目录；`brief` 给所属智能体一轮，让它在 `apps/<slug>/index.html` 构建（`run-application-turn!` 走和普通对话一样的 `chat-turn!`）。文件的时间戳和大小变了就算一个新版本，旧版本整份复制到数据目录，可以复制回去。入口页由带 `sandbox` 的 iframe 打开，拿不到 Troupe 的登录信息和对话。
 - 应用的后端与工具：`troupe/core/app-manifest.rkt`、`app-backends.rkt`、`app-server.rkt`、`app-tools.rkt`。应用可在根目录放一份 `troupe.json`（声明可打开的链接和最多 8 个工具：名字、说明、inputSchema、`api/…` 端点）和启动脚本 `start.sh` / `start.cmd`（可选 `install.sh` / `install.cmd` 先跑一次）。Troupe 给它一个回环端口和一组最小环境变量（`PORT`、`APP_DATA_DIR`、`APP_RUNTIME_DIR`、`TROUPE_APP_TOKEN` 等），按需启动、空闲 15 分钟停、最多同时跑 4 个。应用页面不再用 `srcdoc`，而是从 Troupe 自己的回环 HTTP 服务（只绑 127.0.0.1，校验 Host 和 Origin）加载：`GET /apps/<id>/…` 是静态文件，`POST /apps/<id>/api/<端点>` 带着 token 转发给后端，所以页面里相对路径的 `fetch("api/…")` 直达自己的后端。智能体通过操作 `apps.tools` / `apps.call` 调工具（桌面壳、CLI、MCP 服务器 `troupe_apps_*` 同一套）：参数先按 inputSchema 校验，后端没起就拉起，后端答 `{"text", "structuredContent"?, "card"?}`，`text` 给智能体，卡片由页面自己画。
 - 应用回调整智体与通知：`troupe/core/app-callbacks.rkt`。后端带 token 调 `/apps/<id>/agent/…`：列智能体、列出/读取/删除自己的对话（id 以 `app-<id>-` 开头，与用户的对话同一份历史，侧栏可见）、`ask` 走同一条 `chat-turn!` 得到一轮回答；`/apps/<id>/notify` 每小时最多 10 次，经桌面壳的系统通知送达，受「设备通知」设置和免打扰时段约束。Troupe 自己的 MCP 服务器启动时被告知当前对话（env `TROUPE_CONVERSATION`），`apps.call` 答复里的 `card` 作为 `card` 事件写进该对话，页面用 Troupe 自己的样式画卡片，不渲染应用给的 HTML。
@@ -29,7 +29,18 @@
 - 与 Octopus 的有意差异：Octopus 的 `OCTOPUS_CONNECTORS_API` 让后端代为调用连接器（Octopus 自己持有 MCP 客户端和各引擎的登录凭据，并按智能体绑定凭据）。Troupe 的引擎是用户自己装的 CLI、登录在引擎自己手里，连接器由引擎直接调用，Troupe 不持有凭据，所以没有这两项；需要时再加一个 MCP 客户端。
 - 渠道：`troupe/core/lark.rkt` 是 Core 里唯一主动出网的部分——飞书长连接（出站 WebSocket，protobuf 帧）收事件，REST 回消息。它只调用对话（`chat-turn!`）和智能体，不认识界面；`troupe/core/net.rkt` 是它用的最小 HTTPS 与 WebSocket 客户端，协议编解码单独可测。
 
-## 桌面壳（Glaze）
+## 账号
+
+一台安装有多个账号：认领它的主人（管理员）和主人邀请的成员。数据目录按账号分开，浏览器的每个请求都落到登录的那个账号里；桌面壳和本机命令行不用登录，永远是主人。
+
+- 目录：安装根目录 `troupe-root`（默认是平台配置目录下的 `Troupe/`）。根目录只放三样共享的东西：账号注册表 `accounts.json`（id、名字、角色 admin / member、密码的 scrypt 哈希）、会话表 `sessions.json`（令牌的 SHA-256，30 天过期）、引擎与环境（`engines.json`、`environment.json`，因为它们属于这台机器）。其余全部在 `accounts/<账号 id>/` 下：名册、成员、对话工作目录、技能目录、应用、日程、设置、连接、审计和交付。Core 里十几个「当前文件」参数由 `with-account` 一次性切到账号目录（`troupe/core/accounts.rkt`），操作表本身不知道账号存在，所以隔离是在参数层做的，不用逐个改用例。
+- 迁移：启动时 `migrate-legacy-layout!` 把根目录里旧版的散文件搬进 `accounts/default/`；目标已经存在就不搬，账号目录里已有的文件永远优先。
+- 第一个账号：没人认领时，设置页显示「设为管理员」；认领的账号 id 固定为 `default`，这样桌面壳里已有的数据就归主人。之后管理员在设置页邀请成员（名字 + 初始密码），成员登录后自己改密码。密码用 scrypt（libcrypto，N=16384）存哈希。
+- 登录：`POST api/account/login` 校验后发 `Set-Cookie: troupe_session=…; HttpOnly; SameSite=Strict`，浏览器之后靠 cookie；CLI 或别的客户端可以用 `X-Troupe-Session` 头。改密码、登出、被移除都会让该账号的会话全部失效。
+- 请求怎么认账号（`troupe/core/account-http.rkt`）：所有 API 路由外面包一层，按顺序判定——带会话头或 cookie 就是对应账号；没带但带的是桌面壳窗口自己的 API 令牌（`main.rkt` 每次启动生成，只交给它的 WebView），或者注册表还是空的，就是 `default`；其余答 401 `account-required`，页面收到后弹出登录层。健康检查、应用页面、引擎列表、登录/登出/认领这几条路由不需要登录。
+- 命令行与 MCP：`troupe-cli`、`troupe mcp` 和飞书渠道在 `TROUPE_ACCOUNT` 环境变量指定的账号里跑（默认 `default`）；引擎给 Troupe 的 MCP 服务器传当前账号，所以对话里的 `apps.*` 操作落在对话所属的账号。日程运行器按账号各起一个。
+- 还没做：局域网入口上第一个访问的人可以先认领（托管版要改成凭安装令牌认领）；交付 worker 还是机器级单实例，读主人的设置；某些宿主（如 Doubao）启动 MCP 时清空环境变量，`TROUPE_ACCOUNT` 会丢而退回主人账号。
+
 
 - `main.rkt` 启动窗口，`shared/engine/main.rkt` 提供带类型的 API 路由（`glaze.rktd` 指向它，`glaze-schema.json` 是兼容性基线）。
 - 界面是 `public/`，和自托管服务用的是同一份文件。`public/shared.css` 必须和 `design/prototype/shared.css` 逐字一致，CI 用 `diff` 守着。
@@ -39,7 +50,7 @@
 
 `server.rkt`：`racket server.rkt [端口]`（默认 8087）。它用 glaze 的本地 HTTP 服务提供同一份 `public/` 页面和同一张 `api` 路由表，所以浏览器里打开的就是桌面应用那一套界面和数据（同一个数据目录、同一个日程运行器、同一个应用回环服务）。每次启动生成一个新的随机令牌，进程打印带令牌的入口地址（`http://127.0.0.1:端口/?glaze-token=…`），浏览器打开一次后换成 HttpOnly cookie，之后接口只认这个 cookie 或 `X-Glaze-Token` 头；不带令牌的请求一律 401，Host 不是本机回环的请求一律 403。页面的 `index.html` 引了 `/glaze/api.js`，桌面壳和浏览器用的是同一份页面。
 
-还没做的（按产品设计逐步补）：带 HTTPS 的入口、管理员令牌与邀请账户、事件通过 WebSocket / SSE 推送（页面目前靠轮询）、无桌面环境的服务器打包（引擎模块仍依赖 glaze）。
+还没做的（按产品设计逐步补）：带 HTTPS 的入口（给托管服务用）、事件通过 WebSocket / SSE 推送（页面目前靠轮询）、无桌面环境的服务器打包（引擎模块仍依赖 glaze）。
 
 ### 手机访问（局域网直连，已实现）
 
@@ -47,7 +58,7 @@
 
 通知在页面里做：经浏览器打开时（不是桌面壳的 WebView），第一次点发送时申请通知权限；页面不在前台时，智能体的提问和一轮回复完成都会弹系统通知。桌面壳自己的通知不变。
 
-安全边界要说清楚：局域网入口没有 HTTPS，令牌在局域网里明文传输一次；它面向的是家里的 Wi-Fi 这类可信网络。出门在外要连回来，走系统 VPN 或 SSH 隧道把端口转发到本机，再打开回环地址即可。Windows 第一次监听所有接口时会弹防火墙提示，允许专用网络即可。
+安全边界要说清楚：局域网入口没有 HTTPS，令牌在局域网里明文传输一次；它面向的是家里的 Wi-Fi 这类可信网络。令牌之上还有账号：有账号之后，浏览器要先登录才进得来（桌面壳不用）。出门在外要连回来，走系统 VPN 或 SSH 隧道把端口转发到本机，再打开回环地址即可。Windows 第一次监听所有接口时会弹防火墙提示，允许专用网络即可。
 
 ## 引擎适配层
 

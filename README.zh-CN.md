@@ -103,8 +103,9 @@ flowchart TB
 - Claude Code 目前只在 Windows 上经本地网关驱动过；macOS 和 Linux 还没有验证。
 - Doubao CLI 平时以 `doubao acp serve` 启动；只有无人值守交付 worker 在隔离工作树里才加 `--permission-mode bypass_permissions`，由 `delivery.json` 显式配置、默认开启、每次启用写审计、可按引擎或成员关闭（见 `docs/DELIVERY.md`）。默认模式下它调用会话级 MCP 工具前会向客户端请求确认，确认之后调用仍然失败（见 `docs/ARCHITECTURE.md`）。文件和命令的权限仍由引擎自己的设置决定。
 - 日程只在应用开着的时候运行。
+- **账号**：一台安装有主人（管理员）和主人邀请的成员，每个账号的数据放在安装根目录下自己的目录里。桌面应用和 `troupe-cli` 就是主人，不用登录；浏览器用名字和密码登录（设置页认领安装、邀请成员）。见 `docs/ARCHITECTURE.md`。
 
-**还没有：** 带 HTTPS、邀请和多用户的自托管服务，以及手机原生应用。手机今天走局域网入口（`troupe-server --lan`）。这些页面直接说明这一点，而不是摆一排空控件。
+**还没有：** 带 HTTPS 的自托管服务，以及手机原生应用。手机今天走局域网入口（`troupe-server --lan`）。这些页面直接说明这一点，而不是摆一排空控件。
 
 ## 快速开始
 

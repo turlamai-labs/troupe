@@ -21,6 +21,7 @@
          racket/list
          racket/path
          racket/string
+         "account-id.rkt"
          "connectors.rkt"
          "history.rkt"
          "memory.rkt"
@@ -260,6 +261,7 @@
             (and (current-troupe-mcp)
                  (hash-set (current-troupe-mcp) 'env
                            (list (hasheq 'name "TROUPE_CONVERSATION" 'value conversation)
+                                 (hasheq 'name "TROUPE_ACCOUNT" 'value (current-account))
                                  (hasheq 'name "TROUPE_HISTORY_DIR" 'value (path->string (current-history-dir)))))))
           ;; A server the engine cannot start (a security product holding
           ;; the companion, a missing binary, a connector that hangs) must

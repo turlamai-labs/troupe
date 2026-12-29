@@ -1,0 +1,197 @@
+#lang racket/base
+
+;; Accounts: the sign-in routes over HTTP on a fresh installation, the
+;; registry, sessions, isolation between accounts, and the move of a
+;; layout from before accounts. Everything runs under temporary
+;; installation roots.
+
+(require json
+         racket/file
+         racket/port
+         racket/string
+         racket/tcp
+         rackunit
+         "../troupe/core/accounts.rkt"
+         (only-in "../troupe/core/account-id.rkt" shell-token)
+         (prefix-in agents: "../troupe/core/agents.rkt")
+         (only-in "../troupe/core/history.rkt" current-history-dir)
+         (only-in "../troupe/core/settings.rkt" current-settings-file)
+         "../server.rkt")
+
+(define root (make-temporary-file "troupe-accounts-test~a" 'directory))
+
+;; A layout from before accounts: files at the root move into the default
+;; account; a file already in the account's directory wins.
+(let ([legacy (make-temporary-file "troupe-accounts-legacy~a" 'directory)])
+  (parameterize ([troupe-root legacy])
+    (call-with-output-file (build-path legacy "agents.json") (lambda (o) (display "{}" o)))
+    (call-with-output-file (build-path legacy "settings.json") (lambda (o) (display "{}" o)))
+    (make-directory* (build-path legacy "accounts" "default"))
+    (call-with-output-file (build-path legacy "accounts" "default" "agents.json") (lambda (o) (display "{\"kept\":true}" o)))
+    (define moved (migrate-legacy-layout!))
+    (check-not-false (member "settings.json" moved))
+    (check-false (member "agents.json" moved))
+    (check-false (file-exists? (build-path legacy "settings.json")))
+    (check-equal? (file->string (build-path legacy "accounts" "default" "agents.json")) "{\"kept\":true}"))
+  (delete-directory/files legacy))
+
+(define port 8793)
+
+;; One raw HTTP request. `session` is the Troupe session token, sent both
+;; as the cookie a browser would have and as the header a client without
+;; a cookie jar sends; either alone is accepted by the server.
+(define (request method path body [session #f] [header? #f])
+  (define payload (if body (string->bytes/utf-8 (jsexpr->string body)) #""))
+  (define-values (in out) (tcp-connect "127.0.0.1" port))
+  (define cookie (string-append "glaze_token=" glaze-token (if (and session (not header?)) (string-append "; troupe_session=" session) "")))
+  (define extra (if (and session header?) (format "X-Troupe-Session: ~a\r\n" session) ""))
+  (write-bytes
+   (string->bytes/utf-8
+    (format "~a ~a HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: application/json; charset=utf-8\r\nCookie: ~a\r\n~aContent-Length: ~a\r\n\r\n"
+            method path cookie extra (bytes-length payload)))
+   out)
+  (write-bytes payload out)
+  (close-output-port out)
+  (define text (port->string in))
+  (close-input-port in)
+  (define status (cadr (regexp-match #px"HTTP/1\\.1 (\\d+)" text)))
+  (define body-json (with-handlers ([exn:fail? (lambda (_) #f)])
+                      (string->jsexpr (cadr (regexp-match #px"\r\n\r\n(.*)$" text)))))
+  (define set-cookie (and (regexp-match #px"Set-Cookie: ([^\r]+)" text)
+                          (cadr (regexp-match #px"Set-Cookie: ([^\r]+)" text))))
+  (values status body-json set-cookie))
+
+(define glaze-token #f)
+
+(with-handlers ([exn:fail? (lambda (e) (with-handlers ([exn:fail? void]) (delete-directory/files root)) (raise e))])
+  (parameterize ([troupe-root root])
+    (define-values (url shutdown) (troupe-serve! #:port port))
+    (set! glaze-token (cadr (regexp-match #px"glaze-token=([a-z0-9]+)" url)))
+
+    ;; A fresh installation has no accounts: the shell's calls work
+    ;; without a session, and the owner claims the installation once.
+    (define-values (s0 b0 ignore-s0) (request "POST" "/api/account/me" (hash)))
+    (check-equal? s0 "200")
+    (check-false (hash-ref b0 'claimed))
+    (define-values (s1 b1 c1) (request "POST" "/api/account/claim" (hash 'name "吉人" 'password "admin-password-1")))
+    (check-equal? s1 "200")
+    (check-equal? (hash-ref (hash-ref b1 'account) 'id) "default")
+    (check-equal? (hash-ref (hash-ref b1 'account) 'role) "admin")
+    (define admin-session (cadr (regexp-match #px"troupe_session=([0-9a-f]+)" c1)))
+    (define-values (s2 ignore-s2 ignore2-s2) (request "POST" "/api/account/claim" (hash 'name "Mallory" 'password "mallory-pass-1")))
+    (check-equal? s2 "409")
+
+    ;; With an account present, a browser without a session is asked to
+    ;; sign in; the shell's startup calls stay open.
+    (define-values (s3 b3 ignore-s3) (request "POST" "/api/agents" (hash)))
+    (check-equal? s3 "401")
+    (check-equal? (hash-ref b3 'code) "account-required")
+    (define-values (s4 b4 ignore-s4) (request "GET" "/api/health" #f))
+    (check-equal? s4 "200")
+    (check-equal? (hash-ref b4 'ok) #t)
+
+    ;; The desktop shell's own window carries the API token main.rkt gave
+    ;; it and is the owner: it never signs in. A server started without
+    ;; that role (the self-hosted one) asks every browser to sign in.
+    (define shell-port 8794)
+    (define-values (shell-url shell-shutdown)
+      (parameterize ([shell-token "desktop-secret-1"])
+        (troupe-serve! #:port shell-port #:token "desktop-secret-1")))
+    (void shell-url)
+    (define-values (i1 o1) (tcp-connect "127.0.0.1" shell-port))
+    (write-bytes #"POST /api/agents HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nCookie: glaze_token=desktop-secret-1\r\nContent-Length: 2\r\n\r\n{}" o1)
+    (close-output-port o1)
+    (define shell-reply (port->string i1))
+    (close-input-port i1)
+    (check-true (string-prefix? shell-reply "HTTP/1.1 200"))
+    (shell-shutdown)
+
+    ;; The admin invites members; the first password is theirs to change
+    ;; later. A name without latin letters still gets a usable id.
+    (define-values (s5 b5 ignore-s5) (request "POST" "/api/accounts/create" (hash 'name "Alice" 'password "alice-password-1") admin-session #t))
+    (check-equal? s5 "200")
+    (define-values (s6 ignore-s6 ignore2-s6) (request "POST" "/api/accounts/create" (hash 'name "Eve" 'password "short") admin-session #t))
+    (check-equal? s6 "400")
+    (define alice (account-create! "Alice" "another-pass-1"))
+    (check-equal? (hash-ref alice 'id) "alice-2")
+    (check-equal? (hash-ref alice 'role) "member")
+    (define 王 (account-create! "王五" "wang-password-1"))
+    (check-equal? (hash-ref 王 'id) "account")
+    (define-values (s7 b7 ignore-s7) (request "POST" "/api/accounts" (hash) admin-session #t))
+    (check-equal? s7 "200")
+    (check-equal? (length (hash-ref b7 'accounts)) 4)
+
+    ;; Sessions: the right password opens one, a wrong one does not; the
+    ;; stored token is a hash; a closed session is gone.
+    (define token (session-open! "Alice" "alice-password-1"))
+    (check-true (string? token))
+    (check-equal? (session-account token) "alice")
+    (check-false (session-open! "Alice" "wrong"))
+    (check-false (string-contains? (file->string (build-path root "sessions.json")) token))
+    (define-values (s8 ignore-s8 ignore2-s8) (request "POST" "/api/account/login" (hash 'name "Alice" 'password "wrong")))
+    (check-equal? s8 "401")
+    (define-values (s9 b9 c9) (request "POST" "/api/account/login" (hash 'name "Alice" 'password "alice-password-1")))
+    (check-equal? s9 "200")
+    (check-equal? (hash-ref (hash-ref b9 'account) 'id) "alice")
+    (define alice-session (cadr (regexp-match #px"troupe_session=([0-9a-f]+)" c9)))
+
+    ;; The cookie opens the routes under that account; a client without
+    ;; a cookie jar sends the token as a header instead.
+    (define-values (s10 b10 ignore-s10) (request "POST" "/api/account/me" (hash) alice-session))
+    (check-equal? s10 "200")
+    (check-equal? (hash-ref (hash-ref b10 'account) 'id) "alice")
+    (define-values (s11 b11 ignore-s11) (request "POST" "/api/settings" (hash) alice-session #t))
+    (check-equal? s11 "200")
+    (check-true (hash-ref b11 'ok))
+
+    ;; A member does not manage accounts; the admin does.
+    (define-values (s12 ignore-s12 ignore2-s12) (request "POST" "/api/accounts" (hash) alice-session #t))
+    (check-equal? s12 "403")
+    (define-values (s13 ignore-s13 ignore2-s13) (request "POST" "/api/accounts/create" (hash 'name "Bob" 'password "bob-password-1") alice-session #t))
+    (check-equal? s13 "403")
+
+    ;; Every file of one account lives in its directory and is not the
+    ;; other account's; the owner's is the default directory.
+    (with-account "alice"
+      (lambda ()
+        (check-equal? (agents:current-agents-file) (build-path root "accounts" "alice" "agents.json"))
+        (check-equal? (current-history-dir) (build-path root "accounts" "alice" "work"))
+        (check-equal? (current-settings-file) (build-path root "accounts" "alice" "settings.json"))))
+    (with-account default-account
+      (lambda ()
+        (check-equal? (agents:current-agents-file) (build-path root "accounts" "default" "agents.json"))))
+
+    ;; A member changes their own password: the old one is required, the
+    ;; sessions end, and the response carries a fresh cookie.
+    (define-values (s14 ignore-s14 ignore2-s14) (request "POST" "/api/account/password" (hash 'oldPassword "wrong" 'newPassword "alice-password-2") alice-session #t))
+    (check-equal? s14 "403")
+    (define-values (s15 ignore-s15 c15) (request "POST" "/api/account/password" (hash 'oldPassword "alice-password-1" 'newPassword "alice-password-2") alice-session #t))
+    (check-equal? s15 "200")
+    (check-false (session-account alice-session))
+    (define alice-session-2 (cadr (regexp-match #px"troupe_session=([0-9a-f]+)" c15)))
+    (check-equal? (session-account alice-session-2) "alice")
+
+    ;; The admin resets a member's password and ends their sessions; the
+    ;; admin account itself cannot be removed, a member can.
+    (define bob (account-create! "Bob" "bob-password-1"))
+    (define bob-session (session-open! "Bob" "bob-password-1"))
+    (define-values (s16 ignore-s16 ignore2-s16) (request "POST" "/api/accounts/password" (hash 'id "bob" 'password "bob-password-2") admin-session #t))
+    (check-equal? s16 "200")
+    (check-false (session-account bob-session))
+    (check-not-false (session-open! "Bob" "bob-password-2"))
+    (define-values (s17 ignore-s17 ignore2-s17) (request "POST" "/api/accounts/remove" (hash 'id default-account) admin-session #t))
+    (check-equal? s17 "400")
+    (define-values (s18 ignore-s18 ignore2-s18) (request "POST" "/api/accounts/remove" (hash 'id "bob") admin-session #t))
+    (check-equal? s18 "200")
+    (check-false (session-open! "Bob" "bob-password-2"))
+
+    ;; Signing out ends the session and clears the cookie.
+    (define-values (s19 ignore-s19 c19) (request "POST" "/api/account/logout" (hash) alice-session-2))
+    (check-equal? s19 "200")
+    (check-true (string-contains? c19 "Max-Age=0"))
+    (check-false (session-account alice-session-2))
+    (define-values (s20 ignore-s20 ignore2-s20) (request "POST" "/api/agents" (hash) alice-session-2 #t))
+    (check-equal? s20 "401")
+
+    (shutdown))
+  (delete-directory/files root))

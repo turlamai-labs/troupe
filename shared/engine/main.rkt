@@ -27,6 +27,9 @@
          (only-in "../../troupe/engines/status.rkt" engine-statuses)
          (only-in "../../troupe/core/lark.rkt" lark-status lark-configure! lark-unbind! lark-reload!)
          "../../troupe/core/ops.rkt"
+         "../../troupe/core/accounts.rkt"
+         "../../troupe/core/account-id.rkt"
+         (only-in "../../troupe/core/account-http.rkt" wrap-routes-for-accounts)
          "../../troupe/core/delivery.rkt"
          glaze/browser
          "updater.rkt")
@@ -125,11 +128,23 @@
                         (apps:application-change! a prompt)
                         (chat-turn! (agent-engine-id agent) conversation prompt void #f #f (agent-instructions agent) agent)))))
 
-(define schedules-box (start-scheduler! (lambda (m c p s) ((schedule-run!) m c p s))))
+;; One runner and one list per account, started the first time the
+;; account's schedules are read or saved; the runner's thread keeps the
+;; account's file set.
+(define schedule-boxes (make-hash))
+(define (schedule-box id)
+  (hash-ref! schedule-boxes id
+             (lambda () (with-account id
+                          (lambda ()
+                            (start-scheduler! (lambda (m c p s) ((schedule-run!) m c p s))))))))
+(define schedules-box (schedule-box default-account))
 
 ;; ---------- Lark channel ------------------------------------------------
 ;; One long connection for the whole app, brought up from the stored
 ;; settings at start and restarted whenever the Channels page saves.
+;; The installation's files live per account (accounts/<id>/); a layout from before accounts is moved into the default account first, before anything reads a file.
+(void (migrate-legacy-layout!))
+
 ;; The module body's bare calls are wrapped in void: `raco exe` prints
 ;; every non-void top-level result, and a packaged GUI app that prints
 ;; opens a console window (see main.rkt).
@@ -215,7 +230,7 @@
               'error (app-error-code (call-result-value result))
               'message (app-error-message (call-result-value result)))))
 
-(define-api-routes api
+(define-api-routes api-routes
   [(GET "api/health" #:returns (grecord "Health" "ok" GBool
                                         "version" GString))
    (health)
@@ -461,17 +476,17 @@
   ;; A kept id keeps its last run so saving does not re-run today's turn.
   [(POST "api/schedules" #:returns GValue)
    (schedules)
-   (hasheq 'ok #t 'schedules (map schedule-value (unbox schedules-box)))]
+   (hasheq 'ok #t 'schedules (map schedule-value (unbox (schedule-box (current-account)))))]
 
   [(POST "api/schedules/save" #:returns GValue)
    (schedules-save [schedules GValue])
-   (define old (unbox schedules-box))
+   (define old (unbox (schedule-box (current-account))))
    (define saved
      (for/list ([v (in-list (body-list schedules 'schedules "schedules"))])
        (define s (schedule-from-value v))
        (define prev (for/first ([o (in-list old)] #:when (equal? (schedule-id o) (schedule-id s))) o))
        (if prev (struct-copy schedule s [last (schedule-last prev)] [last-state (schedule-last-state prev)]) s)))
-   (set-box! schedules-box saved)
+   (set-box! (schedule-box (current-account)) saved)
    (save-schedules! saved)
    (hasheq 'ok #t 'schedules (map schedule-value saved))]
 
@@ -534,3 +549,7 @@
                (and (list? l) l))
              '())]
         [else '()]))
+
+;; Every route runs under the request's account (see account-http.rkt): the
+;; session cookie decides, and the sign-in routes join the table.
+(define api (wrap-routes-for-accounts api-routes))
