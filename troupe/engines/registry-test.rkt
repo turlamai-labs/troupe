@@ -34,7 +34,7 @@
   (when cmd
     (define via-adapter (regexp-match? #rx"claude-agent-acp" (car cmd)))
     (define via-npx (and (regexp-match? #rx"npx" (car cmd))
-                         (andmap (lambda (s) (member s cmd))
+                         (andmap (lambda (s) (if (member s cmd) #t #f))
                                  '("-y" "@agentclientprotocol/claude-agent-acp"))))
     (check-true (or via-adapter via-npx) (string-join cmd " "))))
 
