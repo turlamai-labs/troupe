@@ -18,6 +18,7 @@
          json
          "account-id.rkt"
          "accounts.rkt")
+(require (only-in "accounts.rkt" session-account sessions-of-account session-close-by-id!))
 
 (provide wrap-routes-for-accounts
          account-routes
@@ -65,9 +66,39 @@
 (define (request-account req)
   (define token (request-session-token req))
   (define from-session (and token (session-account token)))
-  (or (and from-session (account-exists? from-session) from-session)
-      (and (or (native-request? req) (null? (accounts-load)))
-           default-account)))
+  (define account
+    (or (and from-session (account-exists? from-session) from-session)
+        (and (or (native-request? req) (null? (accounts-load)))
+             default-account)))
+  ;; A request that a session carried counts as use of that session, so
+  ;; the Devices page can say when it was last seen.
+  (and account from-session (session-touch! token))
+  account)
+
+;; The name of the device a sign-in came from, read from the User-Agent
+;; header: "<browser> on <system>", or "unknown" when the header says
+;; nothing recognised. It is a label for the owner, not an identity.
+(define (request-device-name req)
+  (define ua (or (header-text req 'user-agent) ""))
+  (define system
+    (cond [(regexp-match? #rx"iPhone" ua) "iPhone"]
+          [(regexp-match? #rx"iPad" ua) "iPad"]
+          [(regexp-match? #rx"Android" ua) "Android"]
+          [(regexp-match? #rx"Macintosh|Mac OS X" ua) "macOS"]
+          [(regexp-match? #rx"Windows" ua) "Windows"]
+          [(regexp-match? #rx"Linux|X11" ua) "Linux"]
+          [else #f]))
+  (define browser
+    (cond [(regexp-match? #rx"Edg/" ua) "Edge"]
+          [(regexp-match? #rx"Firefox/" ua) "Firefox"]
+          [(regexp-match? #rx"Chrome/" ua) "Chrome"]
+          [(regexp-match? #rx"Safari/" ua) "Safari"]
+          [(regexp-match? #rx"curl/" ua) "curl"]
+          [(regexp-match? #rx"^troupe-cli" ua) "troupe-cli"]
+          [else #f]))
+  (cond [(and browser system) (format "~a on ~a" browser system)]
+        [(or browser system) (or browser system)]
+        [else "unknown"]))
 
 ;; ---------- responses ------------------------------------------------------------
 
@@ -134,12 +165,12 @@
       ;; has (the default directory), so the desktop shell keeps its agents,
       ;; conversations and settings.
       (define a (account-create! (string-trim name) password #:id default-account))
-      (define token (session-open! (hash-ref a 'name) password))
+      (define token (session-open! (hash-ref a 'name) password (request-device-name (current-http-request))))
       (json-response/status 200 (hasheq 'ok #t 'account (account->value a)) (list (session-cookie token)))])]
 
   [(POST "api/account/login" #:returns GValue)
    (account-login [name GString] [password GString])
-   (define token (session-open! name password))
+   (define token (session-open! name password (request-device-name (current-http-request))))
    (if token
        (let ([a (account-record (session-account token))])
          (json-response/status 200 (hasheq 'ok #t 'account (account->value a)) (list (session-cookie token))))
@@ -200,6 +231,30 @@
       (account-set-password! id password)
       (sessions-close-account! id)
       (hasheq 'ok #t 'accounts (accounts-value))])]
+
+  ;; The Devices page: the open sessions of the signed-in account, each
+  ;; with the device it was opened on and when it was last used.
+  [(POST "api/account/sessions" #:returns GValue)
+   (account-sessions)
+   (define req (current-http-request))
+   (define token (request-session-token req))
+   (define id (and token (session-account token)))
+   (if id
+       (hasheq 'ok #t 'sessions (sessions-of-account id token))
+       (error-response 401 "account required" "account-required"))]
+
+  ;; Ends one session by the id the list shows. Ending the asking
+  ;; session is allowed: the page then sees account-required and asks
+  ;; for a sign-in again.
+  [(POST "api/account/sessions/close" #:returns GValue)
+   (account-sessions-close [id GString])
+   (define req (current-http-request))
+   (define token (request-session-token req))
+   (define account (and token (session-account token)))
+   (cond
+     [(not account) (error-response 401 "account required" "account-required")]
+     [(not (session-close-by-id! account id)) (error-response 404 "no such session" "not-found")]
+     [else (hasheq 'ok #t 'sessions (sessions-of-account account token))])]
 
   [(POST "api/accounts" #:returns GValue)
    (accounts)
