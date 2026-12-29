@@ -6,4 +6,4 @@
 
 (provide app-version)
 
-(define app-version "0.2.3")
+(define app-version "0.2.4")
