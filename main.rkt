@@ -17,7 +17,6 @@
 ;; values, which `void` cannot take, so they are bound and dropped
 ;; (tests/silent-entry-test.rkt keeps the body that way).
 (module+ main
-  (void (start-delivery-worker!))
   (let-values ([(_webview _teardown)
                 (run-app #:public-dir public
                          #:api api

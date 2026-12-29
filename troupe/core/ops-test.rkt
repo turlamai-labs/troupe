@@ -17,7 +17,6 @@
          "connectors.rkt"
          "schedules.rkt"
          "settings.rkt"
-         (only-in "delivery.rkt" delivery-file)
          (only-in "version.rkt" app-version))
 
 ;; The operations read and write the owner's data directory by default.
@@ -28,7 +27,6 @@
 (roster-reset!)
 (parameterize ([current-agents-file (scratch-file "agents.json")]
                [current-apps-file (scratch-file "apps.json")]
-               [delivery-file (scratch-file "delivery.json")]
                [current-schedules-file (scratch-file "schedules.json")]
                [current-settings-file (scratch-file "settings.json")]
                [current-connectors-file (scratch-file "connectors.json")]
@@ -45,7 +43,7 @@
               '("agents.archive" "agents.create" "agents.get" "agents.list" "agents.update"
                 "apps.archive" "apps.backend" "apps.backend.stop" "apps.call" "apps.change" "apps.create" "apps.get" "apps.list" "apps.pin"
                 "apps.restore" "apps.tools" "apps.update"
-                "chat" "chat.send" "conversation.read" "delivery.message" "delivery.tick" "status"))
+                "chat" "chat.send" "conversation.read" "status"))
 
 (let ([status (ok-value "status")])
   (check-equal? (hash-ref status "version") app-version)

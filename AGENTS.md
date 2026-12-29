@@ -14,7 +14,7 @@ Troupe is a self-hosted team of long-lived AI agents that keep working while the
 | --- | --- | --- | --- |
 | Desktop app (Windows, macOS, Linux) | Glaze shell + shared web UI | `main.rkt`, `public/` | shell boots over the prototype UI |
 | Self-hosted service | Racket HTTP server + WebSocket events | `server/` | planned |
-| Agent entry (CLI) | Racket, `keel/cli` over the operation table | `app/cli.rkt` | available: `status`, `agents.list`, `agents.get`, delivery.message, delivery.tick (owner-only, see docs/DELIVERY.md) |
+| Agent entry (CLI) | Racket, `keel/cli` over the operation table | `app/cli.rkt` | available: `status`, `agents.list`, `agents.get`, `chat`, `chat.send`, `conversation.read`, `apps.*` |
 | Agent entry (MCP) | `mcp-stdio` over the same table | `app/mcp.rkt` | planned |
 | Native phone app (iOS, iPadOS, Android) | Rivet, a remote control for the service | `mobile/` | planned; real-device verification first |
 
@@ -65,5 +65,5 @@ racket verify.rkt            # native UI acceptance, needs a display
 
 - Current decision: project brief (`docs/PRODUCT.md`), mobile strategy recorded there (no PWA; native apps after a Rivet real-device check).
 - Release: `release.yml`, tag `v*`, signing secret `UPDATE_ED25519_PRIVATE_KEY_B64`; follow `tlai-product` "发布" before publishing. Version carriers are `VERSION`, `info.rkt`, `troupe/core/version.rkt` and the `CHANGELOG.md` heading — bump them together; CI runs `raco glaze check-release-version` and `raco test tests/update-test.rkt`. The update trust root is data: `shared/update.rktd` (application id, key id, feed URL) and `shared/update-public.pem`; `scripts/update-keys.sh` writes both and `scripts/make-update-manifest.sh` refuses a key that does not pair with the pinned public key. App icons come from `assets/icon-512.png` through `racket scripts/make-icons.rkt ico|icns` (no platform tools). The packaged exe passes glaze's `windows-console-smoke.ps1`, and a `raco exe --gui` probe showed Racket `subprocess` starts an engine without opening a console (2026-12-25); the console seen in development is `racket.exe`'s own.
-- Details: `docs/PRODUCT.md`, `docs/ARCHITECTURE.md`, `docs/PIPELINE.md` (idea-to-release delivery pipeline and the role of each member), `design/DESIGN.md`.
+- Details: `docs/PRODUCT.md`, `docs/ARCHITECTURE.md`, `docs/PIPELINE.md` (idea-to-release pipeline and the role of each member), `design/DESIGN.md`.
 - Public docs default to English; `*.zh-CN.md` paths are the Chinese equivalents.

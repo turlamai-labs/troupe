@@ -51,7 +51,6 @@
           [(string->number (car args)) => values]
           [else (eprintf "usage: racket server.rkt [port]\n") (exit 2)]))
   (define-values (url shutdown) (troupe-serve! #:port port))
-  (start-delivery-worker!)
   (displayln url)
   (flush-output)
   (define never (make-semaphore 0))

@@ -95,32 +95,24 @@
 (delete-file agents-file)
 (shutdown)
 
-;; Check the real authenticated chat route with isolated settings and a
-;; deterministic model. No access to the owner's credentials or repositories.
-(require racket/file "troupe/core/delivery.rkt" "troupe/core/ops.rkt"
-         "troupe/core/agents.rkt" "troupe/core/history.rkt" "troupe/core/chat.rkt")
-(define scratch (make-temporary-file "troupe-intake~a" 'directory))
-(parameterize ([delivery-file (build-path scratch "delivery.json")]
-               [current-history-dir scratch]
+;; Check the real authenticated chat route with isolated history and a
+;; deterministic turn. No access to the owner's credentials or engines.
+(require racket/file "troupe/core/agents.rkt" "troupe/core/history.rkt" "troupe/core/chat.rkt")
+(define scratch (make-temporary-file "troupe-chat~a" 'directory))
+(parameterize ([current-history-dir scratch]
                [current-agents
-                (for/list ([id '("p" "d" "r")])
+                (for/list ([id '("p")])
                   (agent id id "test" "chosen" 'idle "" "" #f))]
                [current-turn
                 (lambda (_engine _conversation _prompt)
                   (jsexpr->string
-                   (hasheq 'title "draft-only" 'goal "test" 'tasks '("step")
+                   (hasheq 'title "reply" 'goal "test" 'tasks '("step")
                            'criteria '("restart") 'decision "")))]
-               [current-launcher (lambda (_) (list "stand-in"))]
-               [current-delivery-command (lambda _ (error 'test "unexpected external operation"))])
-  (call-with-output-file (delivery-file)
-    (lambda (out)
-      (write-json (hasheq 'account "owner" 'repo "owner/demo" 'inbox "p" 'scope "contract"
-                          'files '("lib.rkt") 'checks '("ci")
-                          'roles (hasheq 'planner "p" 'developer "d" 'repair "d" 'reviewer "r")) out)))
+               [current-launcher (lambda (_) (list "stand-in"))])
   (define-values (address stop) (troupe-serve! #:port (add1 port)))
   (define key (cadr (regexp-match #px"glaze-token=([a-z0-9]+)" address)))
   (define-values (in out) (tcp-connect "127.0.0.1" (add1 port)))
-  (define body (jsexpr->bytes (hasheq 'agent "p" 'conversation "chat-intake" 'text "help me plan")))
+  (define body (jsexpr->bytes (hasheq 'agent "p" 'conversation "chat-route" 'text "hello")))
   (fprintf out "POST /api/chat HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: glaze_token=~a\r\nContent-Type: application/json\r\nContent-Length: ~a\r\nConnection: close\r\n\r\n" key (bytes-length body))
   (write-bytes body out)
   (flush-output out)
@@ -129,6 +121,6 @@
   (close-output-port out)
   (stop)
   (check-true (string-prefix? response "HTTP/1.1 200"))
-  (check-true (string-contains? response "draft-only"))
-  (check-equal? (length (history-load "chat-intake")) 2))
+  (check-true (string-contains? response "reply"))
+  (check-equal? (length (history-load "chat-route")) 2))
 (delete-directory/files scratch)

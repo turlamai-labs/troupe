@@ -46,8 +46,6 @@
 (define names (tool-names replies))
 (check-false (member "troupe_chat" names) "the blocking chat stays with the CLI")
 (check-not-false (member "troupe_chat_send" names))
-(check-false (member "troupe_delivery_tick" names))
-(check-false (member "troupe_delivery_message" names))
 (check-not-false (member "troupe_agents_list" names))
 (check-not-false (member "troupe_status" names))
 
