@@ -4,39 +4,16 @@
 
 ## 总览
 
-```mermaid
-flowchart TB
-    you["你<br/>桌面应用（Glaze）· troupe-cli"]
-    lark["飞书<br/>长连接"]
-    outside["任何 MCP 客户端<br/>Claude Code · Codex · …"]
+![Troupe 架构](architecture.svg)
 
-    subgraph core["Troupe Core（Racket）"]
-        ops["操作表（keel）<br/>agents · chat · conversation.read · status"]
-        conv["对话 · 历史 · 产出文件 · 日程"]
-        larkc["飞书渠道"]
-        conn["连接（MCP 服务器）"]
-    end
+从上往下读：
 
-    subgraph session["引擎会话：每个对话一个进程"]
-        cli["doubao acp serve · zcode -p<br/>claude · codex · agy"]
-        troupe["Troupe MCP 服务器<br/>app/mcp.rkt"]
-    end
+- **入口**（蓝）：桌面壳、同一网络里的浏览器或手机（`--lan`）、飞书长连接、任意外部 MCP 客户端。它们最后都落到同一张 HTTP 路由表或同一个 MCP 服务器。
+- **Core**（绿，`troupe/core/`）：一张操作表（`ops.rkt`），每条用例一条记录；对话、智能体、应用、日程、交付都是操作表的使用者。Core 只依赖文件，不认识界面和 HTTP。
+- **引擎会话**（米）：每篇对话一个引擎进程，由 `troupe/engines/acp.rkt` 通过 ACP（stdio）驱动；Claude Code 是主力，Codex 同等接入，Doubao 不作默认。模型由引擎自己的配置决定，经 Magpie 这类本地网关可以接任意模型。
+- **数据目录**（灰）：普通 JSON / JSONL，桌面、命令行、MCP 服务器共用一份。
 
-    work[("数据目录<br/>agents.json · work/对话/ · settings")]
-
-    you --> ops
-    lark --> larkc --> ops
-    outside --> troupe
-    ops --> conv
-    ops -- "ACP 或 headless，走 stdio" --> cli
-    cli -- "工具：委托" --> troupe
-    troupe --> ops
-    cli -- "工具" --> conn
-    cli --- work
-    ops --- work
-```
-
-图里今天已经落地的是：桌面应用、`troupe-cli`、MCP 服务器、飞书渠道（协议层）、日程、连接、产出文件、应用和自托管服务的本机回环入口。局域网/公网入口、事件推送和手机原生应用是下面的设计，还没有实现。
+图里今天已经落地的是：桌面应用、`troupe-cli`、MCP 服务器、飞书渠道（协议层）、日程、连接、产出文件、应用和自托管服务的本机回环入口与局域网入口。事件推送和手机原生应用是下面的设计，还没有实现。
 
 ## Core
 
@@ -84,7 +61,7 @@ flowchart TB
 | ZCode | `zcode -p <提示> --json --cwd <目录> --mode <模式> --no-color`（headless，非 ACP） | 本机实测一轮对话通过 |
 | Doubao CLI | `doubao acp serve`；无人值守交付轮次再加 `--permission-mode bypass_permissions`（见下） | 本机实测：握手、建会话、流式回复、`end_turn`、调用 Troupe 的 MCP 工具（委托并拿到回复）全部通过。`session/new` 必须带 `mcpServers` 数组（空数组也要带），客户端已处理。不是标准 agent：给会话级 MCP 服务器空环境、`session/new` 校验自己的格式，所以不再作默认引擎 |
 | Antigravity CLI | `agy acp` | 只做安装检测，未驱动 |
-| Codex | `codex-acp`（没装时 `npx -y @agentclientprotocol/codex-acp`） | 只做安装检测，未驱动 |
+| Codex | `codex-acp`（没装时 `npx -y @agentclientprotocol/codex-acp`）；模型和提供方读 `~/.codex/config.toml`（`model_providers.<名>.base_url` 指向本地网关即可） | 本机实测：流式回复、工具调用经确认卡批准、调到 Troupe 自己的 MCP 服务器、取消一轮，全部通过（`scripts/engine-check.rkt codex`）；回复开头带一行 Codex 自己的 "Model metadata not found" 提示 |
 
 Claude Code 没有自己的 ACP，用的是 ACP 项目的适配器 `claude-agent-acp`（基于 Claude Agent SDK）。适配器默认用 SDK 自带的 Claude Code 副本；Troupe 启动时设置 `CLAUDE_CODE_EXECUTABLE` 指向本机的 `claude`（Windows 上 npm 生成的 `claude.cmd` 也行），所以智能体用的就是终端里那个版本和同一份 `~/.claude/settings.json`——模型、权限、以及通过 `ANTHROPIC_BASE_URL` 接的本地网关（如 Magpie，后面可接任意模型）都照用户的配置走，Troupe 不管模型。引擎页按 `claude --version` 判断是否已安装，适配器缺了不算未安装（`npx` 会拉）。
 

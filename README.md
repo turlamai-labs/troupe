@@ -104,6 +104,8 @@ flowchart TB
 5. Some turns start without you: a schedule that is due, a Lark message, or
    a command from `troupe-cli`.
 
+![Architecture](docs/architecture.svg)
+
 The details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (Chinese).
 
 ## Status
@@ -166,9 +168,10 @@ What works today, end to end with Claude Code, Codex, Doubao CLI and ZCode:
   permissions stay with the engine's own settings.
 - Schedules run only while the app is open.
 
-**Not yet:** a self-hosted server with a browser and phone client,
-invitations and multi-user access. Those pages say so instead of showing
-empty controls.
+**Not yet:** a self-hosted server with HTTPS, invitations and
+multi-user access, and a native phone app. The phone reaches the app
+today over the LAN entry (`troupe-server --lan`). Those pages say so
+instead of showing empty controls.
 
 ## Quick start
 
