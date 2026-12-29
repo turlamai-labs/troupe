@@ -82,8 +82,17 @@
 (define (path-exists? p)
   (or (file-exists? p) (directory-exists? p)))
 
-(define troupe-root
-  (make-parameter (build-path (find-system-path 'pref-dir) "Troupe")))
+;; The installation root: the platform configuration directory by default,
+;; or the directory TROUPE_ROOT names. A server run by a service manager
+;; has no "configuration directory" of its own, so its unit sets the
+;; variable and the data stays under the state directory systemd gives it.
+(define (default-root)
+  (define given (getenv "TROUPE_ROOT"))
+  (if (and given (positive? (string-length given)))
+      (string->path given)
+      (build-path (find-system-path 'pref-dir) "Troupe")))
+
+(define troupe-root (make-parameter (default-root)))
 
 ;; The account a single-owner installation uses without signing in.
 
