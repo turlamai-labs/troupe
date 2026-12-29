@@ -48,6 +48,6 @@ Each tick advances eligible issues. Only open owner-created issues with the Trou
 
 ## Limits and verification
 
-One draft becomes one issue with a task list. Multi-repository routing, board sync, webhooks, direct screenshot delivery in chat, visual role configuration and distributed locking remain open. Keep one active worker. A missing required check waits for the matching job. Inspect filters if it never starts.
+One draft becomes one issue with a task list. Multi-repository routing, webhooks, direct screenshot delivery in chat, visual role configuration and distributed locking remain open. Keep one active worker. A missing required check waits for the matching job. Inspect filters if it never starts.
 
 Tests isolate model and GitHub fixtures and exercise a stand-in turn, the reply parser and a real chat turn against a stand-in headless engine launched through `current-launcher`. Run `raco test troupe/core/delivery-test.rkt troupe/core/ops-test.rkt app/mcp-test.rkt server-test.rkt`.
