@@ -1,6 +1,6 @@
 #lang racket/base
 (require json rackunit racket/file racket/list racket/match racket/string
-         "delivery.rkt" "agents.rkt" "chat.rkt" "history.rkt")
+         "audit.rkt" "delivery.rkt" "agents.rkt" "chat.rkt" "history.rkt")
 
 (define root (make-temporary-file "troupe-fixture~a" 'directory))
 (define roster
@@ -121,6 +121,65 @@
   (set! state "review") (set! conclusion "success")
   (void (tick))
   (check-true merged?))
+;; Unattended arguments: only an engine that registers them (Doubao) can
+;; get them, delivery.json decides per engine and per member (default on),
+;; the option is never inherited from the environment, and every use is
+;; audited with the turn's role and, for a change, its worktree.
+(define doubao-writer (agent "db-writer" "Doubao writer" "doubao" "default" 'idle "" "" #f))
+(define doubao-roster (cons doubao-writer roster))
+(define (with-doubao-role c role)
+  (hash-set c 'roles (hash-set (hash-ref c 'roles) role "db-writer")))
+(define doubao-config (with-doubao-role config 'developer))
+(define audit-path (build-path root "audit.jsonl"))
+(define (any-engine-turn engine conversation prompt)
+  (jsexpr->string
+   (cond [(string-contains? conversation "-planner-")
+          (hasheq 'goal "goal" 'title "small task" 'tasks '("implement") 'criteria '("restart") 'decision "")]
+         [(string-contains? conversation "-reviewer-") (hasheq 'verdict "passed" 'sha sha 'reason "checks passed")]
+         [else (hasheq 'files (list (hasheq 'path "src/item.rkt" 'content "ok")))])))
+(parameterize ([delivery-file (build-path root "delivery.json")]
+               [current-delivery-command fake-command]
+               [current-turn any-engine-turn]
+               [current-launcher (lambda (id) (and (member id '("local" "doubao")) (list "stand-in")))]
+               [current-workspace root]
+               [audit-file audit-path])
+  (define (writer c) (findf (lambda (a) (equal? (agent-id a) (hash-ref (hash-ref c 'roles) 'developer))) doubao-roster))
+  (check-false (bypass-permissions? config (writer config)))
+  (check-true (bypass-permissions? doubao-config (writer doubao-config)))
+  (check-false (bypass-permissions? (hash-set doubao-config 'bypassPermissions (hasheq 'default #f))
+                                    (writer doubao-config)))
+  (check-false (bypass-permissions? (hash-set doubao-config 'bypassPermissions (hasheq 'engines (hasheq "doubao" #f)))
+                                    (writer doubao-config)))
+  (check-false (bypass-permissions? (hash-set doubao-config 'bypassPermissions (hasheq 'members (hasheq "db-writer" #f)))
+                                    (writer doubao-config)))
+  (check-true (bypass-permissions?
+               (hash-set doubao-config 'bypassPermissions (hasheq 'engines (hasheq "doubao" #f)
+                                                                  'members (hasheq "db-writer" #t)))
+               (writer doubao-config)))
+  (set! state "ready") (set! pr? #f) (set! merged? #f) (set! closed? #f)
+  (set! commits 1) (set! conclusion 'null)
+  (void (delivery-tick! doubao-config doubao-roster))
+  (define records (audit-records))
+  (check-equal? (length records) 1)
+  (define details (hash-ref (car records) 'details))
+  (check-equal? (hash-ref (car records) 'event) "engine-unattended-arguments")
+  (check-equal? (hash-ref details 'engine) "doubao")
+  (check-equal? (hash-ref details 'member) "db-writer")
+  (check-equal? (hash-ref details 'role) "developer")
+  (check-equal? (hash-ref details 'arguments) '("--permission-mode" "bypass_permissions"))
+  (check-true (string-suffix? (hash-ref details 'worktree) "7-troupe"))
+  ;; A planning turn on Doubao is audited without a worktree; with the
+  ;; option off for the engine nothing is appended and the engine still
+  ;; answers.
+  (void (delivery-message! (with-doubao-role doubao-config 'planner) doubao-roster "owner-session" "an idea"))
+  (check-equal? (length (audit-records)) 2)
+  (check-false (hash-ref (hash-ref (cadr (audit-records)) 'details) 'worktree))
+  (check-true (string-contains? (delivery-message! (hash-set (with-doubao-role doubao-config 'planner)
+                                                            'bypassPermissions (hasheq 'engines (hasheq "doubao" #f)))
+                                                  doubao-roster "owner-session" "an idea")
+                                "small task"))
+  (check-equal? (length (audit-records)) 2)
+  (set! conclusion "success"))
 (for ([unsafe '("../main.rkt" ".github/workflows/ci.yml" "secrets.ini" "macos/file" "C:/x")])
   (check-false (check-path unsafe)))
 (check-equal? (gate-state '("test") '()) 'missing)

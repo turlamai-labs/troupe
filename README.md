@@ -151,9 +151,12 @@ What works today, end to end with Claude Code, Codex, Doubao CLI and ZCode:
 - Antigravity has not been driven yet.
 - Claude Code is driven through the ACP adapter on Windows (through a local
   gateway); macOS and Linux installs are not verified yet.
-- Doubao CLI is started with `--permission-mode bypass_permissions`: in its
-  default mode it asks the client before a session-level MCP tool call and
-  then fails the call anyway (see `docs/ARCHITECTURE.md`). File and command
+- Doubao CLI runs `doubao acp serve`; only the unattended delivery worker adds
+  `--permission-mode bypass_permissions` inside its isolated worktree, as an
+  explicit `delivery.json` option that is on by default, audited on every use
+  and switchable per engine or member (see `docs/DELIVERY.md`). In its default
+  mode the engine asks the client before a session-level MCP tool call and then
+  fails the call anyway (see `docs/ARCHITECTURE.md`). File and command
   permissions stay with the engine's own settings.
 - Schedules run only while the app is open.
 

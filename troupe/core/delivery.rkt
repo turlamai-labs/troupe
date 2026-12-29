@@ -7,9 +7,10 @@
 ;; selects its model by its own settings; no gateway, key or model
 ;; definition is configured per role.
 (require json racket/file racket/format racket/list racket/match racket/path
-         racket/port racket/string "agents.rkt" "chat.rkt" "../engines/registry.rkt")
+         racket/port racket/string "agents.rkt" "audit.rkt" "chat.rkt" "../engines/registry.rkt")
 (provide delivery-file delivery-config delivery-member? delivery-message! delivery-tick!
          current-delivery-command current-turn current-change current-proof
+         current-worktree bypass-permissions?
          gate-state check-path resolve-role turn reply-json)
 
 (define delivery-file (make-parameter (build-path (find-system-path 'pref-dir) "Troupe" "delivery.json")))
@@ -88,6 +89,28 @@
   reply)
 (define current-turn (make-parameter turn))
 
+;; The isolated worktree a change turn runs in, or #f for a turn that only
+;; plans or reviews. Set by `change` while the engine is asked for edits.
+(define current-worktree (make-parameter #f))
+
+;; Whether an unattended turn on this member's engine may start with the
+;; engine's registered unattended arguments. The option is explicit in
+;; delivery.json under `bypassPermissions`: `default` for every engine
+;; that registers unattended arguments (true when absent), `engines`
+;; keyed by engine id and `members` keyed by member id, each overriding
+;; the broader setting. Nothing is inherited from the environment. An
+;; engine that registers no unattended arguments never gets any, whatever
+;; the configuration says.
+(define (bypass-permissions? c member)
+  (define engine (agent-engine member))
+  (and (unattended-launch-command-for engine)
+       (let* ([settings (hash-ref c 'bypassPermissions (hash))]
+              [engines (hash-ref settings 'engines (hash))]
+              [members (hash-ref settings 'members (hash))])
+         (cond [(hash-has-key? members (agent-id member)) (eq? #t (hash-ref members (agent-id member)))]
+               [(hash-has-key? engines engine) (eq? #t (hash-ref engines engine))]
+               [else (eq? #t (hash-ref settings 'default #t))]))))
+
 ;; Engines wrap JSON in prose or fences. The first balanced top-level
 ;; object is the reply; anything else is a rejected answer, never a guess.
 (define (reply-json reply)
@@ -129,10 +152,36 @@
                    (if (null? evidence) ""
                        (string-append "\n\nEvidence images to inspect before answering:\n"
                                       (string-join evidence "\n")))))
-  (define reply ((current-turn) (agent-engine m) conversation prompt))
+  (define reply (unattended-turn c m role conversation prompt))
   (define answer (reply-json reply))
   (need answer (format "~a 的回答不是 JSON" role))
   answer)
+
+;; One unattended turn on the member's engine. When the configuration
+;; lets this engine run with its registered unattended arguments, the
+;; launch command is the registry's unattended command for this turn
+;; only; the use is recorded in the audit log before the engine starts.
+;; A change turn runs with the isolated worktree as the engine's working
+;; directory; the files the reply may touch stay limited by `files`,
+;; and GitHub writes, merges and releases are never delegated to the
+;; engine.
+(define (unattended-turn c m role conversation prompt)
+  (define engine (agent-engine m))
+  (define bypass (bypass-permissions? c m))
+  (when bypass
+    (audit-record! "engine-unattended-arguments"
+                   (hasheq 'engine engine
+                           'member (agent-id m)
+                           'role (symbol->string role)
+                           'conversation conversation
+                           'arguments (engine-unattended-args (engine-by-id engine))
+                           'worktree (current-worktree))))
+  (parameterize ([current-launcher
+                  (let ([base (current-launcher)])
+                    (if bypass
+                        (lambda (id) (or (unattended-launch-command-for id) (base id)))
+                        base))])
+    ((current-turn) engine conversation prompt)))
 
 (define (git . args) (apply run "git" args))
 (define (with-dir proc)
@@ -164,9 +213,10 @@
                  (hasheq 'path file 'content (if (file-exists? file) (file->string file) ""))))
              (need (< (bytes-length (jsexpr->bytes sources)) 120000) "切片过大，请缩小文件范围")
              (define response
-               (ask c members role
-                    "Implement the approved task including tests. Respond with {files:[{path,content}]} containing complete changed files from the supplied list only. No shell commands."
-                    (hasheq 'issueNumber id 'issue issue 'feedback feedback 'files sources)))
+               (parameterize ([current-worktree (path->string work)])
+                 (ask c members role
+                      "Implement the approved task including tests. Respond with {files:[{path,content}]} containing complete changed files from the supplied list only. No shell commands."
+                      (hasheq 'issueNumber id 'issue issue 'feedback feedback 'files sources))))
              (define edits (field response 'files))
              (need (and (pair? edits) (<= (length edits) (length files))) "缺少有效改动")
              (for ([edit edits])
