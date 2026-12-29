@@ -21,6 +21,7 @@
          racket/string
          "connectors.rkt"
          "history.rkt"
+         "memory.rkt"
          "../engines/acp.rkt"
          "../engines/headless.rkt"
          "../engines/registry.rkt"
@@ -168,7 +169,7 @@
                     (or (and e (engine-note e)) "unknown engine"))
             (current-continuation-marks)))
 
-(define (open-session! engine-id conversation)
+(define (open-session! engine-id conversation [agent-id #f])
   (define key (cons engine-id conversation))
   (define existing (hash-ref sessions key #f))
   (cond
@@ -182,13 +183,17 @@
          ;; A headless engine has no live process between turns; the
          ;; session it resumes is the id of its first reply.
          (let ([entry (list 'headless #f)]) (hash-set! sessions key entry) entry)
-         (open-acp-session! e cmd conversation))]))
+         ;; The engine's variables plus the agent's: an engine with
+         ;; native memory is pointed at this agent's directory.
+         (open-acp-session! e cmd conversation
+                            (append (engine-environment e)
+                                    (if agent-id (agent-environment engine-id agent-id) '()))))]))
 
-(define (open-acp-session! e cmd conversation)
+(define (open-acp-session! e cmd conversation environment)
   (define key (cons (engine-id e) conversation))
   (define c
     (acp-open cmd
-              #:environment (engine-environment e)
+              #:environment environment
               #:on-permission (lambda (params) (permission-choice c conversation params))
               #:on-update (lambda (params)
                             (define u (hash-ref params 'update (hasheq)))
@@ -248,15 +253,23 @@
 ;; is given). The result is the engine's final value (stopReason).
 ;; instructions is the agent's standing text (role and rules); it goes
 ;; in front of the first prompt of a conversation and is recorded once in
-;; the history, so the owner sees what the engine was told.
-(define (chat-turn! engine-id conversation text on-chunk [on-question #f] [on-tool #f] [instructions ""])
+;; the history, so the owner sees what the engine was told. agent-id
+;; names the agent whose memory and skills directories the engine is
+;; pointed at (memory.rkt).
+(define (chat-turn! engine-id conversation text on-chunk [on-question #f] [on-tool #f] [instructions ""] [agent-id #f])
   (unless (non-empty-string? (string-trim text))
     (raise-argument-error 'chat-turn! "non-empty text" text))
-  (define entry (open-session! engine-id conversation))
+  (define entry (open-session! engine-id conversation agent-id))
   (define headless? (eq? (car entry) 'headless))
   (define c (and (not headless?) (car entry)))
   (define sid (cadr entry))
-  (define rules (string-trim instructions))
+  (define rules
+    (string-trim
+     (if agent-id
+         (string-append (string-trim instructions)
+                        (if (non-empty-string? (string-trim instructions)) "\n\n" "")
+                        (agent-notice engine-id agent-id))
+         instructions)))
   (define told? (for/or ([e (in-list (history-load conversation))])
                   (equal? (hash-ref e 'type #f) "instructions")))
   (define lead (if (and (non-empty-string? rules) (not told?))

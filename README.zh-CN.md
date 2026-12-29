@@ -85,7 +85,7 @@ flowchart TB
 用 Claude Code、Codex、Doubao CLI 和 ZCode 端到端跑通的：
 
 - **引擎。** Claude Code（经 ACP 项目的 `claude-agent-acp` 适配器讲 ACP，用的是本机装的 `claude` 和它自己的设置，所以接在本地网关后面的任何模型都能用）、Doubao（ACP）和 ZCode（headless）驱动对话，Codex 也可以（经 ACP 项目的 codex-acp 适配器，模型和供应商用 Codex 自己的配置）；Antigravity 装了会被检测到，将通过同一个适配层驱动。新装时的助理智能体跑在 Claude Code 上。
-- **智能体。** 在应用里或从命令行一个一个地创建、修改和归档。
+- **智能体。** 在应用里或从命令行一个一个地创建、修改和归档。每个智能体有自己的记忆和技能目录（数据目录下的 Markdown），跨对话保留：Claude Code 的原生记忆指向它，其他引擎被告知路径。
 - **对话。** 流式回复、工具调用实时显示、重命名和删除、智能体提问时的桌面通知。
 - **委托。** 两个 Doubao 会话之间已验证：一个智能体通过 `troupe_chat` 调用另一个并拿到回复。
 - **连接。** MCP 服务器会传给接受它的引擎。

@@ -125,7 +125,7 @@
  (lambda (agent conversation text)
    (define m (find-any-agent agent))
    (unless m (error 'app-build "no agent named ~a" agent))
-   (chat-turn! (agent-engine m) conversation text void #f #f (agent-instructions m))))
+   (chat-turn! (agent-engine m) conversation text void #f #f (agent-instructions m) (agent-id m))))
 
 ;; Every application the owner sees, each brought up to date with its
 ;; files first; the one changed last comes first.
@@ -205,7 +205,7 @@
               (with-handlers ([exn:fail? (lambda (err)
                                            (history-append! conversation
                                                              (hash 'type "error" 'text (exn-message err))))])
-                (chat-turn! (agent-engine m) conversation text void #f #f (agent-instructions m))))))
+                (chat-turn! (agent-engine m) conversation text void #f #f (agent-instructions m) (agent-id m))))))
   (hash-set! started-turns conversation th)
   (hash "conversation" conversation "state" (conversation-state conversation)))
 
@@ -390,7 +390,7 @@
                           (let* ([reply ""]
                                  [result (chat-turn! (agent-engine m) (hash-ref input "conversation") (hash-ref input "text")
                                                      (lambda (piece) (set! reply (string-append reply piece)))
-                                                     #f #f (agent-instructions m))])
+                                                     #f #f (agent-instructions m) (agent-id m))])
                             (hash "conversation" (hash-ref input "conversation")
                                   "text" reply
                                   "stopReason" (hash-ref result 'stopReason ""))))))

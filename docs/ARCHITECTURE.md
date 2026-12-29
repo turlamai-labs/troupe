@@ -76,7 +76,7 @@ flowchart TB
 | ZCode | `zcode -p <提示> --json --cwd <目录> --mode <模式> --no-color`（headless，非 ACP） | 本机实测一轮对话通过 |
 | Doubao CLI | `doubao acp serve --permission-mode bypass_permissions` | 本机实测：握手、建会话、流式回复、`end_turn`、调用 Troupe 的 MCP 工具（委托并拿到回复）全部通过。`session/new` 必须带 `mcpServers` 数组（空数组也要带），客户端已处理。不是标准 agent：给会话级 MCP 服务器空环境、`session/new` 校验自己的格式，所以不再作默认引擎 |
 | Antigravity CLI | `agy acp` | 只做安装检测，未驱动 |
-| Codex | `codex-acp`（全局装的 `@agentclientprotocol/codex-acp`；没装时 `npx -y` 拉起） | 本机实测（Codex CLI 0.180，`~/.codex/config.toml` 里 `model_provider` 指向 Magpie 的 `/v1`、`wire_api = "responses"`）：流式回复、工具调用、Troupe 的 MCP 服务器、取消全部通过，而且真正发了 `session/request_permission`，页面确认后工具才执行（`scripts/engine-check.rkt codex`）。模型不在 Codex 自己的目录里时，它会在会话开头往回复里塞一行 "Model metadata not found" 的警告，是 Codex 的行为 |
+| Codex | `codex-acp`（没装时 `npx -y @agentclientprotocol/codex-acp`） | 只做安装检测，未驱动 |
 
 Claude Code 没有自己的 ACP，用的是 ACP 项目的适配器 `claude-agent-acp`（基于 Claude Agent SDK）。适配器默认用 SDK 自带的 Claude Code 副本；Troupe 启动时设置 `CLAUDE_CODE_EXECUTABLE` 指向本机的 `claude`（Windows 上 npm 生成的 `claude.cmd` 也行），所以智能体用的就是终端里那个版本和同一份 `~/.claude/settings.json`——模型、权限、以及通过 `ANTHROPIC_BASE_URL` 接的本地网关（如 Magpie，后面可接任意模型）都照用户的配置走，Troupe 不管模型。引擎页按 `claude --version` 判断是否已安装，适配器缺了不算未安装（`npx` 会拉）。
 
@@ -89,6 +89,23 @@ Doubao CLI 2.40.2 以 `--permission-mode bypass_permissions` 启动。原因（�
 会话级 MCP 服务器由 `session/new` 的 `mcpServers` 传入（Doubao 只接受 stdio、绝对路径、`env` 为空数组），这就是 Doubao CLI 的官方接入方式；它没有 `mcp add` 之类的注册命令。Troupe 的 MCP 服务器（`app/mcp.rkt`）在引擎和 mcp-stdio 之间做协议网关：Doubao 的客户端（rmcp 3.2）先发 `server/discover`，网关按 MCP 2026-07-28 回 `DiscoverResult`（含必填的 `ttlMs`、`cacheScope`，缺了会被判为握手失败），再自己完成 mcp-stdio 的旧式握手。
 
 Doubao 还给这个 MCP 服务器一个空环境（没有 PATH、APPDATA、SystemRoot），所以它再启动的引擎会立刻退出。Troupe 在解析到引擎时把进程基础变量记到数据目录的 `environment.json`（只有 PATH、APPDATA 这类启动所需的名字，不记令牌），MCP 服务器启动时只补自己缺的那几项，已有的值不动；引擎路径同样记在 `engines.json`，PATH 里找不到时按它找。
+
+## 智能体的记忆与技能
+
+每个智能体在数据目录下有自己的两个目录（`troupe/core/memory.rkt`），都是智能体用自己的文件工具读写的 Markdown，不依赖某个引擎：
+
+```
+%APPDATA%\Racket\Troupe\agents\<id>\memory\MEMORY.md     索引，一行一个主题
+%APPDATA%\Racket\Troupe\agents\<id>\memory\<主题>.md    学到的东西，一个主题一个文件
+%APPDATA%\Racket\Troupe\agents\<id>\skills\<名字>\SKILL.md   一项技能：什么时候用、怎么用
+```
+
+怎么让引擎找到它们，按引擎来：
+
+- Claude Code：启动会话时设 `CLAUDE_COWORK_MEMORY_PATH_OVERRIDE` 指向该智能体的 `memory`，Claude Code 自己的记忆机制就把 `MEMORY.md` 读进每一轮、用它的记忆工具写回去；不碰 `CLAUDE_CONFIG_DIR`，会话记录和登录照旧。技能目录写在给它的说明里。
+- 其他引擎（Codex、Doubao）：在智能体的职责说明后面加一段，写明两个目录的绝对路径和约定：开始先读索引，学到持久的东西就写成一个主题文件并在索引里加一行；做某类任务前先读对应的 SKILL.md。
+
+职责说明连同这段文字只在一篇对话的第一条提示前出现一次，并记进历史，所有者能看到引擎被告知了什么。2026-12-29 用 Claude Code 实测：第一篇对话里让它记住一件事，它在自己的目录里写了 `favourite-colour.md` 和索引行，新开一篇对话问，答对了。
 
 ## 手机原生应用（Rivet 伴随端，设计，未实现）
 
