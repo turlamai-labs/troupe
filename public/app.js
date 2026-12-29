@@ -998,9 +998,13 @@ $('eSave').addEventListener('click', function () {
 });
 // Calls one member operation; the answer carries the member and the
 // roster the page then shows.
+// Create and update take the settings as one `fields` object; archive
+// and delete take the id on its own.
 function agentAction(url, body, zh, en, keepEditing) {
-  fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fields: body }) })
-    .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+  var direct = /\/(archive|delete)$/.test(url);
+  fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(direct ? body : { fields: body }) })
+    // A refusal names the parameter or the reason; the status line shows it.
+    .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(j.message || (j.error && j.error.message) || j.error || 'HTTP ' + r.status); return j; }); })
     .then(function (j) {
       if (!j.ok) throw new Error(j.message || j.error || 'failed');
       applyLiveAgents(j.agents || []);
