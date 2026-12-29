@@ -78,6 +78,8 @@ flowchart TB
 4. 引擎调用 Troupe 自带 MCP 服务器的工具时，这次调用回到操作表：它可以读名册，或者给另一个智能体发起一轮并等回复。
 5. 有些轮次不是你发起的：到点的日程、飞书消息、`troupe-cli` 的命令。
 
+![架构](docs/architecture.svg)
+
 细节见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
 ## 当前状态
@@ -102,7 +104,7 @@ flowchart TB
 - Doubao CLI 平时以 `doubao acp serve` 启动；只有无人值守交付 worker 在隔离工作树里才加 `--permission-mode bypass_permissions`，由 `delivery.json` 显式配置、默认开启、每次启用写审计、可按引擎或成员关闭（见 `docs/DELIVERY.md`）。默认模式下它调用会话级 MCP 工具前会向客户端请求确认，确认之后调用仍然失败（见 `docs/ARCHITECTURE.md`）。文件和命令的权限仍由引擎自己的设置决定。
 - 日程只在应用开着的时候运行。
 
-**还没有：** 带浏览器和手机客户端的自托管服务、邀请和多用户。这些页面直接说明这一点，而不是摆一排空控件。
+**还没有：** 带 HTTPS、邀请和多用户的自托管服务，以及手机原生应用。手机今天走局域网入口（`troupe-server --lan`）。这些页面直接说明这一点，而不是摆一排空控件。
 
 ## 快速开始
 
