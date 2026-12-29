@@ -82,7 +82,7 @@ flowchart TB
 | --- | --- | --- |
 | Claude Code | `claude-agent-acp`（全局装的 `@agentclientprotocol/claude-agent-acp`；没装时 `npx -y` 拉起），并以 `CLAUDE_CODE_EXECUTABLE` 指向本机的 `claude` | 本机实测，走 Magpie 网关接 GLM：握手、建会话、流式回复、`end_turn`、工具调用（事件进历史）、会话级 `mcpServers` 调到 Troupe 自己的 MCP 服务器、`session/cancel` 回 `cancelled` 全部通过（`scripts/engine-check.rkt claude-code`）。权限请求按引擎自己的设置来：本机 Claude Code 处于 auto 模式，没有向客户端发 `session/request_permission`；发来时走和 Doubao 一样的确认卡 |
 | ZCode | `zcode -p <提示> --json --cwd <目录> --mode <模式> --no-color`（headless，非 ACP） | 本机实测一轮对话通过 |
-| Doubao CLI | `doubao acp serve --permission-mode bypass_permissions` | 本机实测：握手、建会话、流式回复、`end_turn`、调用 Troupe 的 MCP 工具（委托并拿到回复）全部通过。`session/new` 必须带 `mcpServers` 数组（空数组也要带），客户端已处理。不是标准 agent：给会话级 MCP 服务器空环境、`session/new` 校验自己的格式，所以不再作默认引擎 |
+| Doubao CLI | `doubao acp serve`；无人值守交付轮次再加 `--permission-mode bypass_permissions`（见下） | 本机实测：握手、建会话、流式回复、`end_turn`、调用 Troupe 的 MCP 工具（委托并拿到回复）全部通过。`session/new` 必须带 `mcpServers` 数组（空数组也要带），客户端已处理。不是标准 agent：给会话级 MCP 服务器空环境、`session/new` 校验自己的格式，所以不再作默认引擎 |
 | Antigravity CLI | `agy acp` | 只做安装检测，未驱动 |
 | Codex | `codex-acp`（没装时 `npx -y @agentclientprotocol/codex-acp`） | 只做安装检测，未驱动 |
 
@@ -92,7 +92,9 @@ Claude Code 没有自己的 ACP，用的是 ACP 项目的适配器 `claude-agent
 
 Windows 上 npm 装的命令行是一个 `.cmd` 转发脚本，客户端按 `.exe`、`.cmd`、`.bat` 的顺序找可执行文件，`.cmd`/`.bat` 经 `cmd.exe /c` 启动。
 
-Doubao CLI 2.40.2 以 `--permission-mode bypass_permissions` 启动。原因（已在本机复现）：它对会话级 MCP 工具会先向客户端发 `session/request_permission`，客户端按协议回答「允许一次」后，调用仍然失败（模型看到 `Connector tool execution failed`，它的 MCP helper 日志里没有 `tools/call`）；同一调用在 bypass 模式下正常到达 Troupe 的 MCP 服务器并返回结果。默认模式下它运行 shell 命令也没有向客户端请求确认，所以这个模式没有减少用户本来能看到的确认。
+Doubao CLI 2.40.2 在无人值守交付里以 `--permission-mode bypass_permissions` 启动。原因（已在本机复现）：它对会话级 MCP 工具会先向客户端发 `session/request_permission`，客户端按协议回答「允许一次」后，调用仍然失败（模型看到 `Connector tool execution failed`，它的 MCP helper 日志里没有 `tools/call`）；同一调用在 bypass 模式下正常到达 Troupe 的 MCP 服务器并返回结果。默认模式下它运行 shell 命令也没有向客户端请求确认，所以这个模式没有减少用户本来能看到的确认。
+
+这个参数是引擎注册表里 Doubao 的「无人值守参数」（`troupe/engines/registry.rkt`），只由交付 worker 在自己的隔离工作树轮次里追加（`troupe/core/delivery.rkt`）：普通聊天一律按 `doubao acp serve` 启动；`delivery.json` 的 `bypassPermissions` 显式控制它（缺省即开启，可按引擎或按成员关闭，不从环境继承）；每次启用都先写入 `audit.jsonl`；引擎只能回复 JSON，文件范围由 `files` 限定，GitHub 写入、合并、发版、签名和对外投递仍由交付协调层按授权执行。
 
 会话级 MCP 服务器由 `session/new` 的 `mcpServers` 传入（Doubao 只接受 stdio、绝对路径、`env` 为空数组），这就是 Doubao CLI 的官方接入方式；它没有 `mcp add` 之类的注册命令。Troupe 的 MCP 服务器（`app/mcp.rkt`）在引擎和 mcp-stdio 之间做协议网关：Doubao 的客户端（rmcp 3.2）先发 `server/discover`，网关按 MCP 2026-07-28 回 `DiscoverResult`（含必填的 `ttlMs`、`cacheScope`，缺了会被判为握手失败），再自己完成 mcp-stdio 的旧式握手。
 

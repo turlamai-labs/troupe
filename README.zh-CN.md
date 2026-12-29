@@ -99,7 +99,7 @@ flowchart TB
 - 飞书渠道只有协议层测试，还没有用真实的飞书自建应用跑过。图片、文件和语音暂不读取。
 - Antigravity 还没有被驱动过。
 - Claude Code 目前只在 Windows 上经本地网关驱动过；macOS 和 Linux 还没有验证。
-- Doubao CLI 以 `--permission-mode bypass_permissions` 启动：默认模式下它调用会话级 MCP 工具前会向客户端请求确认，确认之后调用仍然失败（见 `docs/ARCHITECTURE.md`）。文件和命令的权限仍由引擎自己的设置决定。
+- Doubao CLI 平时以 `doubao acp serve` 启动；只有无人值守交付 worker 在隔离工作树里才加 `--permission-mode bypass_permissions`，由 `delivery.json` 显式配置、默认开启、每次启用写审计、可按引擎或成员关闭（见 `docs/DELIVERY.md`）。默认模式下它调用会话级 MCP 工具前会向客户端请求确认，确认之后调用仍然失败（见 `docs/ARCHITECTURE.md`）。文件和命令的权限仍由引擎自己的设置决定。
 - 日程只在应用开着的时候运行。
 
 **还没有：** 带浏览器和手机客户端的自托管服务、邀请和多用户。这些页面直接说明这一点，而不是摆一排空控件。

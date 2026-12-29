@@ -23,12 +23,19 @@ Use one trusted repository per active worker. Ordinary chat members keep their n
   "scope": "contract",
   "checks": ["unit"],
   "worker": false,
-  "autoMerge": false
+  "autoMerge": false,
+  "bypassPermissions": {
+    "default": true,
+    "engines": {},
+    "members": {}
+  }
 }
 ```
 
 A role runs on the member's engine through the same chat turn the desktop uses: the engine registry, ACP or headless launch, sessions and history are shared with ordinary chat, so nothing is configured per role beyond the member. Each delivery step gets its own conversation (`delivery-<repo>-<role>-<subject>`) and the prompt, the reply and the engine are recorded in the history. The member's engine decides how to answer; the reply must contain one JSON object (prose or a code fence around it is accepted, anything else is rejected, never guessed). Screenshots for a `ui` review are written under the conversation's workspace and named in the prompt for a vision-capable engine to open. No model gateway, API key or model definition is configured for delivery.
 Allow only small non-sensitive files. Their entire content goes to the member's engine. The model proposes complete replacements. Troupe creates a temporary worktree and pushes a branch. It never runs a model-proposed command. Treat generated code and tests as untrusted. The member must be trusted for unattended turns; its engine runs with the permission mode the owner configured for it.
+
+`bypassPermissions` controls the one permission override the worker may apply: an engine whose registry entry carries unattended arguments (Doubao: `--permission-mode bypass_permissions`) is started with them so an unattended turn never waits on a client confirmation. The option is explicit in this file and on by default (`default`); `engines` (keyed by engine id) and `members` (keyed by member id) override it, a member entry overriding an engine entry. It is never read from the environment. The arguments are added only to turns the worker starts for a delivery conversation; a change turn runs with the isolated worktree as the engine's working directory, and ordinary chat never gets them. Every use is appended to `audit.jsonl` next to `delivery.json` (time, engine, member, role, conversation, arguments, worktree). The engine still only replies with JSON: files stay limited to `files`, no model-proposed command runs, and GitHub writes, merges, releases, signing and external delivery stay with the worker under `autoMerge` or the owner's approval.
 
 Use `contract` only for non-UI work. For UI set `scope` to `ui`, supply `proofJob` (an exact entry in `checks`) and `verifier` (absolute local path to a trusted Racket verifier such as tlai-verify's verify.rkt). The verifier receives repository, SHA, workflow run ID and a new directory. It must return bound product evidence and PNGs. Use a vision-capable reviewer. Missing evidence blocks approval. Every check run must succeed. Skips, duplicate names and third-party checks need inspection.
 
