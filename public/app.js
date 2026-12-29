@@ -77,6 +77,13 @@ function applyLiveAgents(list) {
       capabilities: [], skills: [], conns: old.conns || [], memory: old.memory || '' };
   });
   if (!agentById(selectedAgent)) selectedAgent = agents.length ? agents[0].id : '';
+  // A conversation opened before the roster arrived (the landing one) or
+  // left on an agent that is gone goes to the first agent, so the first
+  // message reaches a member that exists.
+  var first = agents.length ? agents[0].id : '';
+  convs.forEach(function (c) {
+    if (first && /^new-/.test(c.id) && !liveAgents.some(function (m) { return m.id === c.agent; })) c.agent = first;
+  });
   renderAgents(); renderChatHead(); renderRecent();
 }
 function refreshAgents(after) {
@@ -654,7 +661,7 @@ function loadHistory(id) {
 }
 function newChat(agentId) {
   var id = 'new-' + Date.now();
-  convs.unshift({ id: id, agent: typeof agentId === 'string' ? agentId : 'assistant', title: { zh: '新对话', en: 'New conversation' }, time: '', state: 'idle' });
+  convs.unshift({ id: id, agent: typeof agentId === 'string' ? agentId : (liveAgents && liveAgents.length ? liveAgents[0].id : 'assistant'), title: { zh: '新对话', en: 'New conversation' }, time: '', state: 'idle' });
   threads[id] = [];
   show('chat', { chat: id });
 }
