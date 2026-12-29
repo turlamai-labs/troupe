@@ -95,20 +95,18 @@
 (delete-file agents-file)
 (shutdown)
 
-;; Check the real authenticated chat route with isolated history and a
-;; deterministic turn. No access to the owner's credentials or engines.
-(require racket/file "troupe/core/agents.rkt" "troupe/core/history.rkt" "troupe/core/chat.rkt")
+;; Check the real authenticated chat route with isolated history and the
+;; stand-in headless engine. No access to the owner's credentials or engines.
+(require racket/file racket/runtime-path "troupe/core/agents.rkt" "troupe/core/history.rkt" "troupe/core/chat.rkt"
+         (only-in "troupe/core/ops.rkt" current-agents))
+(define-runtime-path fake-headless "troupe/engines/headless-fake-agent.rkt")
+(define racket-exe (path->string (find-system-path 'exec-file)))
 (define scratch (make-temporary-file "troupe-chat~a" 'directory))
 (parameterize ([current-history-dir scratch]
-               [current-agents
-                (for/list ([id '("p")])
-                  (agent id id "test" "chosen" 'idle "" "" #f))]
-               [current-turn
-                (lambda (_engine _conversation _prompt)
-                  (jsexpr->string
-                   (hasheq 'title "reply" 'goal "test" 'tasks '("step")
-                           'criteria '("restart") 'decision "")))]
-               [current-launcher (lambda (_) (list "stand-in"))])
+               [current-workspace scratch]
+               [current-agents (list (agent "p" "p" "zcode" "chosen" 'idle "" "" #f))]
+               [current-launcher (lambda (id) (and (equal? id "zcode") (list racket-exe (path->string fake-headless))))]
+               [current-troupe-mcp #f])
   (define-values (address stop) (troupe-serve! #:port (add1 port)))
   (define key (cadr (regexp-match #px"glaze-token=([a-z0-9]+)" address)))
   (define-values (in out) (tcp-connect "127.0.0.1" (add1 port)))
@@ -121,6 +119,6 @@
   (close-output-port out)
   (stop)
   (check-true (string-prefix? response "HTTP/1.1 200"))
-  (check-true (string-contains? response "reply"))
+  (check-true (string-contains? response "fresh"))
   (check-equal? (length (history-load "chat-route")) 2))
 (delete-directory/files scratch)
