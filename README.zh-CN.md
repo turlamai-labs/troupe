@@ -82,9 +82,9 @@ flowchart TB
 
 ## 当前状态
 
-用 Claude Code、Doubao CLI 和 ZCode 端到端跑通的：
+用 Claude Code、Codex、Doubao CLI 和 ZCode 端到端跑通的：
 
-- **引擎。** Claude Code（经 ACP 项目的 `claude-agent-acp` 适配器讲 ACP，用的是本机装的 `claude` 和它自己的设置，所以接在本地网关后面的任何模型都能用）、Doubao（ACP）和 ZCode（headless）驱动对话；Codex 和 Antigravity 装了会被检测到，将通过同一个适配层驱动。新装时的助理智能体跑在 Claude Code 上。
+- **引擎。** Claude Code（经 ACP 项目的 `claude-agent-acp` 适配器讲 ACP，用的是本机装的 `claude` 和它自己的设置，所以接在本地网关后面的任何模型都能用）、Doubao（ACP）和 ZCode（headless）驱动对话，Codex 也可以（经 ACP 项目的 codex-acp 适配器，模型和供应商用 Codex 自己的配置）；Antigravity 装了会被检测到，将通过同一个适配层驱动。新装时的助理智能体跑在 Claude Code 上。
 - **智能体。** 在应用里或从命令行一个一个地创建、修改和归档。
 - **对话。** 流式回复、工具调用实时显示、重命名和删除、智能体提问时的桌面通知。
 - **委托。** 两个 Doubao 会话之间已验证：一个智能体通过 `troupe_chat` 调用另一个并拿到回复。
@@ -97,7 +97,7 @@ flowchart TB
 **已知限制：**
 
 - 飞书渠道只有协议层测试，还没有用真实的飞书自建应用跑过。图片、文件和语音暂不读取。
-- Codex 和 Antigravity 还没有被驱动过。
+- Antigravity 还没有被驱动过。
 - Claude Code 目前只在 Windows 上经本地网关驱动过；macOS 和 Linux 还没有验证。
 - Doubao CLI 以 `--permission-mode bypass_permissions` 启动：默认模式下它调用会话级 MCP 工具前会向客户端请求确认，确认之后调用仍然失败（见 `docs/ARCHITECTURE.md`）。文件和命令的权限仍由引擎自己的设置决定。
 - 日程只在应用开着的时候运行。

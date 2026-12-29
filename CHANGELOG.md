@@ -6,8 +6,13 @@ root `VERSION` file and `troupe/core/version.rkt` always hold the same value.
 ## [Unreleased]
 
 Claude Code is the engine Troupe is driven with first, and the one the
-fresh-install assistant runs on.
+fresh-install assistant runs on. Codex is driven the same way.
 
+- **Codex drives conversations** through the ACP project's `codex-acp`
+  adapter, with the model and provider from Codex's own config (a local
+  gateway included). Checked on a real machine: streaming reply, a tool
+  call the owner approves through the question card, a call into Troupe's
+  own MCP server and a cancelled turn.
 - **Claude Code drives conversations**: the ACP client starts the ACP
   project's `claude-agent-acp` adapter (a command of its own when
   installed, otherwise `npx -y`) and points it at the `claude` on the
