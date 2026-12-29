@@ -46,7 +46,7 @@ the terminal:
 
      
  --- --- 
-  **Agent**   A durable assistant: a name, a one-line description, instructions, an engine and a model. It owns its conversations and schedules. An archived agent leaves every list but keeps its conversations.  
+  **Agent**   A durable assistant: a name, a one-line description, instructions, an engine and a model. It owns its conversations and schedules. An archived agent leaves every list but keeps its conversations; an agent without conversations can be deleted for good.  
   **Engine**   The CLI that does the thinking: Claude Code, Doubao CLI, ZCode, Codex or Antigravity CLI, with the sign-in the CLI already has on your machine. The Engines page shows which are installed and logged in. An agent does not know which engine runs it.  
   **Conversation**   A session with one agent and a working directory. Replies stream in, tool calls are shown as they happen, and the history is kept on disk.  
   **Delegation**   An agent hands a turn to another agent through Troupe's own MCP server and reads the reply. An agent that was itself called by an agent does not get this tool, so a chain cannot loop.  
@@ -120,7 +120,8 @@ What works today, end to end with Claude Code, Codex, Doubao CLI and ZCode:
   detected when installed and will be driven through the same adapter. The
   fresh-install assistant runs on Claude Code.
 - **Agents.** Created, changed and archived one at a time in the app or from
-  the command line. Each keeps its own memory and skills between
+  the command line; one without conversations can be deleted, memory and
+  skills included. A fresh installation starts with the assistant alone. Each keeps its own memory and skills between
   conversations (markdown directories beside the roster; Claude Code's
   native memory is pointed at it, other engines are told the paths).
 - **Conversations.** Streaming replies, tool calls as they happen, rename
@@ -141,7 +142,7 @@ What works today, end to end with Claude Code, Codex, Doubao CLI and ZCode:
   the app is open. A schedule that targets an app has its owner
   change the app on every run.
 - **Command line.** `troupe-cli` with JSON output: `status`, `agents.list`,
-  `agents.get`, `agents.create`, `agents.update`, `agents.archive`, `chat`
+  `agents.get`, `agents.create`, `agents.update`, `agents.archive`, `agents.delete`, `chat`
   (one blocking turn), `chat.send` + `conversation.read` (a turn started in
   the background and read when it ends), `apps.list`, `apps.create`
   (`from=` an existing directory or `brief=` a one-line brief), `apps.change`,

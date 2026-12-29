@@ -61,32 +61,19 @@
 (define agent-states '(idle working needs offline))
 (define (agent-state? value) (and (memq value agent-states) #t))
 
-;; The agents a fresh install starts with. Assistant is the built-in
+;; The agent a fresh install starts with. Assistant is the built-in
 ;; operations agent, on Claude Code: the standard engine, driven first
 ;; on a real machine (any model can sit behind it through a local
-;; gateway such as Magpie). The others are examples the owner can
-;; rename or archive. The instructions are what the engine is told at
-;; the start of every conversation. "default" leaves the model to the
-;; engine's own settings.
+;; gateway such as Magpie). The owner adds the rest. The instructions
+;; are what the engine is told at the start of every conversation.
+;; "default" leaves the model to the engine's own settings.
 (define default-engine "claude-code")
 
 (define (default-agents)
   (list
-   (agent "assistant" "助理" default-engine "default" 'needs
+   (agent "assistant" "助理" default-engine "default" 'idle
           "运营：日程、日报、发布"
           "你负责日常运转：每个工作日早上整理前一天的进展；发布前检查测试结果，切换流量前必须等用户确认。文件统一放在 notes/ 目录。"
-          #f)
-   (agent "reviewer" "Reviewer" "claude-code" "sonnet" 'working
-          "代码评审与测试"
-          "收到评审请求后只读代码并运行测试，不修改文件；结论写成通过、不通过或需要人决定，并说明依据。"
-          #f)
-   (agent "scout" "Scout" "zcode" "glm" 'idle
-          "调研：依赖、资料、对比"
-          "查资料先找一手来源，结论附链接；找不到可靠来源就直说，不猜。"
-          #f)
-   (agent "writer" "Writer" "codex" "gpt-5" 'offline
-          "文案与发布"
-          "把文档改写给外部读者看；发布前给用户看一遍。"
           #f)))
 
 ;; The canonical wire value: string keys compared with equal?, JSON-shaped,

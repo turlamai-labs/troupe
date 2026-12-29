@@ -274,6 +274,10 @@
    (agents-archive [id GString])
    (agent-result (call-operation troupe-operations "agents.archive" (hash "id" id)))]
 
+  [(POST "api/agents/delete" #:returns GValue)
+   (agents-delete [id GString])
+   (agent-result (call-operation troupe-operations "agents.delete" (hash "id" id)))]
+
   [(POST "api/app/set-appearance" #:returns GValue)
    (app-set-appearance [mode GString "system"])
    (apply-shell-appearance mode)]
@@ -334,15 +338,18 @@
    (hasheq 'ok #t 'answered (and (chat-answer! conversation optionId) #t))]
 
   ;; Every stored conversation for the sidebar, newest first. Each one
-  ;; carries the agent that owns it: the agent whose engine answered.
+  ;; carries the agent that owns it: the agent that answered its first
+  ;; message, else the first agent on the engine that did (conversations
+  ;; kept before agents were recorded).
   [(POST "api/conversations" #:returns GValue)
    (conversations)
    (hasheq 'ok #t
            'conversations (for/list ([e (in-list (history-entries))])
                             (define s (history-summary (car e)))
-                            (define owner (for/or ([m (in-list (troupe-agents))]
-                                                   #:when (equal? (hash-ref m 'engine) (hash-ref s 'engine)))
-                                            (hash-ref m 'id)))
+                            (define owner (or (hash-ref s 'agent #f)
+                                              (for/or ([m (in-list (troupe-agents))]
+                                                       #:when (equal? (hash-ref m 'engine) (hash-ref s 'engine)))
+                                                (hash-ref m 'id))))
                             (hash-set* s 'at (cdr e) 'agent (or owner "assistant"))))]
 
   ;; The events of one stored conversation, oldest first, as written.

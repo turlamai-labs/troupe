@@ -41,6 +41,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/agents/delete"
+    },
+    {
+      "method": "POST",
       "path": "/api/app/set-appearance"
     },
     {
@@ -409,6 +413,23 @@
             "type": {
               "kind": "scalar",
               "name": "Value"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "agentsDelete",
+        "parameters": [
+          {
+            "name": "id",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
             }
           }
         ],
