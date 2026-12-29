@@ -51,6 +51,11 @@
 (define (troupe-agents)
   (map string-keys->symbols (map agents:agent->app-value (agents:active-agents (agents-now)))))
 
+;; The archived ones, for the page's archived list: kept with their
+;; conversations, out of every working list.
+(define (troupe-archived-agents)
+  (map string-keys->symbols (map agents:agent->app-value (filter agents:agent-archived (agents-now)))))
+
 ;; The engine An agent thinks with; unknown ids fall back to the first agent.
 (define (agent-engine-id id)
   (define all (agents-now))
@@ -242,7 +247,7 @@
 
   [(POST "api/agents" #:returns GValue)
    (agents)
-   (hasheq 'ok #t 'agents (troupe-agents))]
+   (hasheq 'ok #t 'agents (troupe-agents) 'archived (troupe-archived-agents))]
 
   ;; What the engine page shows: whether each engine can start here and
   ;; the version it reports.
@@ -540,11 +545,13 @@
 ;; it now shows, or the error code and message.
 (define (agent-result result)
   (if (call-result-ok? result)
-      (hasheq 'ok #t 'agent (string-keys->symbols (call-result-value result)) 'agents (troupe-agents))
+      (hasheq 'ok #t 'agent (string-keys->symbols (call-result-value result)) 'agents (troupe-agents)
+              'archived (troupe-archived-agents))
       (hasheq 'ok #f
               'error (app-error-code (call-result-value result))
               'message (app-error-message (call-result-value result))
-              'agents (troupe-agents))))
+              'agents (troupe-agents)
+              'archived (troupe-archived-agents))))
 
 ;; The page posts {key: [...]}; GValue may hand the object over with
 ;; symbol or string keys, so both spellings are accepted. A bare list is

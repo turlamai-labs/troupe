@@ -210,6 +210,15 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 .side-convs { margin-bottom: 2px; }
 
+/* Archived agents under the roster on the agents page. */
+.archived-agents { margin-top: var(--space-4); padding-top: var(--space-2); border-top: 1px dashed var(--border); }
+.archived-agents .section-label { padding-left: 0; }
+.archived-row { display: flex; align-items: center; gap: var(--space-2); padding: 6px 0; }
+.archived-row .avatar { opacity: 0.6; }
+.archived-row .t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.archived-row .name { font-size: 14px; }
+.archived-row .l2 { font-size: 12px; color: var(--muted); }
+
 .recent .conv {
   display: flex;
   align-items: center;

@@ -67,9 +67,13 @@ function agentById(id) { return agents.filter(function (a) { return a.id === id;
 // stored on this computer replaces the fixtures above. The Core gives
 // engine ids; the page shows the engine's display name.
 var liveAgents = null;
+// Agents the owner archived: out of every list, kept with their
+// conversations until restored or deleted.
+var archivedAgents = [];
 function engineName(id) { var e = engines.filter(function (x) { return x.id === id; })[0]; return e ? e.name : id; }
-function applyLiveAgents(list) {
+function applyLiveAgents(list, archived) {
   liveAgents = list;
+  archivedAgents = archived || [];
   agents = list.map(function (m) {
     var old = agentById(m.id) || {};
     return { id: m.id, name: m.name, initial: S(m.name || '?').slice(0, 1), builtIn: !!old.builtIn, engine: engineName(m.engine), engineId: m.engine,
@@ -88,7 +92,7 @@ function applyLiveAgents(list) {
 }
 function refreshAgents(after) {
   fetch('/api/agents', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
-    applyLiveAgents(j.agents || []); if (after) after();
+    applyLiveAgents(j.agents || [], j.archived || []); if (after) after();
   }).catch(function () { if (after) after(); });
 }
 
@@ -959,6 +963,36 @@ function renderAgents() {
   if (!a.conns.length) cn.appendChild(h('span', null, L('没有连接', 'No connectors'))).style.color = 'var(--muted)';
   $('mMemory').textContent = a.memory;
   syncAgentDelete();
+  renderArchived();
+}
+// Archived agents under the roster: restore puts one back; delete is
+// offered only while nothing refers to it.
+function renderArchived() {
+  var box = $('archivedList'); box.textContent = '';
+  box.hidden = !archivedAgents.length;
+  if (!archivedAgents.length) return;
+  box.appendChild(h('div', 'section-label', L('已归档', 'Archived')));
+  archivedAgents.forEach(function (m) {
+    var row = h('div', 'archived-row');
+    row.appendChild(h('span', 'avatar', S(m.name || '?').slice(0, 1)));
+    var t = h('span', 't');
+    var l1 = h('span', 'l1'); l1.appendChild(h('span', 'name', S(m.name)));
+    t.appendChild(l1);
+    var hasConvs = convs.some(function (c) { return c.agent === m.id; });
+    t.appendChild(h('span', 'l2', hasConvs ? L('对话记录保留', 'Conversations kept') : L('没有对话', 'No conversations')));
+    row.appendChild(t);
+    var restore = h('button', 'quiet sm', L('恢复', 'Restore'));
+    restore.addEventListener('click', function () {
+      agentAction('/api/agents/update', { id: m.id, archived: false }, L('已恢复 ' + S(m.name), 'Restored ' + S(m.name)), false);
+    });
+    row.appendChild(restore);
+    if (!hasConvs && m.id !== 'assistant') {
+      var del = h('button', 'quiet sm', L('删除', 'Delete')); del.style.color = 'var(--danger, #b42318)';
+      del.addEventListener('click', function () { agentAction('/api/agents/delete', { id: m.id }, L('已删除 ' + S(m.name), 'Deleted ' + S(m.name)), false); });
+      row.appendChild(del);
+    }
+    box.appendChild(row);
+  });
 }
 function agentLabel(a) { return a.state === 'working' ? L('工作中', 'Working') : a.state === 'needs' ? L('等你回答', 'Needs you') : a.state === 'offline' ? L('引擎未登录', 'Not signed in') : L('空闲', 'Idle'); }
 $('mTalk').addEventListener('click', function () {
@@ -1007,7 +1041,7 @@ function agentAction(url, body, zh, en, keepEditing) {
     .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(j.message || (j.error && j.error.message) || j.error || 'HTTP ' + r.status); return j; }); })
     .then(function (j) {
       if (!j.ok) throw new Error(j.message || j.error || 'failed');
-      applyLiveAgents(j.agents || []);
+      applyLiveAgents(j.agents || [], j.archived || []);
       openEdit(false); refreshAgents();
       if (zh) setStatus(L(zh, en));
       if (keepEditing) { renderAgents(); openEdit(true); }

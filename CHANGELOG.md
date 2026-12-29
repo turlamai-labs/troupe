@@ -14,7 +14,8 @@ root `VERSION` file and `troupe/core/version.rkt` always hold the same value.
 - **Agents**: a fresh installation starts with the assistant alone.
   An agent without conversations can be deleted for good, memory and
   skills included (`agents.delete`); one with conversations is
-  archived, as before. A conversation remembers the agent that
+  archived, as before, and listed under "Archived" on the agents page with
+  a restore button. A conversation remembers the agent that
   answered it, so agents on the same engine no longer share a list.
 
 - **Accounts**: an installation has an owner (admin) and the members the
