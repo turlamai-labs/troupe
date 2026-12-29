@@ -70,13 +70,15 @@ flowchart TB
 
 适配层讲 ACP（Agent Client Protocol：JSON-RPC 2.0，一行一条消息，走引擎的标准输入输出）。一个客户端（`troupe/engines/acp.rkt`）服务所有会讲 ACP 的引擎，一个引擎于是只是一条启动命令：
 
-| 引擎 | 启动命令（`troupe/engines/registry.rkt`） | 状态（2026-12-25） |
+| 引擎 | 启动命令（`troupe/engines/registry.rkt`） | 状态（2026-12-29） |
 | --- | --- | --- |
-| Doubao CLI | `doubao acp serve --permission-mode bypass_permissions` | 本机实测：握手、建会话、流式回复、`end_turn`、调用 Troupe 的 MCP 工具（委托并拿到回复）全部通过。`session/new` 必须带 `mcpServers` 数组（空数组也要带），客户端已处理 |
+| Claude Code | `claude-agent-acp`（全局装的 `@agentclientprotocol/claude-agent-acp`；没装时 `npx -y` 拉起），并以 `CLAUDE_CODE_EXECUTABLE` 指向本机的 `claude` | 本机实测，走 Magpie 网关接 GLM：握手、建会话、流式回复、`end_turn`、工具调用（事件进历史）、会话级 `mcpServers` 调到 Troupe 自己的 MCP 服务器、`session/cancel` 回 `cancelled` 全部通过（`scripts/engine-check.rkt claude-code`）。权限请求按引擎自己的设置来：本机 Claude Code 处于 auto 模式，没有向客户端发 `session/request_permission`；发来时走和 Doubao 一样的确认卡 |
 | ZCode | `zcode -p <提示> --json --cwd <目录> --mode <模式> --no-color`（headless，非 ACP） | 本机实测一轮对话通过 |
+| Doubao CLI | `doubao acp serve --permission-mode bypass_permissions` | 本机实测：握手、建会话、流式回复、`end_turn`、调用 Troupe 的 MCP 工具（委托并拿到回复）全部通过。`session/new` 必须带 `mcpServers` 数组（空数组也要带），客户端已处理。不是标准 agent：给会话级 MCP 服务器空环境、`session/new` 校验自己的格式，所以不再作默认引擎 |
 | Antigravity CLI | `agy acp` | 只做安装检测，未驱动 |
-| Claude Code | `npx @agentclientprotocol/claude-agent-acp` | 只做安装检测，未驱动 |
-| Codex | `npx @agentclientprotocol/codex-acp` | 只做安装检测，未驱动 |
+| Codex | `codex-acp`（没装时 `npx -y @agentclientprotocol/codex-acp`） | 只做安装检测，未驱动 |
+
+Claude Code 没有自己的 ACP，用的是 ACP 项目的适配器 `claude-agent-acp`（基于 Claude Agent SDK）。适配器默认用 SDK 自带的 Claude Code 副本；Troupe 启动时设置 `CLAUDE_CODE_EXECUTABLE` 指向本机的 `claude`（Windows 上 npm 生成的 `claude.cmd` 也行），所以智能体用的就是终端里那个版本和同一份 `~/.claude/settings.json`——模型、权限、以及通过 `ANTHROPIC_BASE_URL` 接的本地网关（如 Magpie，后面可接任意模型）都照用户的配置走，Troupe 不管模型。引擎页按 `claude --version` 判断是否已安装，适配器缺了不算未安装（`npx` 会拉）。
 
 客户端不提供文件和终端方法（`fs/*`、`terminal/*`）：引擎在自己的权限设置下自己读写文件、运行命令。引擎发来 `session/request_permission` 时，Troupe 把它变成对话里的确认卡，用户的选择原样回给引擎。引擎的一轮对话（`session/prompt`）进行中，文字和工具调用通过 `session/update` 通知到达，Troupe 边收边显示。
 

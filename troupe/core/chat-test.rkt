@@ -38,7 +38,8 @@
   (check-equal? (hash-ref (chat-turn! "doubao" "c1" "again" (lambda (piece) (set! chunks (append chunks (list piece))))) 'stopReason)
                 "end_turn")
 
-  ;; Listed engines whose launch command is not verified yet.
+  ;; An engine the launcher cannot start here is refused before any
+  ;; process starts.
   (check-exn #rx"还不能运行" (lambda () (chat-turn! "claude-code" "c1" "ping" void)))
   (check-exn #rx"还不能运行" (lambda () (chat-turn! "no-such-engine" "c1" "ping" void)))
 

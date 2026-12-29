@@ -29,9 +29,17 @@
     (kill-thread reader)
     v))
 
+;; Whether a command's program resolves on this machine.
+(define (resolves? cmd)
+  (and cmd (find-executable-path (car cmd)) #t))
+
 (define (engine->status e)
   (define cmd (engine-command e))
-  (define installed (and cmd (and (find-executable-path (car cmd)) #t)))
+  ;; An engine is installed when its own program resolves: the one the
+  ;; version command runs. An adapter the launch command goes through
+  ;; (claude-agent-acp for Claude Code) is fetched by npx when missing,
+  ;; so its absence does not make the engine "not installed".
+  (define installed (or (resolves? (engine-version-command e)) (resolves? cmd)))
   (hasheq 'id (engine-id e)
           'name (engine-name e)
           'protocol (engine-protocol e)

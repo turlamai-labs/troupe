@@ -13,7 +13,28 @@
          "agents.rkt"
          "apps.rkt"
          "ops.rkt"
+         "chat.rkt"
+         "connectors.rkt"
+         "schedules.rkt"
+         "settings.rkt"
+         (only-in "delivery.rkt" delivery-file)
          (only-in "version.rkt" app-version))
+
+;; The operations read and write the owner's data directory by default.
+;; The test runs on the fresh-install roster and temporary files, so it
+;; neither depends on nor changes what is installed on this machine.
+(define scratch (make-temporary-file "troupe-ops-test-~a" 'directory))
+(define (scratch-file name) (build-path scratch name))
+(roster-reset!)
+(parameterize ([current-agents-file (scratch-file "agents.json")]
+               [current-apps-file (scratch-file "apps.json")]
+               [delivery-file (scratch-file "delivery.json")]
+               [current-schedules-file (scratch-file "schedules.json")]
+               [current-settings-file (scratch-file "settings.json")]
+               [current-connectors-file (scratch-file "connectors.json")]
+               [current-history-dir scratch]
+               [current-workspace scratch]
+               [current-troupe-mcp #f])
 
 (define (ok-value name [input (hash)])
   (define result (call-operation troupe-operations name input))
@@ -157,4 +178,4 @@
     (check-true (positive? (hash-ref (ok-value "apps.get" (hash "id" (hash-ref site "id"))) "pinned")))
     (check-equal? (hash-ref (ok-value "apps.pin" (hash "id" (hash-ref site "id") "pinned" #f)) "pinned") (void))
     (check-equal? (hash-ref (ok-value "apps.archive" (hash "id" (hash-ref site "id") "archived" #f)) "archived") #f)
-    (check-equal? (length (ok-value "apps.list")) 2))))
+    (check-equal? (length (ok-value "apps.list")) 2)))))

@@ -41,7 +41,7 @@ function setStatusAction(text, label, action) {
 
 // ---- fixtures ----------------------------------------------------------------
 var agents = [
-  { id: 'assistant', name: { zh: '助理', en: 'Assistant' }, initial: '助', builtIn: true, engine: 'Doubao CLI', model: 'Doubao', state: 'needs',
+  { id: 'assistant', name: { zh: '助理', en: 'Assistant' }, initial: '助', builtIn: true, engine: 'Claude Code', model: 'default', state: 'needs',
     description: { zh: '运营：日程、日报、发布', en: 'Operations: schedules, digests, releases' },
     instructions: { zh: '你负责日常运转：每个工作日早上整理前一天的进展；发布前检查测试结果，切换流量前必须等用户确认。文件统一放在 notes/ 目录。', en: 'You keep things running: every weekday morning compile the previous day\'s progress; before a release check the test results and always wait for the user to confirm before switching traffic. Files go under notes/.' },
     
@@ -847,6 +847,13 @@ $('mTalk').addEventListener('click', function () {
 // Each change is one operation on the Core side (agents.update); the
 // page never sends the whole roster. The edit form only exists inside
 // the shell.
+// The engine a new member gets, and the one the edit form falls back
+// to: the first engine installed on this computer, else the first one
+// listed. Claude Code is listed first.
+function defaultEngine() {
+  var installed = engines.filter(function (e) { return liveEngines && liveEngines[e.id] && liveEngines[e.id].installed; });
+  return (installed[0] || engines[0]).id;
+}
 var editing = false;
 function openEdit(open) {
   if (open && !live) { setStatus(L('智能体设置只在应用里可改', 'Agent settings are editable in the app')); return; }
@@ -856,7 +863,7 @@ function openEdit(open) {
   engines.forEach(function (e) { var o = document.createElement('option'); o.value = e.id; o.textContent = e.name; sel.appendChild(o); });
   $('eName').value = S(a.name); $('eRole').value = S(a.description); $('eInstructions').value = S(a.instructions);
   $('eModel').value = a.model === '—' ? '' : a.model;
-  sel.value = a.engineId || engines.map(function (e) { return e.id; }).filter(function (id) { return engineName(id) === a.engine; })[0] || 'doubao';
+  sel.value = a.engineId || engines.map(function (e) { return e.id; }).filter(function (id) { return engineName(id) === a.engine; })[0] || defaultEngine();
 }
 $('mEdit').addEventListener('click', function () { openEdit(!editing); });
 $('eCancel').addEventListener('click', function () { openEdit(false); });
@@ -887,7 +894,7 @@ $('addMember').addEventListener('click', function () {
   if (!live) { setStatus(L('新建智能体：原型里不创建', 'New Agent: not created in the prototype')); return; }
   var name = L('新智能体', 'New agent');
   fetch('/api/agents/create', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ fields: { name: name, engine: 'doubao', model: 'default' } }) })
+    body: JSON.stringify({ fields: { name: name, engine: defaultEngine(), model: 'default' } }) })
     .then(function (r) { return r.json(); })
     .then(function (j) {
       if (!j.ok) throw new Error(j.message || 'failed');
@@ -1398,11 +1405,11 @@ document.addEventListener('click', function () { if (appHistoryOpen) { appHistor
 // ---- settings ---------------------------------------------------------------------------
 var settingsTab = 'engines';
 var engines = [
-  { id: 'claude-code', name: 'Claude Code', model: 'Claude', on: false, path: 'claude 未安装' },
+  { id: 'claude-code', name: 'Claude Code', model: 'Claude', on: true, path: 'acp' },
   { id: 'codex', name: 'Codex', model: 'GPT', on: false, path: 'codex 未安装' },
   { id: 'antigravity', name: 'Antigravity CLI', model: 'Gemini', on: false, path: 'agy 未安装' },
   { id: 'zcode', name: 'ZCode', model: 'GLM', on: false, path: 'ZCode 未安装' },
-  { id: 'doubao', name: 'Doubao CLI', model: 'Doubao', on: true, path: 'acp' }
+  { id: 'doubao', name: 'Doubao CLI', model: 'Doubao', on: false, path: 'doubao 未安装' }
 ];
 // Inside the shell the page shows what the Core found on this computer
 // (POST /api/engines); the fixtures above only serve the file:// preview.

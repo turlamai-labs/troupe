@@ -15,6 +15,7 @@
          racket/string
          racket/tcp
          (only-in "history.rkt" current-history-dir)
+         (only-in "agents.rkt" current-agents-file)
          (only-in "apps.rkt" current-apps-file apps-reset! application-id)
          "net.rkt"
          "ops.rkt"
@@ -22,6 +23,10 @@
          "app-server.rkt")
 
 (define root (make-temporary-file "troupe-appsrv-~a" 'directory))
+;; The operations read the owner's roster by default; the test starts
+;; from the fresh-install roster and any change goes to a file of its own.
+(roster-reset!)
+(current-agents-file (build-path root "agents.json"))
 (define site (build-path root "c1" "site"))
 (make-directory* (build-path site "sub"))
 

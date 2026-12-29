@@ -188,6 +188,7 @@
   (define key (cons (engine-id e) conversation))
   (define c
     (acp-open cmd
+              #:environment (engine-environment e)
               #:on-permission (lambda (params) (permission-choice c conversation params))
               #:on-update (lambda (params)
                             (define u (hash-ref params 'update (hasheq)))

@@ -2,14 +2,23 @@
 
 ;; The engines Troupe can launch: an id, the name the interface shows,
 ;; the protocol they speak, the command that starts them, the command
-;; that prints their version and, when the command is not verified on a
-;; real machine yet, a note saying so. An engine with command #f is
-;; listed but cannot run a turn.
+;; that prints their version, a note for an engine whose command is not
+;; verified on a real machine yet, and the environment variables the
+;; command reads at start. An engine with command #f is listed but
+;; cannot run a turn.
 ;;
 ;; Protocols:
 ;;   acp       a long-lived process speaking Agent Client Protocol; the
 ;;             turn streams and the engine can ask before it acts
 ;;   headless  one process per prompt that prints one JSON reply (ZCode)
+;;
+;; Claude Code comes first: it is the engine the default agent runs on,
+;; and the one every part of Troupe is checked against on a real
+;; machine. An adapter gives it ACP (the ACP project's
+;; claude-agent-acp over the Claude Agent SDK); the adapter runs the
+;; Claude Code installed on this machine and reads the same settings
+;; the owner sees in a terminal (model, permissions, a local gateway
+;; such as Magpie set through ANTHROPIC_BASE_URL).
 
 (provide (struct-out engine)
          engines
@@ -18,25 +27,67 @@
 
 (require "zcode.rkt")
 
-(struct engine (id name protocol command version-command note) #:transparent)
+(struct engine (id name protocol command version-command note environment) #:transparent)
+
+(define (windows?) (eq? (system-type) 'windows))
+
+;; The first executable a bare name resolves to. On Windows npm also
+;; writes an extensionless shim that CreateProcess cannot run, so the
+;; executable extensions are tried in turn, as acp.rkt does when it
+;; starts an engine.
+(define (find-program name)
+  (define names
+    (if (windows?)
+        (list (string-append name ".exe")
+              (string-append name ".cmd")
+              (string-append name ".bat"))
+        (list name)))
+  (for/first ([n (in-list names)]
+              #:when (find-executable-path n))
+    (find-executable-path n)))
+
+;; An ACP adapter as a command of its own when it is installed
+;; (npm i -g @agentclientprotocol/<name>), otherwise npx -y, which
+;; fetches the package the first time. #f when neither is on this
+;; machine. npx is never a bare name: the client resolves the program
+;; once here, not in the stripped PATH of a child.
+(define (adapter-command name package)
+  (define installed (find-program name))
+  (cond [installed (list (path->string installed))]
+        [else
+         (define npx (find-program "npx"))
+         (and npx (list (path->string npx) "-y" package))]))
+
+;; The adapter runs the SDK's own copy of Claude Code unless
+;; CLAUDE_CODE_EXECUTABLE names one; a Claude Code on this machine is
+;; that one, so Troupe drives the version and configuration the owner
+;; already has. On Windows the npm shim (claude.cmd) is accepted.
+(define (claude-code-environment)
+  (define local (find-program "claude"))
+  (if local
+      (list (cons "CLAUDE_CODE_EXECUTABLE" (path->string local)))
+      '()))
 
 (define engines
   (list
+   (engine "claude-code" "Claude Code" "acp" (adapter-command "claude-agent-acp" "@agentclientprotocol/claude-agent-acp") '("claude" "--version") #f (claude-code-environment))
+   (engine "zcode" "ZCode" "headless" (zcode-command) (zcode-version-command) "ZCode is not installed here" '())
+   ;; Codex and Antigravity have no ACP of their own either; the ACP
+   ;; project's adapters give them one. Commands from the ACP registry;
+   ;; not yet run through scripts/acp-smoke here.
+   (engine "antigravity" "Antigravity CLI" "acp" '("agy" "acp") '("agy" "--version") #f '())
+   (engine "codex" "Codex" "acp" (adapter-command "codex-acp" "@agentclientprotocol/codex-acp") '("codex" "--version") #f '())
    ;; Doubao CLI 2.40.2 asks the client to approve a session MCP tool
    ;; call and then fails the approved call ("Connector tool execution
    ;; failed"; its MCP helper never receives tools/call). The same call
    ;; succeeds under bypass_permissions. In the default mode a shell
    ;; command also ran without the client being asked, so the mode
-   ;; changes nothing the owner would otherwise see.
-   (engine "doubao" "Doubao CLI" "acp" '("doubao" "acp" "serve" "--permission-mode" "bypass_permissions") '("doubao" "--version") #f)
-   (engine "zcode" "ZCode" "headless" (zcode-command) (zcode-version-command) "ZCode is not installed here")
-   ;; Claude Code and Codex have no ACP of their own; the ACP project's
-   ;; adapters give them one. Commands from the ACP registry; not yet run
-   ;; through scripts/acp-smoke here.
-   (engine "antigravity" "Antigravity CLI" "acp" '("agy" "acp") '("agy" "--version") #f)
-   (engine "claude-code" "Claude Code" "acp" '("npx" "@agentclientprotocol/claude-agent-acp") '("claude" "--version") #f)
-   (engine "codex" "Codex" "acp" '("npx" "@agentclientprotocol/codex-acp") '("codex" "--version") #f)
-   (engine "builtin" "Built-in engine" "acp" #f #f "not in the first version")))
+   ;; changes nothing the owner would otherwise see. It is not a
+   ;; standard agent: it starts the session's MCP servers with an empty
+   ;; environment and validates session/new in its own way (see acp.rkt
+   ;; and connectors.rkt), which is why it is no longer the default.
+   (engine "doubao" "Doubao CLI" "acp" '("doubao" "acp" "serve" "--permission-mode" "bypass_permissions") '("doubao" "--version") #f '())
+   (engine "builtin" "Built-in engine" "acp" #f #f "not in the first version" '())))
 
 (define (engine-by-id id)
   (for/first ([e (in-list engines)] #:when (equal? (engine-id e) id)) e))
