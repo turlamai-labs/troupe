@@ -175,9 +175,11 @@ What works today, end to end with Claude Code, Codex, Doubao CLI and ZCode:
   Settings page claims the installation and invites members). See
   `docs/ARCHITECTURE.md`.
 
-**Not yet:** a self-hosted server with HTTPS, and a native phone app. The
-phone reaches the app today over the LAN entry (`troupe-server --lan`).
-Those pages say so instead of showing empty controls.
+**Not yet:** the desktop app connecting to a remote server, push of
+events, licensing, and a native phone app. The phone reaches a server
+today over HTTPS behind a reverse proxy (`troupe-server --public`), or
+over the LAN entry (`troupe-server --lan`). Those pages say so instead
+of showing empty controls.
 
 ## Quick start
 
@@ -193,12 +195,15 @@ raco pkg install --auto git+https://github.com/turlamai-labs/glaze.git \
 racket main.rkt                 # the desktop app
 racket server.rkt              # or: the browser entry (prints a token URL; loopback only)
 racket server.rkt --lan         # ...also on the LAN for a phone: prints lan: http://<address>:8088/?glaze-token=…
+racket server.rkt --public      # server deployment: loopback port for a reverse proxy (Caddy/nginx does HTTPS)
 racket app/cli.rkt status       # the same Core from the terminal
 ```
 
 `--lan` is for a trusted network (home Wi-Fi): no HTTPS, and the token
-crosses the LAN once in the clear. Away from home, forward the port over
-a VPN or SSH tunnel and open the loopback address instead.
+crosses the LAN once in the clear. For reach from anywhere, run the
+server on a machine with a public address and put a reverse proxy in
+front of it (`reverse_proxy 127.0.0.1:8088`); the printed token URL
+claims the installation, and members sign in after that.
 
 1. On the **Engines** page, see which engines are installed and signed in.
 2. Create an agent: a name, an engine and one line on what it is for.

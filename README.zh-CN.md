@@ -105,7 +105,7 @@ flowchart TB
 - 日程只在应用开着的时候运行。
 - **账号**：一台安装有主人（管理员）和主人邀请的成员，每个账号的数据放在安装根目录下自己的目录里。桌面应用和 `troupe-cli` 就是主人，不用登录；浏览器用名字和密码登录（设置页认领安装、邀请成员）。见 `docs/ARCHITECTURE.md`。
 
-**还没有：** 带 HTTPS 的自托管服务，以及手机原生应用。手机今天走局域网入口（`troupe-server --lan`）。这些页面直接说明这一点，而不是摆一排空控件。
+**还没有：** 桌面应用连接远程服务器、事件推送、许可证，以及手机原生应用。手机今天经反向代理登录服务器（`troupe-server --public`，HTTPS 由 Caddy/nginx 负责），或走局域网入口（`troupe-server --lan`）。这些页面直接说明这一点，而不是摆一排空控件。
 
 ## 快速开始
 
@@ -119,10 +119,11 @@ raco pkg install --auto git+https://github.com/turlamai-labs/glaze.git \
 racket main.rkt                 # 桌面应用
 racket server.rkt              # 或者：浏览器入口（打印带令牌的地址，只在本机回环可达）
 racket server.rkt --lan         # 再开一个局域网入口给手机用：打印 lan: http://<本机地址>:8088/?glaze-token=…
+racket server.rkt --public      # 服务器部署：回环端口交给反向代理（Caddy/nginx 负责 HTTPS）
 racket app/cli.rkt status       # 同一份 Core，从终端调用
 ```
 
-`--lan` 面向可信网络（家里的 Wi-Fi）：没有 HTTPS，令牌在局域网里明文传一次。出门在外时用 VPN 或 SSH 隧道把端口转发回本机，打开回环地址即可。
+`--lan` 面向可信网络（家里的 Wi-Fi）：没有 HTTPS，令牌在局域网里明文传一次。要出门在外也能用，把服务跑在有公网地址的机器上，前面放一个反向代理（`reverse_proxy 127.0.0.1:8088`）；启动时打印的带令牌地址用来认领安装，之后成员用自己的账号登录。
 
 1. 在**引擎**页看哪些引擎已安装、已登录。
 2. 新建一个智能体：名字、引擎，加一句它是做什么的。

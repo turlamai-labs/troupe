@@ -5,6 +5,12 @@ root `VERSION` file and `troupe/core/version.rkt` always hold the same value.
 
 ## [Unreleased]
 
+- **Server entry**: `racket server.rkt --public` listens on loopback
+  for a reverse proxy (Caddy, nginx) that terminates TLS and forwards
+  `X-Forwarded-Proto`; sign-in cookies then carry `Secure`. The token
+  URL printed at start claims the installation; members sign in after
+  that. `docs/ARCHITECTURE.md` and `docs/deployment.svg` describe the
+  three deployment modes (desktop, server, hosted).
 - **Sidebar**: agents and conversations are two flat lists instead of
   conversations folded under each agent. A conversation shows the
   avatar of the agent it belongs to and says when it waits for the
