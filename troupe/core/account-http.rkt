@@ -79,16 +79,29 @@
                  extra-headers
                  (list (string->bytes/utf-8 (jsexpr->string data)))))
 
+;; Behind a reverse proxy that terminates TLS, the request says so with
+;; X-Forwarded-Proto; the loopback server is reachable only through that
+;; proxy (or not at all from outside), so the header is trusted and the
+;; cookie gets Secure. The desktop shell and the LAN proxy never send it.
+(define (cookie-secure?)
+  (define req (current-http-request))
+  (define v (and req (header-text req 'x-forwarded-proto)))
+  (define proto (cond [(not v) ""] [(regexp-match? #rx"," v) (car (string-split v ","))] [else v]))
+  (string=? (string-trim proto) "https"))
+
+(define (cookie-flags)
+  (if (cookie-secure?) "; Secure" ""))
+
 (define (session-cookie token)
   (header #"Set-Cookie"
           (string->bytes/utf-8
-           (format "~a=~a; Path=/; HttpOnly; SameSite=Strict; Max-Age=~a"
-                   session-cookie-name token session-lifetime))))
+           (format "~a=~a; Path=/; HttpOnly; SameSite=Strict~a; Max-Age=~a"
+                   session-cookie-name token (cookie-flags) session-lifetime))))
 
 (define (clear-cookie)
   (header #"Set-Cookie"
           (string->bytes/utf-8
-           (format "~a=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" session-cookie-name))))
+           (format "~a=; Path=/; HttpOnly; SameSite=Strict~a; Max-Age=0" session-cookie-name (cookie-flags)))))
 
 (define (account->value a)
   (hasheq 'id (hash-ref a 'id) 'name (hash-ref a 'name) 'role (hash-ref a 'role "member")

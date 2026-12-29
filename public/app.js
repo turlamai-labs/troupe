@@ -78,7 +78,7 @@ function applyLiveAgents(list, archived) {
     var old = agentById(m.id) || {};
     return { id: m.id, name: m.name, initial: S(m.name || '?').slice(0, 1), builtIn: !!old.builtIn, engine: engineName(m.engine), engineId: m.engine,
       model: m.model || '—', state: m.state || 'idle', description: m.description || '', instructions: m.instructions || '',
-      capabilities: [], skills: [], conns: old.conns || [], memory: old.memory || '' };
+      capabilities: [], skills: [], conns: old.conns || [], memory: m.memory || old.memory || '' };
   });
   if (!agentById(selectedAgent)) selectedAgent = agents.length ? agents[0].id : '';
   // A conversation opened before the roster arrived (the landing one) or

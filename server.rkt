@@ -11,6 +11,11 @@
 ;; say "local, same origin" rewritten, so the loopback server's checks
 ;; hold and the one-time token stays the only way in.
 
+;; `racket server.rkt --public [port]` is the server deployment: a
+;; second listener on 127.0.0.1 (port+1) that a reverse proxy on the same
+;; machine forwards to. The proxy keeps X-Forwarded-Proto, so session
+;; cookies get Secure when the outside spoke HTTPS.
+
 (require glaze/server
          racket/udp
          racket/format
@@ -22,7 +27,7 @@
 
 (define-runtime-path public "public")
 
-(provide troupe-serve! start-lan-proxy! lan-address)
+(provide troupe-serve! start-lan-proxy! start-public-proxy! lan-address)
 
 ;; The page directory: next to the program (portable and installer
 ;; layouts), or Contents/Resources/public when the program sits inside a
@@ -124,9 +129,12 @@
   (with-handlers ([exn:fail? void]) (close-input-port in))
   (with-handlers ([exn:fail? void]) (close-output-port out)))
 
-;; Listens on every interface; answers a procedure that stops it.
-(define (start-lan-proxy! lan-port target-port)
-  (define listener (tcp-listen lan-port 16 #t "0.0.0.0"))
+;; Listens on the given address; answers a procedure that stops it. The
+;; LAN entry binds every interface; the public entry binds loopback only,
+;; because a reverse proxy on the same machine (Caddy, nginx) is the one
+;; that faces the Internet and terminates TLS.
+(define (start-proxy! proxy-port target-port [bind "0.0.0.0"])
+  (define listener (tcp-listen proxy-port 16 #t bind))
   (thread
    (lambda ()
      (let loop ()
@@ -137,22 +145,36 @@
          (loop)))))
   (lambda () (with-handlers ([exn:fail? void]) (tcp-close listener))))
 
+(define (start-lan-proxy! lan-port target-port) (start-proxy! lan-port target-port "0.0.0.0"))
+(define (start-public-proxy! proxy-port target-port) (start-proxy! proxy-port target-port "127.0.0.1"))
+
 (module+ main
   (define args (vector->list (current-command-line-arguments)))
   (define lan? (member "--lan" args))
+  (define public? (member "--public" args))
   (define numbers (filter values (map (lambda (a) (string->number a)) args)))
   (define port
     (cond [(null? numbers) 8087]
           [(exact-positive-integer? (car numbers)) (car numbers)]
-          [else (eprintf "usage: racket server.rkt [--lan] [port]\n") (exit 2)]))
+          [else (eprintf "usage: racket server.rkt [--lan | --public] [port]\n") (exit 2)]))
   (define-values (url shutdown) (troupe-serve! #:port port))
   (start-delivery-worker!)
   (displayln url)
-  (when lan?
-    (define stop (start-lan-proxy! (add1 port) port))
-    (define token (car (regexp-match #rx"glaze-token=.*" url)))
-    (displayln (format "lan: http://~a:~a/?~a" (or (lan-address) "<this machine>") (add1 port) token))
-    (void stop))
+  (cond
+    [lan?
+     (define stop (start-lan-proxy! (add1 port) port))
+     (define token (car (regexp-match #rx"glaze-token=.*" url)))
+     (displayln (format "lan: http://~a:~a/?~a" (or (lan-address) "<this machine>") (add1 port) token))
+     (void stop)]
+    [public?
+     ;; The public entry: the reverse proxy forwards to this loopback
+     ;; port and sets X-Forwarded-Proto; the first person to open the
+     ;; printed URL with its token signs in from outside and claims the
+     ;; installation, so only the operator who started the process can.
+     (define stop (start-public-proxy! (add1 port) port))
+     (define token (car (regexp-match #rx"glaze-token=.*" url)))
+     (displayln (format "public: proxy to http://127.0.0.1:~a/ ; claim with https://<your domain>/?~a" (add1 port) token))
+     (void stop)])
   (flush-output)
   (define never (make-semaphore 0))
   (with-handlers ([exn:break? (lambda (_) (shutdown))])

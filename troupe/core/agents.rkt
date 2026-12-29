@@ -38,7 +38,8 @@
 (require json
          racket/file
          racket/path
-         racket/string)
+         racket/string
+         "memory.rkt")
 
 (struct agent (id name engine model state description instructions [archived #:mutable])
   #:transparent
@@ -86,6 +87,7 @@
         "state" (symbol->string (agent-state m))
         "description" (agent-description m)
         "instructions" (agent-instructions m)
+        "memory" (path->string (agent-memory-dir (agent-id m)))
         "archived" (agent-archived m)))
 
 ;; What is kept on disk: the parts the owner can change. State is live,
