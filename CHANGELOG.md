@@ -26,7 +26,9 @@ fresh-install assistant runs on. Codex is driven the same way.
   starts in the middle of a conversation (after a rewind, a fork or a
   restart) is told the record instead of answering without context.
   The conversation the window opens on belongs to the first agent of
-  the roster, so the first message reaches a member that exists.
+  the roster, so the first message reaches a member that exists. A
+  message to the delivery inbox that is not a delivery (a question, a
+  remark) is answered as an ordinary turn instead of failing.
 - **A phone on the LAN**: `racket server.rkt --lan` also listens on every
   interface (port + 1) and prints an address with the one-time token; a
   small proxy forwards to the loopback server with the origin headers

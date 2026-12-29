@@ -291,13 +291,23 @@
    (event-stream-response
     (lambda (send)
       (with-handlers ([exn:fail? (lambda (e) (send 'error (hasheq 'message (exn-message e))))])
+        (define (plain)
+          (chat-turn! (agent-engine-id agent) conversation text
+                      (lambda (piece) (send 'chunk (hasheq 'text piece)))
+                      (lambda (question) (notify-owner! agent (hash-ref question 'title "")) (send 'question question))
+                      (lambda (tool) (send 'tool tool)) (agent-instructions agent) agent))
+        ;; A delivery member turns a message into a delivery draft. A message
+        ;; that is not a delivery (a question, a remark) is answered as an
+        ;; ordinary turn instead of failing.
+        (define (delivery)
+          (with-handlers ([exn:fail?
+                           (lambda (e)
+                             (if (regexp-match? #rx"缺少任务或验收标准" (exn-message e))
+                                 (plain)
+                                 (raise e)))])
+            (owner-delivery! conversation text send)))
         (define result
-          (if (delivery-member? agent)
-              (owner-delivery! conversation text send)
-              (chat-turn! (agent-engine-id agent) conversation text
-                                   (lambda (piece) (send 'chunk (hasheq 'text piece)))
-                                   (lambda (question) (notify-owner! agent (hash-ref question 'title "")) (send 'question question))
-                                   (lambda (tool) (send 'tool tool)) (agent-instructions agent) agent)))
+          (if (delivery-member? agent) (delivery) (plain)))
         (send 'done (hasheq 'stopReason (hash-ref result 'stopReason "end_turn"))))))]
 
   [(POST "api/chat/cancel" #:returns GValue)
