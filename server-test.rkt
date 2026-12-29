@@ -92,6 +92,25 @@
 (define flat (post "/api/agents/create" (hash 'name "平铺" 'engine "doubao")))
 (check-false (hash-ref flat 'ok #f))
 
+;; The LAN entry: a proxy on another port forwards to the loopback
+;; server with the headers that name the phone rewritten, so the page,
+;; the token gate and the cookie behave exactly as on loopback.
+(define lan-port (+ port 2))
+(define stop-lan (start-lan-proxy! lan-port port))
+(define (lan-get path [headers '()])
+  (define-values (in out) (tcp-connect "127.0.0.1" lan-port))
+  (fprintf out "GET ~a HTTP/1.1\r\nHost: 192.168.1.9:~a\r\nOrigin: http://192.168.1.9:~a\r\nSec-Fetch-Site: same-origin\r\nConnection: close\r\n~a\r\n"
+           path lan-port lan-port
+           (apply string-append (map (lambda (h) (format "~a: ~a\r\n" (car h) (cdr h))) headers)))
+  (close-output-port out)
+  (define text (port->string in))
+  (close-input-port in)
+  text)
+(check-true (string-prefix? (lan-get "/") "HTTP/1.1 200"))
+(check-true (string-prefix? (lan-get "/api/health") "HTTP/1.1 401"))
+(check-true (string-prefix? (lan-get "/api/health" (list (cons "Cookie" (string-append "glaze_token=" token)))) "HTTP/1.1 200"))
+(stop-lan)
+
 (delete-file agents-file)
 (shutdown)
 

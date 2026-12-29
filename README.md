@@ -180,8 +180,13 @@ raco pkg install --auto git+https://github.com/turlamai-labs/glaze.git \
   git+https://github.com/turlamai-labs/mcp-stdio.git crypto
 racket main.rkt                 # the desktop app
 racket server.rkt              # or: the browser entry (prints a token URL; loopback only)
+racket server.rkt --lan         # ...also on the LAN for a phone: prints lan: http://<address>:8088/?glaze-token=…
 racket app/cli.rkt status       # the same Core from the terminal
 ```
+
+`--lan` is for a trusted network (home Wi-Fi): no HTTPS, and the token
+crosses the LAN once in the clear. Away from home, forward the port over
+a VPN or SSH tunnel and open the loopback address instead.
 
 1. On the **Engines** page, see which engines are installed and signed in.
 2. Create an agent: a name, an engine and one line on what it is for.

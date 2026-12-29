@@ -23,6 +23,12 @@ fresh-install assistant runs on. Codex is driven the same way.
   is told what remains, so they need no engine support. A session that
   starts in the middle of a conversation (after a rewind, a fork or a
   restart) is told the record instead of answering without context.
+- **A phone on the LAN**: `racket server.rkt --lan` also listens on every
+  interface (port + 1) and prints an address with the one-time token; a
+  small proxy forwards to the loopback server with the origin headers
+  rewritten, so the token stays the only way in and streaming works.
+  Opened in a browser, the page asks for notification permission and
+  announces a question or a finished reply while it is not in front.
 
 - **Codex drives conversations** through the ACP project's `codex-acp`
   adapter, with the model and provider from Codex's own config (a local
