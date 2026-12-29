@@ -5,6 +5,15 @@ root `VERSION` file and `troupe/core/version.rkt` always hold the same value.
 
 ## [Unreleased]
 
+- **Accounts**: an installation has an owner (admin) and the members the
+  owner invites. Each account's data lives in its own directory under the
+  installation root (`accounts/<id>/`); the files an older version left
+  in the root move into the owner's directory on first start. A browser
+  signs in with a name and a password (30-day session cookie); the
+  desktop app and `troupe-cli` are the owner and never sign in. The
+  Settings page claims the installation, changes passwords and invites or
+  removes members. Passwords are stored as scrypt hashes.
+
 ## [0.2.4] — 2026-12-29
 
 Claude Code is the engine Troupe is driven with first, and the one the

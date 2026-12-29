@@ -11,18 +11,17 @@
          racket/string
          rackunit
          (only-in "troupe/core/version.rkt" app-version)
-         (only-in "troupe/core/agents.rkt" current-agents-file)
+         "troupe/core/accounts.rkt"
          "server.rkt")
 
 (define port 8791)
-;; The roster the agent operations below write lives in a temporary
-;; file, never in the owner's.
-(define agents-file (build-path (find-system-path 'temp-dir)
-                               (format "troupe-server-test-agents-~a" (current-process-milliseconds))))
-;; The agent operations below write a temporary file, never the
-;; owner's; the roster they start from is read, not changed.
+;; Everything the routes write lives under a temporary installation
+;; root, never in the owner's data directory.
+(define root (make-temporary-file "troupe-server-test~a" 'directory))
+
+;; The agent operations below write a roster there, never the owner's.
 (define-values (url shutdown)
-  (parameterize ([current-agents-file agents-file])
+  (parameterize ([troupe-root root])
     (troupe-serve! #:port port)))
 (define token (cadr (regexp-match #px"glaze-token=([a-z0-9]+)" url)))
 (define cookie (string-append "glaze_token=" token))
@@ -111,7 +110,7 @@
 (check-true (string-prefix? (lan-get "/api/health" (list (cons "Cookie" (string-append "glaze_token=" token)))) "HTTP/1.1 200"))
 (stop-lan)
 
-(delete-file agents-file)
+(delete-directory/files root)
 (shutdown)
 
 ;; Check the real authenticated chat route with isolated settings and a
@@ -119,8 +118,7 @@
 (require racket/file "troupe/core/delivery.rkt" "troupe/core/ops.rkt"
          "troupe/core/agents.rkt" "troupe/core/history.rkt" "troupe/core/chat.rkt")
 (define scratch (make-temporary-file "troupe-intake~a" 'directory))
-(parameterize ([delivery-file (build-path scratch "delivery.json")]
-               [current-history-dir scratch]
+(parameterize ([troupe-root scratch]
                [current-agents
                 (for/list ([id '("p" "d" "r")])
                   (agent id id "test" "chosen" 'idle "" "" #f))]
@@ -131,6 +129,8 @@
                            'criteria '("restart") 'decision "")))]
                [current-launcher (lambda (_) (list "stand-in"))]
                [current-delivery-command (lambda _ (error 'test "unexpected external operation"))])
+  (with-account default-account
+    (lambda ()
   (call-with-output-file (delivery-file)
     (lambda (out)
       (write-json (hasheq 'account "owner" 'repo "owner/demo" 'inbox "p" 'scope "contract"
@@ -149,5 +149,5 @@
   (stop)
   (check-true (string-prefix? response "HTTP/1.1 200"))
   (check-true (string-contains? response "draft-only"))
-  (check-equal? (length (history-load "chat-intake")) 2))
+  (check-equal? (length (history-load "chat-intake")) 2))))
 (delete-directory/files scratch)

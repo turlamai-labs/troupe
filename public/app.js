@@ -231,6 +231,7 @@ function show(view, opts) {
   syncLayout();
   if (view === 'chat') { renderChatHead(); renderThread(); }
   if (view === 'apps') renderApps();
+  if (view === 'settings') renderSettings();
 }
 function syncLayout() {
   // Phone: the sidebar is the root; opening something pushes it away.
@@ -243,7 +244,10 @@ function syncLayout() {
 document.querySelectorAll('.nav-item[data-view]').forEach(function (b) {
   b.addEventListener('click', function () {
     var v = b.getAttribute('data-view');
-    if (v === 'settings' && /^(engines|connectors|channels)$/.test(settingsTab)) settingsTab = 'notify';
+    // The sidebar's account button opens the settings on the account tab;
+    // a manage page's tab (engines, connectors, channels) stays only when
+    // it was chosen from its own button.
+    if (v === 'settings' && /^(engines|connectors|channels)$/.test(settingsTab)) settingsTab = 'account';
     if (v === 'chat') show('chat'); else { if (v === 'apps') current.app = null; current.open = true; show(v); }
   });
 });
@@ -1547,7 +1551,7 @@ function renderMcp(body) {
   var hd = h('div', 'section-head'); hd.appendChild(h('h2', null, L('MCP 服务器', 'MCP servers')));
   hd.appendChild(h('span', 'sub', L('所有引擎的新对话都会带上这些服务器。', 'Every new engine conversation gets these servers.'))); s.appendChild(hd);
   var card = h('div', 'card'); card.style.padding = '0 16px';
-  function row(label, desc, control) { var r = h('div', 'setting'); var t = h('span', 'txt'); t.appendChild(h('div', 'l', label)); if (desc) t.appendChild(h('div', 'd', desc)); r.appendChild(t); if (control) r.appendChild(control); return r; }
+  function row(label, desc, control) { var r = h('div', 'setting'); var t = h('span', 'txt'); t.appendChild(h('div', 'l', label)); if (desc) t.appendChild(h('div', null, desc)); r.appendChild(t); if (control) r.appendChild(control); return r; }
   (mcpServers || []).forEach(function (c, idx) {
     var desc = c.url ? c.url : [c.command].concat(c.args || []).join(' ');
     var b = h('button', 'sm', L('移除', 'Remove'));
@@ -1586,7 +1590,7 @@ function renderLark(body) {
   var st = liveLark || {};
   var s = section(L('飞书', 'Lark'), L('在飞书里给机器人发消息，智能体就在那里回答。私聊里第一个发消息的人成为主人；群里只有主人 @机器人 时才回答。', 'Write to the bot in Lark and an agent answers there. The first person to write privately becomes the owner; in a group only the owner, naming the bot, gets an answer.'));
   var card = h('div', 'card'); card.style.padding = '0 16px';
-  function row(label, desc, control) { var r = h('div', 'setting'); var t = h('span', 'txt'); t.appendChild(h('div', 'l', label)); if (desc) t.appendChild(h('div', 'd', desc)); r.appendChild(t); if (control) r.appendChild(control); return r; }
+  function row(label, desc, control) { var r = h('div', 'setting'); var t = h('span', 'txt'); t.appendChild(h('div', 'l', label)); if (desc) t.appendChild(h('div', null, desc)); r.appendChild(t); if (control) r.appendChild(control); return r; }
   function labelled(text, node) { var w = h('label', null, text); w.style.display = 'flex'; w.style.flexDirection = 'column'; w.style.gap = '4px'; w.style.fontSize = '12.5px'; w.appendChild(node); return w; }
   var states = { online: L('已连接', 'Connected'), connecting: L('连接中', 'Connecting'), error: L('连接失败', 'Failed'), off: L('未开启', 'Off') };
   var state = pill(st.state === 'online' ? 'idle' : 'offline', states[st.state] || st.state || states.off);
@@ -1612,7 +1616,7 @@ function renderLark(body) {
       .catch(function (e) { setStatus(L('保存失败：' + e.message, 'Could not save: ' + e.message)); });
   });
   var actions = h('div'); actions.style.display = 'flex'; actions.style.justifyContent = 'flex-end'; actions.appendChild(save); form.appendChild(actions);
-  form.appendChild(h('div', 'd', L('自建应用里：开启机器人，事件订阅选「长连接」，订阅 im.message.receive_v1，权限加 im:message（读、写）和 im:message.group_at_msg，然后发布版本。', 'In the custom app: enable the bot, choose the long connection for events, subscribe to im.message.receive_v1, grant im:message (read, write) and im:message.group_at_msg, then publish.')));
+  form.appendChild(h('div', null, L('自建应用里：开启机器人，事件订阅选「长连接」，订阅 im.message.receive_v1，权限加 im:message（读、写）和 im:message.group_at_msg，然后发布版本。', 'In the custom app: enable the bot, choose the long connection for events, subscribe to im.message.receive_v1, grant im:message (read, write) and im:message.group_at_msg, then publish.')));
   card.appendChild(form);
   if (st.owner) {
     var un = h('button', 'sm', L('解除', 'Unbind'));
@@ -1633,7 +1637,7 @@ function renderSettings() {
   $('settingsNav').querySelectorAll('.nav-item').forEach(function (b) { if (b.getAttribute('data-s') === settingsTab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   var body = $('settingsBody'); body.textContent = '';
   function section(title, sub) { var s = h('div', 'section'); s.style.marginBottom = '0'; var hd = h('div', 'section-head'); hd.appendChild(h('h2', null, title)); if (sub) hd.appendChild(h('span', 'sub', sub)); s.appendChild(hd); return s; }
-  function setting(label, desc, control) { var r = h('div', 'setting'); var t = h('span', 'txt'); t.appendChild(h('div', 'l', label)); if (desc) t.appendChild(h('div', 'd', desc)); r.appendChild(t); if (control) r.appendChild(control); return r; }
+  function setting(label, desc, control) { var r = h('div', 'setting'); var t = h('span', 'txt'); t.appendChild(h('div', 'l', label)); if (desc) t.appendChild(h('div', null, desc)); r.appendChild(t); if (control) r.appendChild(control); return r; }
   function toggle(on, onChange) { var l = h('label', 'switch'); var i = document.createElement('input'); i.type = 'checkbox'; i.checked = !!on; i.addEventListener('change', function () { onChange(i.checked); }); l.appendChild(i); return l; }
   if (settingsTab === 'engines') {
     var s = section(L('引擎', 'Engines'), L('智能体思考用的工具。登录一次，所有智能体共用；也可以直接用这台电脑上已经登录的命令行工具。', 'The tools agents think with. Sign in once and every agent shares it, or reuse a CLI that is already signed in on this computer.'));
@@ -1716,9 +1720,7 @@ function renderSettings() {
     body.appendChild(s7);
   } else {
     var s6 = section(L('账户', 'Account'));
-    var c6 = h('div', 'card'); c6.style.padding = '0 16px';
-    c6.appendChild(setting(L('管理员', 'Admin'), L('吉人 · ren.ji', '吉人 · ren.ji'), h('span', 'pill idle', L('本机', 'local'))));
-    if (!live) c6.appendChild(setting(L('邀请', 'Invite'), L('新账户只能由管理员邀请加入。', 'New accounts join by invitation only.'), h('button', 'sm', L('邀请', 'Invite'))));
+    var c6 = h('div', 'card'); c6.style.padding = '0 16px'; renderAccounts(c6);
     s6.appendChild(c6);
     var s7 = section(L('外观', 'Appearance'));
     var c7 = h('div', 'card'); c7.style.padding = '0 16px';
@@ -1766,6 +1768,163 @@ function renderSettings() {
 }
 $('settingsNav').querySelectorAll('.nav-item').forEach(function (b) { b.addEventListener('click', function () { settingsTab = b.getAttribute('data-s'); renderSettings(); }); });
 $('langToggle').addEventListener('click', function () { lang = lang === 'zh' ? 'en' : 'zh'; applyLang(); });
+
+// ---- accounts -------------------------------------------------------------------------
+// An installation has accounts: the owner who claimed it (admin) and the
+// members the owner invites. A browser signs in with a session cookie; the
+// desktop shell is the owner and never signs in. When a route answers
+// 401 account-required, the sign-in sheet comes up over the page.
+var me = null; // the signed-in account: { id, name, role }
+var rawFetch = window.fetch.bind(window);
+window.fetch = function (url, opts) {
+  return rawFetch(url, opts).then(function (r) {
+    if (r.status !== 401) return r;
+    return r.clone().json().catch(function () { return {}; }).then(function (j) { if (j && j.code === 'account-required') requireLogin(); return r; });
+  });
+};
+function accountError(j) {
+  var codes = {
+    'weak-password': ['密码至少 8 个字符', 'The password needs 8 characters at least'],
+    'bad-credentials': ['名字或密码不对', 'Wrong name or password'],
+    'already-claimed': ['这台安装已经有管理员了', 'This installation already has an owner'],
+    'forbidden': ['只有管理员能做这件事', 'Only the admin can do that'],
+    'protected': ['管理员账户不能移除', 'The admin account cannot be removed']
+  };
+  if (!j || !j.error) return '';
+  var c = codes[j.code];
+  return c ? L(c[0], c[1]) : j.error;
+}
+// One row of a settings card, outside renderSettings: label and note on the
+// left, the control on the right.
+function settingRow(label, desc, control) {
+  var r = h('div', 'setting'); var t = h('span', 'txt'); t.appendChild(h('div', 'l', label)); if (desc) t.appendChild(h('div', null, desc)); r.appendChild(t); if (control) r.appendChild(control); return r;
+}
+function passwordField(labelText, id) {
+  var f = h('div', 'field'); var lab = h('label', null, labelText); lab.setAttribute('for', id);
+  var i = document.createElement('input'); i.type = 'password'; i.id = id; i.style.minWidth = '200px'; i.autocomplete = 'new-password';
+  f.appendChild(lab); f.appendChild(i); return f;
+}
+function textField(labelText, id) {
+  var f = h('div', 'field'); var lab = h('label', null, labelText); lab.setAttribute('for', id);
+  var i = document.createElement('input'); i.type = 'text'; i.id = id; i.style.minWidth = '200px';
+  f.appendChild(lab); f.appendChild(i); return f;
+}
+// A form row inside a settings card: the fields on the left, the action on
+// the right, and a line for the server's reason when it refuses.
+function formRow(fields, label, note, action) {
+  var r = h('div', 'setting'); var t = h('span', 'txt'); t.style.display = 'flex'; t.style.gap = '12px'; t.style.flexWrap = 'wrap';
+  fields.forEach(function (f) { t.appendChild(f); });
+  var msg = h('div', 'd'); msg.style.flexBasis = '100%'; msg.style.color = 'var(--error)'; t.appendChild(msg);
+  if (note) t.appendChild(h('div', null, note));
+  r.appendChild(t);
+  var b = h('button', 'sm', label);
+  b.addEventListener('click', function () { msg.textContent = ''; action(function (err) { msg.textContent = err || ''; }, b); });
+  r.appendChild(b); return r;
+}
+// A JSON POST answered as JSON (the raw fetch, so a 401 does not loop).
+function apiPost(path, body) {
+  return rawFetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
+    .then(function (r) { return r.text().then(function (t) { var j; try { j = JSON.parse(t); } catch (e) { throw new Error(path + ' -> ' + r.status + ' ' + t.slice(0, 60)); } j._status = r.status; return j; }); });
+}
+function renderAccounts(card) {
+  var loading = h('div', 'setting', L('读取中…', 'Loading…')); card.appendChild(loading);
+  apiPost('/api/account/me').then(function (j) {
+    loading.remove();
+    if (!j.ok) { requireLogin(); return; }
+    me = j.account; var claimed = !!j.claimed;
+    var who = h('span'); who.style.cssText = 'display:inline-flex;align-items:center;gap:8px';
+    who.appendChild(h('span', 'pill idle', me.role === 'admin' ? L('管理员', 'admin') : L('成员', 'member')));
+    who.appendChild(h('span', 'mono', me.id));
+    card.appendChild(settingRow(L('当前账户', 'Signed in'), me.name, who));
+    if (!claimed) {
+      // The owner names the installation and sets the first password; the
+      // data already on this machine becomes the owner's.
+      var n = textField(L('你的名字', 'Your name'), 'claimName');
+      var pw = passwordField(L('密码（至少 8 个字符）', 'Password (8 characters at least)'), 'claimPw');
+      card.appendChild(formRow([n, pw], L('设为管理员', 'Claim as owner'), L('还没有管理员。设好后，别的设备要用账户登录才能进来。', 'No owner yet. Once set, other devices sign in with an account.'), function (done, btn) {
+        if (pw.querySelector('input').value.length < 8) { done(L('密码至少 8 个字符', 'The password needs 8 characters at least')); return; }
+        btn.disabled = true;
+        post('account/claim', { name: n.querySelector('input').value, password: pw.querySelector('input').value }, function (j) {
+          btn.disabled = false;
+          if (!j.ok) { done(accountError(j)); return; }
+          setStatus(L('已是这台安装的管理员', 'You now own this installation')); renderSettings();
+        });
+      }));
+      return;
+    }
+    // Changing one's own password asks for the current one.
+    var old = passwordField(L('当前密码', 'Current password'), 'oldPw');
+    var np = passwordField(L('新密码', 'New password'), 'newPw');
+    card.appendChild(formRow([old, np], L('修改密码', 'Change password'), L('改完后其他设备需要重新登录。', 'Other devices sign in again afterwards.'), function (done, btn) {
+      if (np.querySelector('input').value.length < 8) { done(L('密码至少 8 个字符', 'The password needs 8 characters at least')); return; }
+      btn.disabled = true;
+      post('account/password', { oldPassword: old.querySelector('input').value, newPassword: np.querySelector('input').value }, function (j) {
+        btn.disabled = false;
+        if (!j.ok) { done(accountError(j)); return; }
+        old.querySelector('input').value = ''; np.querySelector('input').value = ''; setStatus(L('密码已改好', 'Password changed'));
+      });
+    }));
+    if (!inWebView) {
+      var out = h('button', 'sm', L('退出登录', 'Sign out'));
+      out.addEventListener('click', function () { post('account/logout', {}, function () { location.reload(); }); });
+      card.appendChild(settingRow(L('这台设备', 'This device'), L('退出后要重新登录。', 'You sign in again to come back.'), out));
+    }
+    if (me.role !== 'admin') return;
+    apiPost('/api/accounts').then(function (j) {
+      if (!j.ok) return;
+      j.accounts.filter(function (a) { return a.id !== me.id; }).forEach(function (a) {
+        var ctl = h('span'); ctl.style.cssText = 'display:inline-flex;gap:8px';
+        var reset = h('button', 'sm', L('重置密码', 'Reset password'));
+        reset.addEventListener('click', function () {
+          var p = window.prompt(L('给 ' + a.name + ' 设一个新密码（至少 8 个字符）', 'A new password for ' + a.name + ' (8 characters at least)'));
+          if (!p) return;
+          post('accounts/password', { id: a.id, password: p }, function (r) { setStatus(r.ok ? L('密码已重置，' + a.name + ' 需要重新登录', 'Password reset; ' + a.name + ' signs in again') : accountError(r)); });
+        });
+        var del = h('button', 'sm', L('移除', 'Remove'));
+        del.addEventListener('click', function () {
+          if (!window.confirm(L('移除 ' + a.name + '？', 'Remove ' + a.name + '?'))) return;
+          post('accounts/remove', { id: a.id }, function (r) { if (!r.ok) setStatus(accountError(r)); renderSettings(); });
+        });
+        ctl.appendChild(reset); ctl.appendChild(del);
+        card.appendChild(settingRow(a.name, L('成员', 'member'), ctl));
+      });
+      var n = textField(L('名字', 'Name'), 'inviteName');
+      var pw = passwordField(L('初始密码', 'First password'), 'invitePw');
+      card.appendChild(formRow([n, pw], L('邀请', 'Invite'), L('新成员用名字和初始密码登录，之后可以自己改密码。', 'A new member signs in with the name and first password, then changes it.'), function (done, btn) {
+        if (pw.querySelector('input').value.length < 8) { done(L('密码至少 8 个字符', 'The password needs 8 characters at least')); return; }
+        btn.disabled = true;
+        post('accounts/create', { name: n.querySelector('input').value, password: pw.querySelector('input').value }, function (j) {
+          btn.disabled = false;
+          if (!j.ok) { done(accountError(j)); return; }
+          setStatus(L('已邀请 ' + j.account.name, 'Invited ' + j.account.name)); renderSettings();
+        });
+      }));
+    });
+  }).catch(function (e) { loading.remove(); setStatus(L('账户信息读不到：', 'Could not read the account: ') + (e && e.message ? e.message : e)); });
+}
+// The sign-in sheet: shown over the page until the session is back.
+function requireLogin() {
+  if ($('login')) return;
+  var o = h('div', 'login'); o.id = 'login';
+  var card = h('div', 'login-card');
+  card.appendChild(h('h2', null, L('登录', 'Sign in')));
+  card.appendChild(h('p', 'sub', L('这台 Troupe 有账户了，用你的名字和密码登录。', 'This Troupe has accounts. Sign in with your name and password.')));
+  var n = textField(L('名字', 'Name'), 'loginName');
+  var pw = passwordField(L('密码', 'Password'), 'loginPw');
+  pw.querySelector('input').autocomplete = 'current-password';
+  var err = h('div', 'login-error');
+  var b = h('button', 'primary', L('登录', 'Sign in'));
+  function submit() {
+    b.disabled = true; err.textContent = '';
+    rawFetch('/api/account/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: n.querySelector('input').value, password: pw.querySelector('input').value }) })
+      .then(function (r) { return r.json(); }).then(function (j) { b.disabled = false; if (j.ok) location.reload(); else err.textContent = accountError(j); })
+      .catch(function () { b.disabled = false; err.textContent = L('连不上服务器', 'The server did not answer'); });
+  }
+  b.addEventListener('click', submit);
+  pw.querySelector('input').addEventListener('keydown', function (e) { if (e.key === 'Enter') submit(); });
+  card.appendChild(n); card.appendChild(pw); card.appendChild(err); card.appendChild(b);
+  o.appendChild(card); document.body.appendChild(o);
+}
 
 // ---- boot --------------------------------------------------------------------------------
 (function boot() {

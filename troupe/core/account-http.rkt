@@ -1,0 +1,233 @@
+#lang racket/base
+
+;; Accounts over the transports. Every route runs for one account: the one
+;; a session cookie (or X-Troupe-Session header) opens, or the default
+;; account when nobody has signed in yet or the request comes from the
+;; desktop shell itself. Once an installation has accounts, a browser
+;; without a session gets 401 account-required until it signs in.
+;; The sign-in routes are defined here and stay open.
+
+(require glaze
+         glaze/api-macros
+         glaze/types
+         (only-in racket/list first)
+         (only-in racket/string string-join string-split string-trim)
+         (only-in web-server/http/bindings request-headers)
+         (only-in web-server/http/request-structs header)
+         (only-in web-server/http/response-structs response/full)
+         json
+         "account-id.rkt"
+         "accounts.rkt")
+
+(provide wrap-routes-for-accounts
+         account-routes
+         request-account
+         request-session-token
+         current-http-request)
+
+;; The raw request of the route being served, for the sign-in routes that
+;; read the session cookie and answer with a Set-Cookie header.
+(define current-http-request (make-parameter #f))
+
+;; ---------- request identity -------------------------------------------------
+
+;; A request header by name (the bindings module lower-cases the names).
+(define (header-text req name)
+  (cond [(assq name (request-headers req)) => cdr] [else #f]))
+
+(define (cookie-token cookie-string)
+  (and cookie-string
+       (for/or ([part (in-list (string-split cookie-string ";"))])
+         (define kv (string-split (string-trim part) "="))
+         (and (>= (length kv) 2)
+              (string=? (first kv) session-cookie-name)
+              (string-join (cdr kv) "=")))))
+
+;; The session token a request carries, or #f.
+(define (request-session-token req)
+  (or (header-text req 'x-troupe-session)
+      (let ([c (header-text req 'cookie)])
+        (and c (cookie-token c)))))
+
+;; A request from the desktop shell's own window: it carries the API token
+;; main.rkt minted for the shell. Only that WebView is given the token, so
+;; the window is the owner and never signs in.
+(define (native-request? req)
+  (define mine (shell-token))
+  (and mine
+       (let ([cookie (header-text req 'cookie)])
+         (or (equal? mine (header-text req 'x-glaze-token))
+             (and cookie
+                  (for/or ([part (in-list (string-split cookie ";"))])
+                    (equal? (string-trim part) (string-append "glaze_token=" mine))))))))
+
+;; The account a request runs for, or #f when it must sign in first.
+(define (request-account req)
+  (define token (request-session-token req))
+  (define from-session (and token (session-account token)))
+  (or (and from-session (account-exists? from-session) from-session)
+      (and (or (native-request? req) (null? (accounts-load)))
+           default-account)))
+
+;; ---------- responses ------------------------------------------------------------
+
+(define (json-response/status status data [extra-headers '()])
+  (response/full status
+                 (if (= status 200) #"OK" #"Error")
+                 (current-seconds)
+                 #"application/json; charset=utf-8"
+                 extra-headers
+                 (list (string->bytes/utf-8 (jsexpr->string data)))))
+
+(define (session-cookie token)
+  (header #"Set-Cookie"
+          (string->bytes/utf-8
+           (format "~a=~a; Path=/; HttpOnly; SameSite=Strict; Max-Age=~a"
+                   session-cookie-name token session-lifetime))))
+
+(define (clear-cookie)
+  (header #"Set-Cookie"
+          (string->bytes/utf-8
+           (format "~a=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" session-cookie-name))))
+
+(define (account->value a)
+  (hasheq 'id (hash-ref a 'id) 'name (hash-ref a 'name) 'role (hash-ref a 'role "member")
+          'created (hash-ref a 'created 0)))
+
+;; The account of the request, in the page's shape.
+(define (me-value req)
+  (define id (request-account req))
+  (cond
+    [(not id) (hasheq 'ok #f 'error "account-required")]
+    [else
+     (define a (or (account-record id) (hasheq 'id id 'name "Owner" 'role "admin" 'created 0)))
+     (hasheq 'ok #t 'account (account->value a) 'claimed (not (null? (accounts-load))))]))
+
+;; ---------- routes ----------------------------------------------------------------
+
+(define-api-routes account-routes
+  [(POST "api/account/me" #:returns GValue)
+   (account-me)
+   (me-value (current-http-request))]
+
+  [(POST "api/account/claim" #:returns GValue)
+   (account-claim [name GString] [password GString])
+   (cond
+     [(not (null? (accounts-load))) (error-response 409 "already claimed" "already-claimed")]
+     [(< (string-length (string-trim password)) 8)
+      (error-response 400 "password too short (8 characters at least)" "weak-password")]
+     [else
+      ;; The owner's account takes over the data the installation already
+      ;; has (the default directory), so the desktop shell keeps its agents,
+      ;; conversations and settings.
+      (define a (account-create! (string-trim name) password #:id default-account))
+      (define token (session-open! (hash-ref a 'name) password))
+      (json-response/status 200 (hasheq 'ok #t 'account (account->value a)) (list (session-cookie token)))])]
+
+  [(POST "api/account/login" #:returns GValue)
+   (account-login [name GString] [password GString])
+   (define token (session-open! name password))
+   (if token
+       (let ([a (account-record (session-account token))])
+         (json-response/status 200 (hasheq 'ok #t 'account (account->value a)) (list (session-cookie token))))
+       (error-response 401 "wrong name or password" "bad-credentials"))]
+
+  [(POST "api/account/logout" #:returns GValue)
+   (account-logout)
+   (define token (request-session-token (current-http-request)))
+   (when token (session-close! token))
+   (json-response/status 200 (hasheq 'ok #t) (list (clear-cookie)))]
+
+  [(POST "api/account/password" #:returns GValue)
+   (account-password [oldPassword GString] [newPassword GString])
+   (define id (request-account (current-http-request)))
+   (define a (and id (account-record id)))
+   (cond
+     [(not id) (error-response 401 "account required" "account-required")]
+     [(not (and a (password-matches? oldPassword (hash-ref a 'password ""))))
+      (error-response 403 "wrong password" "bad-credentials")]
+     [(< (string-length newPassword) 8)
+      (error-response 400 "password too short (8 characters at least)" "weak-password")]
+     [else
+      (account-set-password! id newPassword)
+      (sessions-close-account! id)
+      (define token (session-open! (hash-ref a 'name) newPassword))
+      (json-response/status 200 (hasheq 'ok #t) (list (session-cookie token)))])]
+
+  ;; The admin invites: a new member gets a name and a first password.
+  [(POST "api/accounts/create" #:returns GValue)
+   (accounts-create [name GString] [password GString])
+   (define admin (request-admin (current-http-request)))
+   (cond
+     [(not admin) (error-response 403 "admin only" "forbidden")]
+     [(< (string-length (string-trim password)) 8)
+      (error-response 400 "password too short (8 characters at least)" "weak-password")]
+     [else (hasheq 'ok #t 'account (account->value (account-create! (string-trim name) password)) 'accounts (accounts-value))])]
+
+  [(POST "api/accounts/remove" #:returns GValue)
+   (accounts-remove [id GString])
+   (define admin (request-admin (current-http-request)))
+   (cond
+     [(not admin) (error-response 403 "admin only" "forbidden")]
+     [(equal? id admin) (error-response 400 "the admin cannot be removed" "protected")]
+     [else
+      (account-remove! id)
+      (sessions-close-account! id)
+      (hasheq 'ok #t 'accounts (accounts-value))])]
+
+  [(POST "api/accounts/password" #:returns GValue)
+   (accounts-password [id GString] [password GString])
+   (define admin (request-admin (current-http-request)))
+   (cond
+     [(not admin) (error-response 403 "admin only" "forbidden")]
+     [(not (account-record id)) (error-response 404 "no such account" "not-found")]
+     [(< (string-length password) 8)
+      (error-response 400 "password too short (8 characters at least)" "weak-password")]
+     [else
+      (account-set-password! id password)
+      (sessions-close-account! id)
+      (hasheq 'ok #t 'accounts (accounts-value))])]
+
+  [(POST "api/accounts" #:returns GValue)
+   (accounts)
+   (if (request-admin (current-http-request))
+       (hasheq 'ok #t 'accounts (accounts-value))
+       (error-response 403 "admin only" "forbidden"))])
+
+;; The admin's id when the request is signed in as the admin, else #f.
+(define (request-admin req)
+  (define id (request-account req))
+  (and id
+       (let ([a (account-record id)])
+         (and a (string=? (hash-ref a 'role "member") "admin") id))))
+
+(define (accounts-value)
+  (map account->value (accounts-load)))
+
+;; ---------- wrapping -----------------------------------------------------------------
+
+;; Routes that work without a session: the shell's startup calls and the
+;; sign-in routes.
+(define open-paths
+  (list "api/health" "api/app/meta" "api/engines" "api/account/me" "api/account/claim"
+        "api/account/login" "api/account/logout"))
+
+(define (route-path r)
+  (string-join (map (lambda (s) (if (param? s) ":param" s)) (route-segments r)) "/"))
+
+;; Rebuilds every route so its handler runs under the request's account.
+(define (wrap-routes-for-accounts routes)
+  (define make-route
+    (struct-type-make-constructor (let-values ([(t _) (struct-info (first (append routes account-routes)))]) t)))
+  (define (wrap r)
+    (define h (route-handler r))
+    (define open? (member (route-path r) open-paths))
+    (make-route (route-method r) (route-segments r)
+                (lambda (req . captured)
+                  (parameterize ([current-http-request req])
+                    (define id (request-account req))
+                    (if (or id open?)
+                        (with-account (or id default-account) (lambda () (apply h req captured)))
+                        (error-response 401 "account required" "account-required"))))
+                (route-permission r) (route-resource r) (route-schema r) (route-named-types r)))
+  (append (map wrap routes) (map wrap account-routes)))

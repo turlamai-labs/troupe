@@ -7,15 +7,21 @@
 
 (require keel/cli
          racket/system
+         "../troupe/core/accounts.rkt"
+         "../troupe/core/account-id.rkt"
          "../troupe/core/ops.rkt"
          "../troupe/core/version.rkt")
 
 (provide troupe-cli-main)
 
+;; The account is TROUPE_ACCOUNT, or the default account of a single-owner
+;; installation; every file the operations touch is the account's.
 (define (troupe-cli-main [argv (current-command-line-arguments)])
-  (operations-cli troupe-operations argv
-                  #:program "troupe-cli"
-                  #:version app-version))
+  (with-account (account-from-environment)
+    (lambda ()
+      (operations-cli troupe-operations argv
+                      #:program "troupe-cli"
+                      #:version app-version))))
 
 (module+ main
   (exit (troupe-cli-main)))

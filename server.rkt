@@ -44,8 +44,8 @@
 ;; Starts the service. Returns (values url shutdown): the URL to open
 ;; (it carries the one-time bootstrap token) and a procedure that stops
 ;; the server.
-(define (troupe-serve! #:port [port 8087])
-  (define token (random-token))
+(define (troupe-serve! #:port [port 8087] #:token [given-token #f])
+  (define token (or given-token (random-token)))
   (define-values (p shutdown)
     (start-server #:public-dir (page-dir)
                   #:api api

@@ -5,10 +5,20 @@
 ;; shared/engine/ (see AGENTS.md).
 
 (require glaze
+         racket/random
          racket/runtime-path
-         "shared/engine/main.rkt")
+         "shared/engine/main.rkt"
+         (only-in "troupe/core/account-id.rkt" shell-token))
 
 (define-runtime-path public "public")
+
+;; The window's API token: minted here so account-http.rkt can tell the
+;; owner's window from a browser that reached the loopback server.
+(define shell-api-token
+  (apply string-append
+         (for/list ([b (in-list (bytes->list (crypto-random-bytes 16)))])
+           (define s (number->string b 16))
+           (if (= (string-length s) 1) (string-append "0" s) s))))
 
 ;; `raco exe` prints every non-void result of the entry module's top-level
 ;; forms, and run-app returns 'webview and its teardown procedure. In a
@@ -18,9 +28,11 @@
 ;; (tests/silent-entry-test.rkt keeps the body that way).
 (module+ main
   (void (start-delivery-worker!))
+  (parameterize ([shell-token shell-api-token])
   (let-values ([(_webview _teardown)
                 (run-app #:public-dir public
                          #:api api
+                         #:api-token shell-api-token
                          #:title "Troupe"
                          #:width 1240
                          #:height 820
@@ -34,6 +46,6 @@
                            (set-shell-appearance-setter!
                             (lambda (mode)
                               (webview-set-appearance! wv (string->symbol mode))))))])
-    (void)))
+    (void))))
 
 (provide api troupe-app-id public)

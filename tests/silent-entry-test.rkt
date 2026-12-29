@@ -43,7 +43,9 @@
 
   ;; Every form that is not a definition must be `(void ...)`: its value
   ;; would otherwise reach the entry's printer. `let-values` only binds the
-  ;; values run-app returns, so its body must be the void form.
+  ;; values run-app returns, so its body must be the void form; a
+  ;; `parameterize` only sets parameters around its body, which is checked
+  ;; the same way.
   (define (check-silent-forms! path forms)
     (for ([form (in-list forms)])
       (cond
@@ -55,6 +57,8 @@
            (lambda ()
              (check-true (and (list? body) (eq? (car body) 'void))
                          "a let-values body must end in (void ...)")))]
+        [(and (list? form) (eq? (car form) 'parameterize))
+         (check-silent-forms! path (cddr form))]
         [else
         (with-check-info* (list (make-check-info 'file (object-name path))
                                 (make-check-info 'form form))
