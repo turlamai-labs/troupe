@@ -7,8 +7,10 @@
 
 (require rackunit
          racket/file
+         racket/list
          "connectors.rkt"
          "history.rkt"
+         "memory.rkt"
          racket/runtime-path
          racket/string
          "chat.rkt")
@@ -77,6 +79,8 @@
 
   ;; Every turn lands in the conversation's history, questions included.
   (define (types id) (map (lambda (e) (hash-ref e 'type)) (history-load id)))
+  (define (count-instructions id)
+    (count (lambda (e) (equal? (hash-ref e 'type) "instructions")) (history-load id)))
   (check-equal? (types "c1") '("user" "tool" "tool" "agent" "user" "tool" "tool" "agent"))
   (check-equal? (hash-ref (list-ref (history-load "c1") 3) 'text) "pong")
   (check-equal? (types "c2") '("user" "tool" "question" "tool" "agent"))
@@ -93,6 +97,18 @@
   (define sent (file->lines (build-path work "c4" "prompt.txt")))
   (check-equal? sent '("Be brief." "" "---" "" "first" "second"))
 
-  (check-equal? (history-conversations) '("c4" "c2" "c0" "c3" "c1")))
+  ;; An agent's memory and skills are named in the same standing text,
+  ;; once per conversation, so the engine knows where to read and write.
+  (parameterize ([current-agents-dir (build-path work "agents")])
+    (chat-turn! "doubao" "c5" "first" void #f #f "Be brief." "writer")
+    (chat-turn! "doubao" "c5" "second" void #f #f "Be brief." "writer"))
+  (define told (car (history-load "c5")))
+  (check-equal? (hash-ref told 'type) "instructions")
+  (check-regexp-match #rx"^Be brief" (hash-ref told 'text))
+  (check-regexp-match (regexp-quote (path->string (build-path work "agents" "writer" "memory"))) (hash-ref told 'text))
+  (check-regexp-match (regexp-quote (path->string (build-path work "agents" "writer" "skills"))) (hash-ref told 'text))
+  (check-equal? (count-instructions "c5") 1)
+
+  (check-equal? (history-conversations) '("c5" "c4" "c2" "c0" "c3" "c1")))
 
 (delete-directory/files work)

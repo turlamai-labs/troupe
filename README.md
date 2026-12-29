@@ -118,7 +118,9 @@ What works today, end to end with Claude Code, Codex, Doubao CLI and ZCode:
   detected when installed and will be driven through the same adapter. The
   fresh-install assistant runs on Claude Code.
 - **Agents.** Created, changed and archived one at a time in the app or from
-  the command line.
+  the command line. Each keeps its own memory and skills between
+  conversations (markdown directories beside the roster; Claude Code's
+  native memory is pointed at it, other engines are told the paths).
 - **Conversations.** Streaming replies, tool calls as they happen, rename
   and delete, a desktop notification when an agent asks a question.
 - **Delegation.** Verified between two Doubao sessions: one agent calls the

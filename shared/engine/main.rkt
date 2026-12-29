@@ -123,7 +123,7 @@
                         ;; A schedule that names an app: its owner changes the
                         ;; app (a new version), the text is the change request.
                         (apps:application-change! a prompt)
-                        (chat-turn! (agent-engine-id agent) conversation prompt void #f #f (agent-instructions agent))))))
+                        (chat-turn! (agent-engine-id agent) conversation prompt void #f #f (agent-instructions agent) agent)))))
 
 (define schedules-box (start-scheduler! (lambda (m c p s) ((schedule-run!) m c p s))))
 
@@ -150,7 +150,7 @@
  (current-agent-api-handler
   (make-agent-api
    (lambda (agent conversation prompt)
-     (chat-turn! (agent-engine-id agent) conversation prompt void #f #f (agent-instructions agent)))
+     (chat-turn! (agent-engine-id agent) conversation prompt void #f #f (agent-instructions agent) agent))
    (lambda ()
      (map (lambda (m) (hash 'id (agents:agent-id m) 'name (agents:agent-name m) 'description (agents:agent-description m)))
           (agents:active-agents (agents-now))))))
@@ -297,7 +297,7 @@
               (chat-turn! (agent-engine-id agent) conversation text
                                    (lambda (piece) (send 'chunk (hasheq 'text piece)))
                                    (lambda (question) (notify-owner! agent (hash-ref question 'title "")) (send 'question question))
-                                   (lambda (tool) (send 'tool tool)) (agent-instructions agent))))
+                                   (lambda (tool) (send 'tool tool)) (agent-instructions agent) agent)))
         (send 'done (hasheq 'stopReason (hash-ref result 'stopReason "end_turn"))))))]
 
   [(POST "api/chat/cancel" #:returns GValue)

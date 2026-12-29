@@ -8,6 +8,15 @@ root `VERSION` file and `troupe/core/version.rkt` always hold the same value.
 Claude Code is the engine Troupe is driven with first, and the one the
 fresh-install assistant runs on. Codex is driven the same way.
 
+- **Agents remember between conversations**: each agent has a memory
+  directory and a skills directory of its own beside the roster
+  (`agents/<id>/memory/MEMORY.md`, `agents/<id>/skills/<name>/SKILL.md`),
+  markdown the agent writes with its file tools. Claude Code's native
+  memory is pointed at the directory when a session starts; other engines
+  are told the paths and the protocol in front of the agent's standing
+  text. Checked on a real machine: what one conversation told the agent
+  was recalled in a new one.
+
 - **Codex drives conversations** through the ACP project's `codex-acp`
   adapter, with the model and provider from Codex's own config (a local
   gateway included). Checked on a real machine: streaming reply, a tool
