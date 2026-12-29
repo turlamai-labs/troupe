@@ -718,6 +718,21 @@ function unqueue(id, it) {
   threads[id] = threads[id].filter(function (x) { return x !== it; });
   renderThread();
 }
+// ---- notifications in a browser (the LAN entry on a phone) --------------------
+// The page is usually not in front there, so a question or a finished
+// turn becomes a system notification. The desktop shell shows its own
+// and the WebView is left alone.
+var inWebView = !!(window.chrome && window.chrome.webview);
+function notificationsOn() { return !inWebView && typeof Notification !== 'undefined' && Notification.permission === 'granted'; }
+function pageNotify(title, body) {
+  if (!notificationsOn()) return;
+  try { new Notification(title, { body: body || '' }); } catch (e) {}
+}
+// Permission needs a user gesture; the first send is one.
+function askNotificationPermission() {
+  if (inWebView || typeof Notification === 'undefined' || Notification.permission !== 'default') return;
+  try { var p = Notification.requestPermission(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
+}
 function sendLive(text) {
   var c = convById(current.chat), a = chatAgent();
   // A turn is running: the message waits behind it.
@@ -784,6 +799,12 @@ function finishTurn(c) {
   liveAbort = null;
   convState[c.id] = 'idle'; c.state = 'idle';
   renderThread(); renderChatHead(); renderRecent();
+  // Not in front (another tab, the phone's screen off): the reply is
+  // announced; a queued message goes out next without one.
+  if (document.hidden && !(queued[c.id] || []).length) {
+    var last = threads[c.id].filter(function (it) { return it.type === 'agent'; }).pop();
+    if (last && S(last.text)) pageNotify(L('回复完成', 'Reply ready'), S(last.text).slice(0, 120));
+  }
   // The Core now has this conversation; list it where it belongs.
   refreshConversations();
   if (current.view === 'apps') loadArtifacts(function () { renderAppsList(); });
@@ -799,6 +820,7 @@ function finishTurn(c) {
 // card in the thread, answered with the option the owner picks.
 function askLive(c, j) {
   var detail = j.kind === 'edit' ? L('修改文件', 'Edit files') : j.kind === 'execute' ? L('运行命令', 'Run a command') : j.kind;
+  if (document.hidden) pageNotify(L('智能体在等你回答', 'An agent waits for your answer'), j.title);
   threads[c.id].push({ type: 'decision', kind: 'confirm', q: { zh: j.title, en: j.title }, detail: detail,
     options: j.options.map(function (o) { return { t: { zh: o.name, en: o.name }, v: o.optionId }; }),
     onAnswer: function (v) {
@@ -839,7 +861,7 @@ function stop() {
   threads[c.id] = threads[c.id].filter(function (it) { return !(it.type === 'tool' && it.state === 'running'); });
   setStatus(L('已停止这一轮', 'Turn stopped')); renderThread(); renderChatHead(); renderRecent();
 }
-$('sendBtn').addEventListener('click', function () { var v = $('input').value.trim(); if (v) send(v); });
+$('sendBtn').addEventListener('click', function () { var v = $('input').value.trim(); if (v) { askNotificationPermission(); send(v); } });
 $('input').addEventListener('keydown', function (e) {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('sendBtn').click(); }
 });

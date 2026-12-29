@@ -115,8 +115,11 @@ raco pkg install --auto git+https://github.com/turlamai-labs/glaze.git \
   git+https://github.com/turlamai-labs/mcp-stdio.git crypto
 racket main.rkt                 # 桌面应用
 racket server.rkt              # 或者：浏览器入口（打印带令牌的地址，只在本机回环可达）
+racket server.rkt --lan         # 再开一个局域网入口给手机用：打印 lan: http://<本机地址>:8088/?glaze-token=…
 racket app/cli.rkt status       # 同一份 Core，从终端调用
 ```
+
+`--lan` 面向可信网络（家里的 Wi-Fi）：没有 HTTPS，令牌在局域网里明文传一次。出门在外时用 VPN 或 SSH 隧道把端口转发回本机，打开回环地址即可。
 
 1. 在**引擎**页看哪些引擎已安装、已登录。
 2. 新建一个智能体：名字、引擎，加一句它是做什么的。
