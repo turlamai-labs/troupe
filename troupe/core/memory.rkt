@@ -30,6 +30,7 @@
          agent-memory-dir
          agent-skills-dir
          agent-dirs-ensure!
+         agent-dirs-delete!
          agent-environment
          agent-notice)
 
@@ -47,6 +48,15 @@
   (define index (build-path (agent-memory-dir id) "MEMORY.md"))
   (unless (file-exists? index)
     (display-to-file "# Memory\n\nOne line per topic: - [Title](file.md) — what it holds.\n" index))
+  (void))
+
+;; Removes an agent's directories with the agent. Only a plain id is
+;; followed: an id with a path separator could reach outside the
+;; agents directory.
+(define (agent-dirs-delete! id)
+  (when (regexp-match? #rx"^[a-z0-9-]+$" id)
+    (define dir (build-path (current-agents-dir) id))
+    (when (directory-exists? dir) (delete-directory/files dir)))
   (void))
 
 ;; Variables the engine reads at start for this agent's memory.

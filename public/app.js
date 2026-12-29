@@ -67,14 +67,18 @@ function agentById(id) { return agents.filter(function (a) { return a.id === id;
 // stored on this computer replaces the fixtures above. The Core gives
 // engine ids; the page shows the engine's display name.
 var liveAgents = null;
+// Agents the owner archived: out of every list, kept with their
+// conversations until restored or deleted.
+var archivedAgents = [];
 function engineName(id) { var e = engines.filter(function (x) { return x.id === id; })[0]; return e ? e.name : id; }
-function applyLiveAgents(list) {
+function applyLiveAgents(list, archived) {
   liveAgents = list;
+  archivedAgents = archived || [];
   agents = list.map(function (m) {
     var old = agentById(m.id) || {};
     return { id: m.id, name: m.name, initial: S(m.name || '?').slice(0, 1), builtIn: !!old.builtIn, engine: engineName(m.engine), engineId: m.engine,
       model: m.model || '—', state: m.state || 'idle', description: m.description || '', instructions: m.instructions || '',
-      capabilities: [], skills: [], conns: old.conns || [], memory: old.memory || '' };
+      capabilities: [], skills: [], conns: old.conns || [], memory: m.memory || old.memory || '' };
   });
   if (!agentById(selectedAgent)) selectedAgent = agents.length ? agents[0].id : '';
   // A conversation opened before the roster arrived (the landing one) or
@@ -88,7 +92,7 @@ function applyLiveAgents(list) {
 }
 function refreshAgents(after) {
   fetch('/api/agents', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
-    applyLiveAgents(j.agents || []); if (after) after();
+    applyLiveAgents(j.agents || [], j.archived || []); if (after) after();
   }).catch(function () { if (after) after(); });
 }
 
@@ -230,6 +234,7 @@ function show(view, opts) {
   renderRecent();
   syncLayout();
   if (view === 'chat') { renderChatHead(); renderThread(); }
+  if (view === 'agents') renderAgents();
   if (view === 'apps') renderApps();
   if (view === 'settings') renderSettings();
 }
@@ -271,44 +276,60 @@ window.matchMedia('(max-width: 720px)').addEventListener('change', function (e) 
   document.head.appendChild(css);
 })();
 
-// ---- sidebar: every agent with its own conversations -----------------------------
-var sideClosed = {};
+// ---- sidebar: agents and conversations as two flat lists -------------------------
+// An agent row opens that agent's latest conversation (a new one when it
+// has none); its dots open the agent's settings. Conversations are
+// listed newest first under their own heading, each with the avatar of
+// the agent it belongs to, so the owner reads one list instead of
+// folding agents open.
 function renderRecent() {
   renderSideApps();
   var box = $('sideAgents'); box.textContent = '';
+  var open = current.view === 'chat' && chatAgent();
   agents.forEach(function (a) {
-    var mine = convs.filter(function (c) { return c.agent === a.id; });
-    var waiting = mine.filter(function (c) { return c.state === 'needs'; }).length;
-    var closed = !!sideClosed[a.id];
+    var waiting = convs.filter(function (c) { return c.agent === a.id && c.state === 'needs'; }).length;
     var row = h('button', 'side-agent');
-    // Only the open conversation is marked; the agent row is marked on the agent page.
-    row.setAttribute('aria-current', current.view === 'agents' && selectedAgent === a.id ? 'true' : 'false');
-    row.setAttribute('aria-expanded', closed ? 'false' : 'true');
+    row.setAttribute('aria-current', (open && open.id === a.id) || (current.view === 'agents' && selectedAgent === a.id) ? 'true' : 'false');
     row.appendChild(h('span', 'avatar' + (a.builtIn ? ' accent' : ''), a.initial));
     row.appendChild(h('span', 'name', S(a.name)));
     // The number on an agent counts its conversations that wait for the owner.
     if (waiting) row.appendChild(h('span', 'badge', String(waiting)));
-    var chev = h('span', 'chev'); chev.setAttribute('role', 'button'); chev.title = L('收起或展开这个智能体的对话', 'Collapse or expand this agent\'s conversations'); chev.appendChild(icon('chevron')); row.appendChild(chev);
-    // The row opens the agent; the chevron only folds its conversations.
-    row.addEventListener('click', function () { selectedAgent = a.id; current.open = true; show('agents'); });
-    chev.addEventListener('click', function (e) { e.stopPropagation(); sideClosed[a.id] = !closed; renderRecent(); });
+    var more = h('span', 'more'); more.title = L('设置这个智能体', 'Settings for this agent'); more.appendChild(icon('more'));
+    more.addEventListener('click', function (e) { e.stopPropagation(); selectedAgent = a.id; show('agents'); });
+    row.appendChild(more);
+    row.addEventListener('click', function () { openAgent(a.id); });
     box.appendChild(row);
-    if (closed) return;
-    var list = h('div', 'recent side-convs');
-    mine.forEach(function (c) {
-      var b = h('button', 'conv'); b.setAttribute('role', 'listitem');
-      b.setAttribute('aria-current', current.view === 'chat' && current.chat === c.id ? 'true' : 'false');
-      b.appendChild(h('span', 'title', S(c.title)));
-      var st = h('span', 'state ' + (c.state === 'needs' ? 'needs' : ''));
-      st.title = stateLabel(c.state);
-      st.appendChild(icon(c.state === 'working' ? 'clock' : c.state === 'needs' ? 'dot' : c.state === 'failed' ? 'alert' : 'chevron'));
-      b.appendChild(st);
-      b.appendChild(h('span', 'time', c.time));
-      b.addEventListener('click', function () { show('chat', { chat: c.id }); });
-      list.appendChild(b);
-    });
-    box.appendChild(list);
   });
+  var list = $('sideConvs'); list.textContent = '';
+  var openId = current.view === 'chat' ? current.chat : null;
+  convs.forEach(function (c) {
+    var a = agentById(c.agent), draft = /^new-/.test(c.id);
+    var b = h('button', 'conv'); b.setAttribute('role', 'listitem');
+    b.setAttribute('aria-current', c.id === openId ? 'true' : 'false');
+    b.appendChild(h('span', 'avatar' + (a && a.builtIn ? ' accent' : ''), a ? a.initial : '?'));
+    var title = S(c.title);
+    b.appendChild(h('span', 'title' + (title ? '' : ' blank'), title || L('空白对话', 'Empty conversation')));
+    // Only what asks for the owner is spelled out; an idle conversation
+    // carries no mark.
+    var note = c.state === 'needs' ? L('等你回答', 'Waiting for you') : convState[c.id] === 'working' ? L('工作中', 'Working') : c.state === 'failed' ? L('上一轮失败', 'Last turn failed') : '';
+    if (note) { var n = h('span', 'note' + (c.state === 'needs' ? ' needs' : ''), note); b.appendChild(n); }
+    b.appendChild(h('span', 'time', c.at ? dayLabel(new Date(c.at * 1000)) : ''));
+    b.addEventListener('click', function () { show('chat', { chat: c.id }); });
+    list.appendChild(b);
+  });
+}
+// The time for today, "yesterday" for the day before, the date before that.
+function dayLabel(d) {
+  var now = new Date(), start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  var days = Math.round((start - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 86400000);
+  if (days <= 0) return clock(d);
+  if (days === 1) return L('昨天', 'Yesterday');
+  return L((d.getMonth() + 1) + '月' + d.getDate() + '日', (d.getMonth() + 1) + '/' + d.getDate());
+}
+// Opens an agent's newest conversation, or starts one for it.
+function openAgent(id) {
+  var c = convs.filter(function (x) { return x.agent === id; })[0];
+  if (c) show('chat', { chat: c.id }); else newChat(id);
 }
 // Conversation menu (inside the shell): rename and delete, both stored by
 // the Core. Rename edits the title in place; delete moves the directory to
@@ -625,7 +646,7 @@ function refreshConversations(after) {
     var local = convs.filter(function (c) { return /^new-/.test(c.id) && !j.conversations.some(function (s) { return s.id === c.id; }); });
     convs.length = 0;
     local.concat(j.conversations.map(function (s) {
-      return { id: s.id, agent: s.agent, title: s.title, time: clock(new Date(s.at * 1000)), state: s.state };
+      return { id: s.id, agent: s.agent, title: s.title, at: s.at, state: s.state };
     })).forEach(function (c) { convs.push(c); });
     renderRecent(); if (current.view === 'chat') renderChatHead(); if (after) after();
   })
@@ -665,7 +686,8 @@ function loadHistory(id) {
 }
 function newChat(agentId) {
   var id = 'new-' + Date.now();
-  convs.unshift({ id: id, agent: typeof agentId === 'string' ? agentId : (liveAgents && liveAgents.length ? liveAgents[0].id : 'assistant'), title: { zh: '新对话', en: 'New conversation' }, time: '', state: 'idle' });
+  // A draft has no title until its first message names it.
+  convs.unshift({ id: id, agent: typeof agentId === 'string' ? agentId : (liveAgents && liveAgents.length ? liveAgents[0].id : 'assistant'), title: '', at: Date.now() / 1000, state: 'idle' });
   threads[id] = [];
   show('chat', { chat: id });
 }
@@ -754,7 +776,7 @@ function sendLive(text) {
   }
   threads[c.id].push({ type: 'user', text: { zh: text, en: text } });
   // The first message names a new conversation, as the stored title will.
-  if (/^new-/.test(c.id) && S(c.title) === L('新对话', 'New conversation')) c.title = text.length > 40 ? text.slice(0, 40) + '…' : text;
+  if (/^new-/.test(c.id) && !S(c.title)) c.title = text.length > 40 ? text.slice(0, 40) + '…' : text;
   convState[c.id] = 'working'; c.state = 'working';
   $('input').value = ''; autosize();
   var reply = { type: 'agent', text: { zh: '', en: '' } };
@@ -910,6 +932,9 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && ap
 
 // ---- Agents ------------------------------------------------------------------------
 var selectedAgent = 'assistant';
+// Set inside the shell: hides the delete button for an agent that has
+// conversations, as the Core refuses to delete those.
+var syncAgentDelete = function () {};
 function renderAgents() {
   var box = $('memberList'); box.textContent = '';
   agents.forEach(function (a) {
@@ -937,6 +962,37 @@ function renderAgents() {
   (a.conns.length ? a.conns : []).forEach(function (s) { cn.appendChild(tag(s)); });
   if (!a.conns.length) cn.appendChild(h('span', null, L('没有连接', 'No connectors'))).style.color = 'var(--muted)';
   $('mMemory').textContent = a.memory;
+  syncAgentDelete();
+  renderArchived();
+}
+// Archived agents under the roster: restore puts one back; delete is
+// offered only while nothing refers to it.
+function renderArchived() {
+  var box = $('archivedList'); box.textContent = '';
+  box.hidden = !archivedAgents.length;
+  if (!archivedAgents.length) return;
+  box.appendChild(h('div', 'section-label', L('已归档', 'Archived')));
+  archivedAgents.forEach(function (m) {
+    var row = h('div', 'archived-row');
+    row.appendChild(h('span', 'avatar', S(m.name || '?').slice(0, 1)));
+    var t = h('span', 't');
+    var l1 = h('span', 'l1'); l1.appendChild(h('span', 'name', S(m.name)));
+    t.appendChild(l1);
+    var hasConvs = convs.some(function (c) { return c.agent === m.id; });
+    t.appendChild(h('span', 'l2', hasConvs ? L('对话记录保留', 'Conversations kept') : L('没有对话', 'No conversations')));
+    row.appendChild(t);
+    var restore = h('button', 'quiet sm', L('恢复', 'Restore'));
+    restore.addEventListener('click', function () {
+      agentAction('/api/agents/update', { id: m.id, archived: false }, L('已恢复 ' + S(m.name), 'Restored ' + S(m.name)), false);
+    });
+    row.appendChild(restore);
+    if (!hasConvs && m.id !== 'assistant') {
+      var del = h('button', 'quiet sm', L('删除', 'Delete')); del.style.color = 'var(--danger, #b42318)';
+      del.addEventListener('click', function () { agentAction('/api/agents/delete', { id: m.id }, L('已删除 ' + S(m.name), 'Deleted ' + S(m.name)), false); });
+      row.appendChild(del);
+    }
+    box.appendChild(row);
+  });
 }
 function agentLabel(a) { return a.state === 'working' ? L('工作中', 'Working') : a.state === 'needs' ? L('等你回答', 'Needs you') : a.state === 'offline' ? L('引擎未登录', 'Not signed in') : L('空闲', 'Idle'); }
 $('mTalk').addEventListener('click', function () {
@@ -976,12 +1032,16 @@ $('eSave').addEventListener('click', function () {
 });
 // Calls one member operation; the answer carries the member and the
 // roster the page then shows.
+// Create and update take the settings as one `fields` object; archive
+// and delete take the id on its own.
 function agentAction(url, body, zh, en, keepEditing) {
-  fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fields: body }) })
-    .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+  var direct = /\/(archive|delete)$/.test(url);
+  fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(direct ? body : { fields: body }) })
+    // A refusal names the parameter or the reason; the status line shows it.
+    .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(j.message || (j.error && j.error.message) || j.error || 'HTTP ' + r.status); return j; }); })
     .then(function (j) {
       if (!j.ok) throw new Error(j.message || j.error || 'failed');
-      applyLiveAgents(j.agents || []);
+      applyLiveAgents(j.agents || [], j.archived || []);
       openEdit(false); refreshAgents();
       if (zh) setStatus(L(zh, en));
       if (keepEditing) { renderAgents(); openEdit(true); }
@@ -992,6 +1052,7 @@ function agentAction(url, body, zh, en, keepEditing) {
 // edit form opens for the rest. Removing archives: conversations stay.
 $('addMember').addEventListener('click', function () {
   if (!live) { setStatus(L('新建智能体：原型里不创建', 'New Agent: not created in the prototype')); return; }
+  current.open = true; show('agents');
   var name = L('新智能体', 'New agent');
   fetch('/api/agents/create', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ fields: { name: name, engine: defaultEngine(), model: 'default' } }) })
@@ -1005,7 +1066,11 @@ $('addMember').addEventListener('click', function () {
     })
     .catch(function (e) { setStatus(L('没有创建：' + e.message, 'Not created: ' + e.message)); });
 });
+// The plus on the sidebar's agent heading is the same action.
+$('addAgent').addEventListener('click', function () { $('addMember').click(); });
 if (live) {
+  // Archive keeps the conversations; delete, offered only for an agent
+  // without any, removes it with its memory and skills.
   var rm = h('button', 'quiet sm', L('归档智能体', 'Archive')); rm.style.color = 'var(--danger, #b42318)';
   rm.addEventListener('click', function () {
     var a = agentById(selectedAgent);
@@ -1013,7 +1078,16 @@ if (live) {
     agentAction('/api/agents/archive', { id: a.id }, L('已归档 ' + S(a.name) + '，对话记录保留', 'Archived ' + S(a.name) + '; its conversations stay'), false);
     selectedAgent = 'assistant';
   });
+  var del = h('button', 'quiet sm', L('删除智能体', 'Delete')); del.style.color = 'var(--danger, #b42318)';
+  del.addEventListener('click', function () {
+    var a = agentById(selectedAgent);
+    if ((liveAgents || []).length < 2) { setStatus(L('至少保留一个智能体', 'Keep at least one agent')); return; }
+    agentAction('/api/agents/delete', { id: a.id }, L('已删除 ' + S(a.name), 'Deleted ' + S(a.name)), false);
+    selectedAgent = 'assistant';
+  });
   $('eCancel').parentNode.insertBefore(rm, $('eCancel'));
+  $('eCancel').parentNode.insertBefore(del, $('eCancel'));
+  syncAgentDelete = function () { var a = agentById(selectedAgent); del.hidden = !a || a.id === 'assistant' || convs.some(function (c) { return c.agent === a.id; }); };
 }
 
 function renderSchedules() {
@@ -1927,6 +2001,14 @@ function requireLogin() {
 }
 
 // ---- boot --------------------------------------------------------------------------------
+// The WebView's own menu (back, reload, print, inspect) is a browser's, not
+// this app's: it is replaced. Text fields keep the system menu, whose paste
+// is needed there.
+document.addEventListener('contextmenu', function (e) {
+  var t = e.target;
+  var editable = t && t.closest && t.closest('input, textarea, [contenteditable="true"]');
+  if (!editable) e.preventDefault();
+});
 (function boot() {
   var q = null;
   try { q = new URLSearchParams(location.search); } catch (e) {}

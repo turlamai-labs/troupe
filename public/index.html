@@ -48,8 +48,11 @@
 <div class="layout">
   <nav class="sidebar" id="sidebar" aria-label="主导航">
     <button type="button" class="new-chat" id="newChat"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg><span data-zh="新对话" data-en="New conversation"></span></button>
-    <div class="section-label" data-zh="智能体" data-en="Agents"></div>
+    <div class="side-scroll">
+    <div class="section-label"><span data-zh="智能体" data-en="Agents"></span><button type="button" class="quiet icon-btn" id="addAgent" aria-label="新建智能体" title="新建智能体"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg></button></div>
     <div class="side-agents" id="sideAgents"></div>
+    <div class="section-label" data-zh="对话" data-en="Conversations"></div>
+    <div class="side-convs recent" id="sideConvs"></div>
     <div class="section-label" data-zh="应用" data-en="Apps"></div>
     <button type="button" class="nav-item" data-view="apps"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-app"/></svg><span class="grow" data-zh="应用" data-en="Apps"></span><span class="count" id="nApps">3</span></button>
     <div class="side-apps" id="sideApps"></div>
@@ -58,6 +61,7 @@
     <button type="button" class="nav-item" data-manage="connectors"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plug"/></svg><span class="grow" data-zh="连接" data-en="Connectors"></span></button>
     <button type="button" class="nav-item" data-manage="channels"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chat"/></svg><span class="grow" data-zh="渠道" data-en="Channels"></span></button>
     <button type="button" class="nav-item" data-manage="engines"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-terminal"/></svg><span class="grow" data-zh="引擎" data-en="Engines"></span></button>
+    </div>
     <div class="sidebar-foot">
       <button type="button" class="nav-item account" data-view="settings" aria-label="账户"><span class="avatar accent">吉</span><span data-zh="账户" data-en="Account"></span></button>
       <span class="grow"></span>
@@ -117,6 +121,7 @@
         <div class="list-pane">
           <div class="list-head"><h1 data-zh="智能体" data-en="Agents"></h1><button type="button" class="sm" id="addMember"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg><span data-zh="新建智能体" data-en="New Agent"></span></button></div>
           <div class="rows" id="memberList"></div>
+          <div class="archived-agents" id="archivedList" hidden></div>
         </div>
         <div class="main">
           <div class="page-head">
@@ -144,8 +149,7 @@
             </div>
             <div class="section">
               <div class="section-head"><h2 data-zh="技能与连接" data-en="Skills and connectors"></h2></div>
-              <div class="card" style="padding:var(--space-4);display:flex;flex-direction:column;gap:var(--space-3)">
-                <div class="field"><label data-zh="技能" data-en="Skills"></label><div id="mSkills" style="display:flex;gap:6px;flex-wrap:wrap"></div></div>
+              <div class="card" style="padding:var(--space-4);display:flex;flex-direction:column;gap:var(--space-4)"><div class="field"><label data-zh="技能" data-en="Skills"></label><div id="mSkills" style="display:flex;gap:6px;flex-wrap:wrap"></div></div>
                 <div class="field"><label data-zh="连接" data-en="Connectors"></label><div id="mConns" style="display:flex;gap:6px;flex-wrap:wrap"></div></div>
                 <div class="field"><label data-zh="记忆目录" data-en="Memory"></label><span class="mono" id="mMemory" style="font-family:var(--mono);font-size:12.5px"></span></div>
               </div>

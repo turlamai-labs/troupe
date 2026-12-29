@@ -46,7 +46,7 @@ the terminal:
 
      
  --- --- 
-  **Agent**   A durable assistant: a name, a one-line description, instructions, an engine and a model. It owns its conversations and schedules. An archived agent leaves every list but keeps its conversations.  
+  **Agent**   A durable assistant: a name, a one-line description, instructions, an engine and a model. It owns its conversations and schedules. An archived agent leaves every list but keeps its conversations; an agent without conversations can be deleted for good.  
   **Engine**   The CLI that does the thinking: Claude Code, Doubao CLI, ZCode, Codex or Antigravity CLI, with the sign-in the CLI already has on your machine. The Engines page shows which are installed and logged in. An agent does not know which engine runs it.  
   **Conversation**   A session with one agent and a working directory. Replies stream in, tool calls are shown as they happen, and the history is kept on disk.  
   **Delegation**   An agent hands a turn to another agent through Troupe's own MCP server and reads the reply. An agent that was itself called by an agent does not get this tool, so a chain cannot loop.  
@@ -120,7 +120,8 @@ What works today, end to end with Claude Code, Codex, Doubao CLI and ZCode:
   detected when installed and will be driven through the same adapter. The
   fresh-install assistant runs on Claude Code.
 - **Agents.** Created, changed and archived one at a time in the app or from
-  the command line. Each keeps its own memory and skills between
+  the command line; one without conversations can be deleted, memory and
+  skills included. A fresh installation starts with the assistant alone. Each keeps its own memory and skills between
   conversations (markdown directories beside the roster; Claude Code's
   native memory is pointed at it, other engines are told the paths).
 - **Conversations.** Streaming replies, tool calls as they happen, rename
@@ -141,7 +142,7 @@ What works today, end to end with Claude Code, Codex, Doubao CLI and ZCode:
   the app is open. A schedule that targets an app has its owner
   change the app on every run.
 - **Command line.** `troupe-cli` with JSON output: `status`, `agents.list`,
-  `agents.get`, `agents.create`, `agents.update`, `agents.archive`, `chat`
+  `agents.get`, `agents.create`, `agents.update`, `agents.archive`, `agents.delete`, `chat`
   (one blocking turn), `chat.send` + `conversation.read` (a turn started in
   the background and read when it ends), `apps.list`, `apps.create`
   (`from=` an existing directory or `brief=` a one-line brief), `apps.change`,
@@ -174,9 +175,11 @@ What works today, end to end with Claude Code, Codex, Doubao CLI and ZCode:
   Settings page claims the installation and invites members). See
   `docs/ARCHITECTURE.md`.
 
-**Not yet:** a self-hosted server with HTTPS, and a native phone app. The
-phone reaches the app today over the LAN entry (`troupe-server --lan`).
-Those pages say so instead of showing empty controls.
+**Not yet:** the desktop app connecting to a remote server, push of
+events, licensing, and a native phone app. The phone reaches a server
+today over HTTPS behind a reverse proxy (`troupe-server --public`), or
+over the LAN entry (`troupe-server --lan`). Those pages say so instead
+of showing empty controls.
 
 ## Quick start
 
@@ -192,12 +195,15 @@ raco pkg install --auto git+https://github.com/turlamai-labs/glaze.git \
 racket main.rkt                 # the desktop app
 racket server.rkt              # or: the browser entry (prints a token URL; loopback only)
 racket server.rkt --lan         # ...also on the LAN for a phone: prints lan: http://<address>:8088/?glaze-token=…
+racket server.rkt --public      # server deployment: loopback port for a reverse proxy (Caddy/nginx does HTTPS)
 racket app/cli.rkt status       # the same Core from the terminal
 ```
 
 `--lan` is for a trusted network (home Wi-Fi): no HTTPS, and the token
-crosses the LAN once in the clear. Away from home, forward the port over
-a VPN or SSH tunnel and open the loopback address instead.
+crosses the LAN once in the clear. For reach from anywhere, run the
+server on a machine with a public address and put a reverse proxy in
+front of it (`reverse_proxy 127.0.0.1:8088`); the printed token URL
+claims the installation, and members sign in after that.
 
 1. On the **Engines** page, see which engines are installed and signed in.
 2. Create an agent: a name, an engine and one line on what it is for.

@@ -51,6 +51,11 @@
 (define (troupe-agents)
   (map string-keys->symbols (map agents:agent->app-value (agents:active-agents (agents-now)))))
 
+;; The archived ones, for the page's archived list: kept with their
+;; conversations, out of every working list.
+(define (troupe-archived-agents)
+  (map string-keys->symbols (map agents:agent->app-value (filter agents:agent-archived (agents-now)))))
+
 ;; The engine An agent thinks with; unknown ids fall back to the first agent.
 (define (agent-engine-id id)
   (define all (agents-now))
@@ -242,7 +247,7 @@
 
   [(POST "api/agents" #:returns GValue)
    (agents)
-   (hasheq 'ok #t 'agents (troupe-agents))]
+   (hasheq 'ok #t 'agents (troupe-agents) 'archived (troupe-archived-agents))]
 
   ;; What the engine page shows: whether each engine can start here and
   ;; the version it reports.
@@ -273,6 +278,10 @@
   [(POST "api/agents/archive" #:returns GValue)
    (agents-archive [id GString])
    (agent-result (call-operation troupe-operations "agents.archive" (hash "id" id)))]
+
+  [(POST "api/agents/delete" #:returns GValue)
+   (agents-delete [id GString])
+   (agent-result (call-operation troupe-operations "agents.delete" (hash "id" id)))]
 
   [(POST "api/app/set-appearance" #:returns GValue)
    (app-set-appearance [mode GString "system"])
@@ -334,15 +343,18 @@
    (hasheq 'ok #t 'answered (and (chat-answer! conversation optionId) #t))]
 
   ;; Every stored conversation for the sidebar, newest first. Each one
-  ;; carries the agent that owns it: the agent whose engine answered.
+  ;; carries the agent that owns it: the agent that answered its first
+  ;; message, else the first agent on the engine that did (conversations
+  ;; kept before agents were recorded).
   [(POST "api/conversations" #:returns GValue)
    (conversations)
    (hasheq 'ok #t
            'conversations (for/list ([e (in-list (history-entries))])
                             (define s (history-summary (car e)))
-                            (define owner (for/or ([m (in-list (troupe-agents))]
-                                                   #:when (equal? (hash-ref m 'engine) (hash-ref s 'engine)))
-                                            (hash-ref m 'id)))
+                            (define owner (or (hash-ref s 'agent #f)
+                                              (for/or ([m (in-list (troupe-agents))]
+                                                       #:when (equal? (hash-ref m 'engine) (hash-ref s 'engine)))
+                                                (hash-ref m 'id))))
                             (hash-set* s 'at (cdr e) 'agent (or owner "assistant"))))]
 
   ;; The events of one stored conversation, oldest first, as written.
@@ -533,11 +545,13 @@
 ;; it now shows, or the error code and message.
 (define (agent-result result)
   (if (call-result-ok? result)
-      (hasheq 'ok #t 'agent (string-keys->symbols (call-result-value result)) 'agents (troupe-agents))
+      (hasheq 'ok #t 'agent (string-keys->symbols (call-result-value result)) 'agents (troupe-agents)
+              'archived (troupe-archived-agents))
       (hasheq 'ok #f
               'error (app-error-code (call-result-value result))
               'message (app-error-message (call-result-value result))
-              'agents (troupe-agents))))
+              'agents (troupe-agents)
+              'archived (troupe-archived-agents))))
 
 ;; The page posts {key: [...]}; GValue may hand the object over with
 ;; symbol or string keys, so both spellings are accepted. A bare list is

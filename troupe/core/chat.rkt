@@ -334,7 +334,11 @@
     (history-append! conversation (hash 'type "instructions" 'text rules 'engine engine-id)))
   ;; The turn is written to the conversation's history as it happens:
   ;; the question first, the reply when the turn ends.
-  (history-append! conversation (hash 'type "user" 'text text 'engine engine-id))
+  ;; The question carries the agent that answers it, so the sidebar
+  ;; can put the conversation under that agent rather than under the
+  ;; first agent on the same engine.
+  (history-append! conversation (let ([e (hash 'type "user" 'text text 'engine engine-id)])
+                                   (if agent-id (hash-set e 'agent agent-id) e)))
   (define reply "")
   (when c (hash-set! sinks c (lambda (piece) (set! reply (string-append reply piece)) (on-chunk piece))))
   (when c (hash-set! question-sinks c on-question))

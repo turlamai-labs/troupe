@@ -159,8 +159,9 @@
          #t)))
 
 ;; What the sidebar shows for a conversation: its id, a title cut from
-;; the first thing the owner wrote, the engine that answered, and when
-;; it last changed.
+;; the first thing the owner wrote, the engine that answered, the agent
+;; that was asked (#f for conversations kept before agents were
+;; recorded), and when it last changed.
 (define history-title-length 40)
 (define (history-summary conversation)
   (define events (history-load conversation))
@@ -173,6 +174,7 @@
   (hash 'id conversation
         'title short
         'engine (if first-user (hash-ref first-user 'engine "") "")
+        'agent (and first-user (hash-ref first-user 'agent #f))
         'state (cond [(null? events) "idle"]
                      [(equal? (hash-ref (last events) 'type #f) "question") "needs"]
                      [(equal? (hash-ref (last events) 'type #f) "error") "failed"]

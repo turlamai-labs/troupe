@@ -5,6 +5,25 @@ root `VERSION` file and `troupe/core/version.rkt` always hold the same value.
 
 ## [Unreleased]
 
+- **Server entry**: `racket server.rkt --public` listens on loopback
+  for a reverse proxy (Caddy, nginx) that terminates TLS and forwards
+  `X-Forwarded-Proto`; sign-in cookies then carry `Secure`. The token
+  URL printed at start claims the installation; members sign in after
+  that. `docs/ARCHITECTURE.md` and `docs/deployment.svg` describe the
+  three deployment modes (desktop, server, hosted).
+- **Sidebar**: agents and conversations are two flat lists instead of
+  conversations folded under each agent. A conversation shows the
+  avatar of the agent it belongs to and says when it waits for the
+  owner; the chat head lines up with the thread and the composer.
+  Right-clicking the page no longer opens the browser menu (text fields
+  keep theirs).
+- **Agents**: a fresh installation starts with the assistant alone.
+  An agent without conversations can be deleted for good, memory and
+  skills included (`agents.delete`); one with conversations is
+  archived, as before, and listed under "Archived" on the agents page with
+  a restore button. A conversation remembers the agent that
+  answered it, so agents on the same engine no longer share a list.
+
 - **Accounts**: an installation has an owner (admin) and the members the
   owner invites. Each account's data lives in its own directory under the
   installation root (`accounts/<id>/`); the files an older version left

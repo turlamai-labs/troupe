@@ -160,8 +160,13 @@ button, input, select, textarea { font: inherit; color: inherit; }
   overflow: auto;
 }
 
-/* Sidebar: each agent row with its own conversations underneath. */
-.side-agents { flex: 1; min-height: 0; overflow: auto; }
+/* Sidebar: one scrolling column of agents, conversations, apps and
+   management. Agents and conversations are two flat lists: a
+   conversation shows the agent it belongs to as its avatar. */
+.side-scroll { flex: 1; min-height: 0; overflow: auto; }
+.section-label { display: flex; align-items: center; justify-content: space-between; }
+.section-label .icon-btn { width: 22px; height: 22px; color: var(--muted); }
+.section-label .icon-btn:hover { color: var(--text); }
 /* Pinned apps under the Apps entry. */
 .side-apps { display: flex; flex-direction: column; gap: 1px; margin: 0 0 var(--space-1); }
 .side-app { display: flex; align-items: center; gap: var(--space-2); width: 100%; padding: 5px 8px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
@@ -191,25 +196,35 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .side-agent:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .side-agent .name { flex: 1; min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .side-agent .badge { margin-right: 2px; }
-.side-agent .chev {
-  width: 20px; height: 20px; flex: none;
+/* Settings entry: shown on hover or keyboard focus so the row stays clean. */
+.side-agent .more {
+  width: 22px; height: 22px; flex: none;
   display: inline-flex; align-items: center; justify-content: center;
   border-radius: var(--radius-sm);
   color: var(--muted);
+  opacity: 0;
 }
-.side-agent .chev:hover { background: var(--surface-2); color: var(--text); }
-.side-agent .chev svg { width: 14px; height: 14px; transform: rotate(90deg); transition: transform 0.15s; }
-.side-agent[aria-expanded="false"] .chev svg { transform: none; }
-.side-agents .recent { flex: none; overflow: visible; }
+.side-agent:hover .more, .side-agent:focus-within .more { opacity: 1; }
+.side-agent .more:hover { background: var(--surface-2); color: var(--text); }
+.side-agent .more svg { width: 14px; height: 14px; }
+
 .side-convs { margin-bottom: 2px; }
-.side-convs .conv { padding-left: 30px; }
+
+/* Archived agents under the roster on the agents page. */
+.archived-agents { margin-top: var(--space-4); padding-top: var(--space-2); border-top: 1px dashed var(--border); }
+.archived-agents .section-label { padding-left: 0; }
+.archived-row { display: flex; align-items: center; gap: var(--space-2); padding: 6px 0; }
+.archived-row .avatar { opacity: 0.6; }
+.archived-row .t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.archived-row .name { font-size: 14px; }
+.archived-row .l2 { font-size: 12px; color: var(--muted); }
 
 .recent .conv {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   height: 34px;
-  padding: 0 10px;
+  padding: 0 10px 0 8px;
   border: none;
   border-radius: var(--radius-md);
   background: transparent;
@@ -220,12 +235,12 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .recent .conv:hover { background: var(--surface-2); }
 .recent .conv[aria-current="true"] { background: var(--bg-selected); }
 .recent .conv:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.recent .conv .avatar { width: 18px; height: 18px; font-size: 10px; flex: none; }
 .recent .conv .title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.recent .conv .time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.recent .conv .state { width: 14px; height: 14px; flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
-.recent .conv .state svg { width: 14px; height: 14px; }
-.recent .conv .state.needs { color: var(--accent); }
-.recent .conv .state.needs svg { fill: currentColor; stroke: none; }
+.recent .conv .title.blank { color: var(--muted); }
+.recent .conv .note { flex: none; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.recent .conv .note.needs { color: var(--warning); }
+.recent .conv .time { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 .sidebar-foot {
   margin-top: auto;
@@ -397,12 +412,14 @@ label { font-size: 13px; }
 
 .chat-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 
+/* The head lines up with the thread and the composer below it: the same
+   reading width, centred the same way. */
 .chat-head {
   display: flex;
   align-items: center;
   gap: var(--space-3);
   height: 56px;
-  padding: 0 var(--space-4) 0 var(--space-6);
+  padding: 0 max(var(--space-6), calc((100% - var(--reading-w)) / 2));
   border-bottom: 1px solid var(--border);
   flex: none;
 }
@@ -422,6 +439,9 @@ label { font-size: 13px; }
   overflow: auto;
   padding: var(--space-6) var(--space-6) var(--space-4);
   scroll-behavior: smooth;
+  /* A gutter on both sides keeps the centred thread where the head and
+     the composer are, whether or not a scrollbar is showing. */
+  scrollbar-gutter: stable both-edges;
 }
 .thread { max-width: var(--reading-w); margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
 .thread > * { min-width: 0; max-width: 100%; }
