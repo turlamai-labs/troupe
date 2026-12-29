@@ -47,7 +47,7 @@
   (define extra (if (and session header?) (format "X-Troupe-Session: ~a\r\n" session) ""))
   (write-bytes
    (string->bytes/utf-8
-    (format "~a ~a HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: application/json; charset=utf-8\r\nCookie: ~a\r\n~aContent-Length: ~a\r\n\r\n"
+    (format "~a ~a HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nUser-Agent: Mozilla/5.0 (iPhone) Safari/605\r\nContent-Type: application/json; charset=utf-8\r\nCookie: ~a\r\n~aContent-Length: ~a\r\n\r\n"
             method path cookie extra (bytes-length payload)))
    out)
   (write-bytes payload out)
@@ -149,6 +149,34 @@
     (check-equal? s12 "403")
     (define-values (s13 ignore-s13 ignore2-s13) (request "POST" "/api/accounts/create" (hash 'name "Bob" 'password "bob-password-1") alice-session #t))
     (check-equal? s13 "403")
+
+    ;; The Devices page lists the signed-in account's sessions with the
+    ;; device each was opened on; a session ends by its id, and only for
+    ;; the account that owns it.
+    (define-values (d1 db1 ignore-d1) (request "POST" "/api/account/sessions" (hash) alice-session))
+    (check-equal? d1 "200")
+    (define listed (hash-ref db1 'sessions))
+    (check-equal? (length listed) 2)
+    (check-equal? (hash-ref (car listed) 'device) "Safari on iPhone")
+    (check-true (hash-ref (car listed) 'current))
+    ;; The session to end is the one opened directly above, not the one
+    ;; the later checks still sign in with.
+    (define sid (hash-ref (for/first ([x (in-list listed)] #:unless (hash-ref x 'current #f)) x) 'id))
+    (check-false (string-contains? (jsexpr->string db1) alice-session))
+    (define-values (d2 db2 dc2) (request "POST" "/api/account/login" (hash 'name "Alice" 'password "alice-password-1")))
+    (define alice-second (cadr (regexp-match #px"troupe_session=([0-9a-f]+)" dc2)))
+    (define-values (d3 db3 ignore-d3) (request "POST" "/api/account/sessions" (hash) alice-second))
+    (check-equal? (length (hash-ref db3 'sessions)) 3)
+    ;; The admin cannot end Alice's session.
+    (define-values (d4 db4 ignore-d4) (request "POST" "/api/account/sessions/close" (hash 'id sid) admin-session #t))
+    (check-equal? d4 "404")
+    (define-values (d5 db5 ignore-d5) (request "POST" "/api/account/sessions/close" (hash 'id sid) alice-second))
+    (check-equal? d5 "200")
+    (check-equal? (length (hash-ref db5 'sessions)) 2)
+    (define-values (d6 db6 ignore-d6) (request "POST" "/api/account/me" (hash) token))
+    (check-equal? (hash-ref db6 'error) "account-required")
+    (define-values (d7 ignore-d7 ignore2-d7) (request "POST" "/api/account/sessions" (hash)))
+    (check-equal? d7 "401")
 
     ;; Every file of one account lives in its directory and is not the
     ;; other account's; the owner's is the default directory.

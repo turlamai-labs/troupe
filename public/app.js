@@ -1702,7 +1702,7 @@ function renderLark(body) {
   s.appendChild(card); body.appendChild(s);
 }
 function renderSettings() {
-  var TAB_TITLES = { engines: L('引擎', 'Engines'), connectors: L('连接', 'Connectors'), channels: L('渠道', 'Channels'), notify: L('通知', 'Notifications'), access: L('访问', 'Access'), account: L('账户与外观', 'Account and appearance') };
+  var TAB_TITLES = { engines: L('引擎', 'Engines'), connectors: L('连接', 'Connectors'), channels: L('渠道', 'Channels'), notify: L('通知', 'Notifications'), access: L('访问', 'Access'), devices: L('设备', 'Devices'), account: L('账户与外观', 'Account and appearance') };
   $('settingsTitle').textContent = TAB_TITLES[settingsTab] || '';
   // Manage tabs are chosen in the sidebar; the inner tabs only cover account-side pages.
   var manage = /^(engines|connectors|channels)$/.test(settingsTab);
@@ -1779,6 +1779,38 @@ function renderSettings() {
     }
     var s5 = section(L('手机应用', 'Phone apps'), L('iPhone、iPad 和 Android 的原生应用是手机上唯一的入口；通知只带一句「有智能体在等你」，内容回到这台服务器上取。', 'Native apps on iPhone, iPad and Android are the only phone entry. A notification carries just "an agent needs you"; the content is fetched from this server.'));
     body.appendChild(s4); body.appendChild(s5);
+  } else if (settingsTab === 'devices') {
+    // The sessions this account has open, each with the device it was
+    // opened on. The desktop window has no session, so it has nothing to list.
+    var sd = section(L('设备', 'Devices'), L('登录过这个账号的浏览器和客户端。丢了设备就在这里把它下线。', 'Browsers and clients signed in to this account. Sign a lost device out from here.'));
+    var cd = h('div', 'card'); cd.style.padding = '0 16px';
+    var loadingD = h('div', 'setting', L('读取中…', 'Loading…')); cd.appendChild(loadingD);
+    sd.appendChild(cd); body.appendChild(sd);
+    fetch('/api/account/sessions', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
+      if (current.view !== 'settings' || settingsTab !== 'devices') return;
+      loadingD.remove();
+      if (!j.ok) {
+        // The desktop window: no session, nothing to list.
+        cd.appendChild(setting(L('这部设备', 'This device'), L('桌面应用是这台电脑的本机窗口，不用登录。登录过服务器的浏览器会列在这里。', 'The desktop app is this computer\'s own window and does not sign in. Browsers that signed in to the server are listed here.'), h('span', 'pill idle', L('本机', 'Local'))));
+        return;
+      }
+      var rows = j.sessions || [];
+        if (!rows.length) { cd.appendChild(setting(L('没有其他设备', 'No other devices'), null, null)); return; }
+        rows.sort(function (a, b) { return b.last - a.last; });
+        rows.forEach(function (row) {
+          var right;
+          if (row.current) right = h('span', 'pill idle', L('当前设备', 'This device'));
+          else { right = h('button', 'sm', L('下线', 'Sign out')); right.addEventListener('click', function () {
+            fetch('/api/account/sessions/close', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: row.id }) })
+              .then(function (r) { return r.json(); }).then(function (j2) { if (!j2.ok) setStatus(L('下线失败：' + (j2.error || ''), 'Could not sign out: ' + (j2.error || ''))); renderSettings(); })
+              .catch(function (e) { setStatus(L('下线失败：' + e.message, 'Could not sign out: ' + e.message)); });
+          }); }
+          var name = row.device || L('未知设备', 'Unknown device');
+          var platform = (name.indexOf(' on ') > 0 ? name.split(' on ')[1] : '');
+          var desc = (row.last ? L('最近使用 ', 'Last used ') + relWhen(row.last) : L('最近使用时间未知', 'Last use unknown')) + (platform ? ' · ' + platform : '');
+          cd.appendChild(setting(name, desc, right));
+        });
+      }).catch(function (e) { setStatus(L('读取设备失败：' + e.message, 'Could not read devices: ' + e.message)); });
   } else if (settingsTab === 'channels') {
     var s7 = section(L('渠道', 'Channels'), L('你已有的聊天工具和别的客户端，可以直接找到你的智能体。', 'The chat tools you already use, and other clients, can reach your agents.'));
     if (live) { renderLark(body); }

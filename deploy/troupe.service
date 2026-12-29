@@ -1,0 +1,36 @@
+[Unit]
+Description=Troupe self-hosted service
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=troupe
+Group=troupe
+WorkingDirectory=/opt/troupe/current
+# The installation root lives in the state directory; without TROUPE_ROOT
+# the Core would use the service user's platform configuration directory.
+Environment=TROUPE_ROOT=/var/lib/troupe/data
+Environment=HOME=/var/lib/troupe
+# Racket first, then the Node that engine adapters (codex-acp, claude-agent-acp)
+# are launched through; the service user has no login shell to set a PATH.
+Environment=PATH=/opt/racket/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/opt/racket/bin/racket server.rkt --public 8087
+StateDirectory=troupe
+StateDirectoryMode=0750
+UMask=0077
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/troupe
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target

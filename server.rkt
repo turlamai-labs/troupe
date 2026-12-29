@@ -23,11 +23,12 @@
          racket/runtime-path
          racket/string
          racket/tcp
+         (only-in "troupe/core/accounts.rkt" accounts-load)
          "shared/engine/main.rkt")
 
 (define-runtime-path public "public")
 
-(provide troupe-serve! start-lan-proxy! start-public-proxy! lan-address)
+(provide troupe-serve! start-lan-proxy! start-public-proxy! lan-address rewrite-head)
 
 ;; The page directory: next to the program (portable and installer
 ;; layouts), or Contents/Resources/public when the program sits inside a
@@ -91,8 +92,12 @@
 
 ;; The loopback server is addressed as 127.0.0.1 and treats any other
 ;; origin as a cross-site page; the proxy speaks for the phone, which
-;; has already shown the token, so it names the loopback instead. One
-(define (rewrite-head head target-port)
+;; has already shown the token, so it names the loopback instead.
+;; `glaze-token`, when given, is added as the capability cookie to a
+;; request that carries none: the public entry uses it once the
+;; installation is claimed, so the account session is the only gate a
+;; member has to pass (the install token stays the way to claim).
+(define (rewrite-head head target-port [glaze-token #f])
   (define local (format "127.0.0.1:~a" target-port))
   (define with-host
     (regexp-replace* #rx#"(?im:^Host:[^\r\n]*)" head (string->bytes/utf-8 (format "Host: ~a" local))))
@@ -100,9 +105,24 @@
     (regexp-replace* #rx#"(?im:^Origin:[^\r\n]*)" with-host (string->bytes/utf-8 (format "Origin: http://~a" local))))
   (define with-site
     (regexp-replace* #rx#"(?im:^Sec-Fetch-Site:[^\r\n]*)" with-origin #"Sec-Fetch-Site: same-origin"))
-  (if (regexp-match? #rx#"(?im:^Connection:)" with-site)
-      (regexp-replace* #rx#"(?im:^Connection:[^\r\n]*)" with-site #"Connection: close")
-      (bytes-append (subbytes with-site 0 (- (bytes-length with-site) 2)) #"Connection: close\r\n\r\n")))
+  ;; The request head without its final blank line, so a header can be
+  ;; added before it.
+  (define bare
+    (subbytes with-site 0 (- (bytes-length with-site) 2)))
+  (define with-token
+    (cond
+      [(not glaze-token) bare]
+      [(regexp-match? #rx#"(?im:^Cookie:[^\r\n]*glaze_token=)" bare) bare]
+      [(regexp-match? #rx#"(?im:^Cookie:)" bare)
+       (regexp-replace* #rx#"(?im:^Cookie: ([^\r\n]*))" bare
+                        (string->bytes/utf-8 (format "Cookie: \\1; glaze_token=~a" glaze-token)))]
+      [else (bytes-append bare (string->bytes/utf-8 (format "Cookie: glaze_token=~a\r\n" glaze-token)))]))
+  ;; Every branch above ends with one CRLF, so the blank line is one more.
+  (define with-connection
+    (if (regexp-match? #rx#"(?im:^Connection:)" with-token)
+        (regexp-replace* #rx#"(?im:^Connection:[^\r\n]*)" with-token #"Connection: close")
+        (bytes-append with-token #"Connection: close\r\n")))
+  (bytes-append with-connection #"\r\n"))
 
 (define (pump in out)
   (define buf (make-bytes 65536))
@@ -114,12 +134,15 @@
         (flush-output out))
       (loop))))
 
-(define (proxy-connection in out target-port)
+;; `token-thunk` is asked per connection for the capability cookie to add
+;; (or #f for none), so a value that changes while the service runs is
+;; read fresh.
+(define (proxy-connection in out target-port [token-thunk (lambda () #f)])
   (with-handlers ([exn:fail? (lambda (_) (void))])
     (define-values (tin tout) (tcp-connect "127.0.0.1" target-port))
     (define-values (head rest) (read-head in))
     (when (positive? (bytes-length head))
-      (write-bytes (rewrite-head head target-port) tout)
+      (write-bytes (rewrite-head head target-port (token-thunk)) tout)
       (write-bytes rest tout)
       (flush-output tout)
       (define up (thread (lambda () (with-handlers ([exn:fail? void]) (pump in tin)))))
@@ -133,7 +156,7 @@
 ;; LAN entry binds every interface; the public entry binds loopback only,
 ;; because a reverse proxy on the same machine (Caddy, nginx) is the one
 ;; that faces the Internet and terminates TLS.
-(define (start-proxy! proxy-port target-port [bind "0.0.0.0"])
+(define (start-proxy! proxy-port target-port [bind "0.0.0.0"] [token-thunk (lambda () #f)])
   (define listener (tcp-listen proxy-port 16 #t bind))
   (thread
    (lambda ()
@@ -141,12 +164,19 @@
        (define-values (in out)
          (with-handlers ([exn:fail? (lambda (_) (values #f #f))]) (tcp-accept listener)))
        (when in
-         (thread (lambda () (proxy-connection in out target-port)))
+         (thread (lambda () (proxy-connection in out target-port token-thunk)))
          (loop)))))
   (lambda () (with-handlers ([exn:fail? void]) (tcp-close listener))))
 
 (define (start-lan-proxy! lan-port target-port) (start-proxy! lan-port target-port "0.0.0.0"))
-(define (start-public-proxy! proxy-port target-port) (start-proxy! proxy-port target-port "127.0.0.1"))
+
+;; The public entry: once the installation is claimed, every request
+;; reaches the loopback server with the capability cookie, and the
+;; account session decides who it is. Before the claim nothing is added,
+;; so only the person with the printed URL can claim.
+(define (start-public-proxy! proxy-port target-port glaze-token)
+  (start-proxy! proxy-port target-port "127.0.0.1"
+                 (lambda () (and (not (null? (accounts-load))) glaze-token))))
 
 (module+ main
   (define args (vector->list (current-command-line-arguments)))
@@ -171,9 +201,9 @@
      ;; port and sets X-Forwarded-Proto; the first person to open the
      ;; printed URL with its token signs in from outside and claims the
      ;; installation, so only the operator who started the process can.
-     (define stop (start-public-proxy! (add1 port) port))
-     (define token (car (regexp-match #rx"glaze-token=.*" url)))
-     (displayln (format "public: proxy to http://127.0.0.1:~a/ ; claim with https://<your domain>/?~a" (add1 port) token))
+     (define token (cadr (regexp-match #px"glaze-token=([a-z0-9]+)" url)))
+     (define stop (start-public-proxy! (add1 port) port token))
+     (displayln (format "public: proxy to http://127.0.0.1:~a/ ; claim with https://<your domain>/?glaze-token=~a" (add1 port) token))
      (void stop)])
   (flush-output)
   (define never (make-semaphore 0))

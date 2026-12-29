@@ -110,6 +110,47 @@
 (check-true (string-prefix? (lan-get "/api/health" (list (cons "Cookie" (string-append "glaze_token=" token)))) "HTTP/1.1 200"))
 (stop-lan)
 
+;; The public entry: the reverse proxy forwards here. Before the claim
+;; the capability cookie is the only way in (the printed URL); after it,
+;; the account session is the gate: the sign-in routes answer a browser
+;; that has never seen the token, and the API still asks for a session.
+(define public-port (+ port 3))
+(define stop-public (parameterize ([troupe-root root]) (start-public-proxy! public-port port token)))
+(define (via-public method path [body #f] [headers '()])
+  (define payload (if body (string->bytes/utf-8 (jsexpr->string body)) #""))
+  (define-values (in out) (tcp-connect "127.0.0.1" public-port))
+  (fprintf out "~a ~a HTTP/1.1\r\nHost: troupe.example\r\nX-Forwarded-Proto: https\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: ~a\r\n~a\r\n"
+           method path (bytes-length payload)
+           (apply string-append (map (lambda (h) (format "~a: ~a\r\n" (car h) (cdr h))) headers)))
+  (write-bytes payload out)
+  (close-output-port out)
+  (define text (port->string in))
+  (close-input-port in)
+  text)
+(define (public-status text) (cadr (regexp-match #px"HTTP/1\\.1 (\\d+)" text)))
+(define (public-json text) (string->jsexpr (cadr (regexp-match #px"\r\n\r\n(.*)$" text))))
+;; A request head without a Connection header gets one before the blank
+;; line, so the body that follows is untouched.
+(check-equal? (public-status (via-public "POST" "/api/account/login" (hash 'name "x" 'password "yyyyyyyy"))) "401")
+(define claim-text
+  (via-public "POST" "/api/account/claim" (hash 'name "主人" 'password "owner-pass-123")
+               (list (cons "Cookie" (string-append "glaze_token=" token)))))
+(check-equal? (public-status claim-text) "200")
+(check-true (string-contains? claim-text "troupe_session="))
+(check-true (string-contains? claim-text "; Secure"))
+(define wrong (public-json (via-public "POST" "/api/account/login" (hash 'name "主人" 'password "nope-nope-nope"))))
+(check-equal? (hash-ref wrong 'code) "bad-credentials")
+(define signed-in
+  (via-public "POST" "/api/account/login" (hash 'name "主人" 'password "owner-pass-123")))
+(check-equal? (public-status signed-in) "200")
+(check-true (string-contains? signed-in "; Secure"))
+(define session (cadr (regexp-match #px"troupe_session=([a-f0-9]+)" signed-in)))
+(define no-session (public-json (via-public "POST" "/api/agents")))
+(check-equal? (hash-ref no-session 'code) "account-required")
+(define with-session (public-json (via-public "POST" "/api/agents" #f (list (cons "X-Troupe-Session" session)))))
+(check-true (hash-ref with-session 'ok #f))
+(stop-public)
+
 (delete-directory/files root)
 (shutdown)
 

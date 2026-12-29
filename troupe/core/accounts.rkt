@@ -69,6 +69,9 @@
          ;; sessions
          session-open!
          session-account
+         session-touch!
+         sessions-of-account
+         session-close-by-id!
          session-close!
          session-lifetime
          session-cookie-name)
@@ -82,8 +85,17 @@
 (define (path-exists? p)
   (or (file-exists? p) (directory-exists? p)))
 
-(define troupe-root
-  (make-parameter (build-path (find-system-path 'pref-dir) "Troupe")))
+;; The installation root: the platform configuration directory by default,
+;; or the directory TROUPE_ROOT names. A server run by a service manager
+;; has no "configuration directory" of its own, so its unit sets the
+;; variable and the data stays under the state directory systemd gives it.
+(define (default-root)
+  (define given (getenv "TROUPE_ROOT"))
+  (if (and given (positive? (string-length given)))
+      (string->path given)
+      (build-path (find-system-path 'pref-dir) "Troupe")))
+
+(define troupe-root (make-parameter (default-root)))
 
 ;; The account a single-owner installation uses without signing in.
 
@@ -253,6 +265,9 @@
 
 (define session-cookie-name "troupe_session")
 (define session-lifetime (* 30 24 60 60))
+;; How often a session's "last used" is written down: every request
+;; would be a file write for a field that only needs minute precision.
+(define session-touch-interval 60)
 
 (define sessions-lock (make-semaphore 1))
 (define sessions-box (box #f))
@@ -275,8 +290,10 @@
   (rename-file-or-directory tmp (sessions-file) #t))
 
 ;; Opens a session for an account that gave the right password. The token
-;; is returned once; only its hash is stored.
-(define (session-open! name password)
+;; is returned once; only its hash is stored. `device` is the name the
+;; transport read from the request ("Edge on Windows"); it is what the
+;; Devices page shows next to the session.
+(define (session-open! name password [device "unknown"])
   (define a (ormap (lambda (rec)
                      (and (equal? (string-trim (hash-ref rec 'name "")) (string-trim name))
                           (password-matches? password (hash-ref rec 'password ""))
@@ -291,6 +308,8 @@
             (set-box! sessions-box (filter live-session? (unbox sessions-box)))
             (set-box! sessions-box (cons (hasheq 'token (session-token-hash token)
                                                   'account (hash-ref a 'id)
+                                                  'device device
+                                                  'last (current-seconds)
                                                   'expires (+ (current-seconds) session-lifetime))
                                           (unbox sessions-box)))
             (save-sessions!)))
@@ -302,14 +321,61 @@
 (define (session-token-hash token)
   (bytes->hex-string (digest 'sha256 (string->bytes/utf-8 token))))
 
-;; The account a token opens, or #f.
-(define (session-account token)
+;; The session record a token opens, or #f.
+(define (session-record token)
   (and (string? token) (> (string-length token) 0)
        (let ([h (session-token-hash token)])
          (for/first ([s (in-list (load-sessions))]
                      #:when (and (string=? (hash-ref s 'token "") h)
                                  (> (hash-ref s 'expires 0) (current-seconds))))
-           (hash-ref s 'account #f)))))
+           s))))
+
+;; The account a token opens, or #f.
+(define (session-account token)
+  (define s (session-record token))
+  (and s (hash-ref s 'account #f)))
+
+;; Notes that a session was used, at most once per interval.
+(define (session-touch! token)
+  (define s (session-record token))
+  (when (and s (> (- (current-seconds) (hash-ref s 'last 0)) session-touch-interval))
+    (define h (hash-ref s 'token))
+    (call-with-semaphore
+     sessions-lock
+     (lambda ()
+       (set-box! sessions-box (map (lambda (x) (if (string=? (hash-ref x 'token "") h)
+                                                   (hash-set x 'last (current-seconds))
+                                                   x))
+                                   (unbox sessions-box)))
+       (save-sessions!)))))
+
+;; The open sessions of an account for the Devices page: the hash prefix
+;; stands in for the token, which never leaves this module. `current` is
+;; the token of the asking session, marked so the page can tell it apart.
+(define (sessions-of-account account [current #f])
+  (for/list ([s (in-list (load-sessions))]
+             #:when (and (equal? (hash-ref s 'account #f) account) (live-session? s)))
+    (hasheq 'id (substring (hash-ref s 'token "") 0 12)
+            'device (hash-ref s 'device "unknown")
+            'last (hash-ref s 'last 0)
+            'expires (hash-ref s 'expires 0)
+            'current (and current (string=? (hash-ref s 'token "") (session-token-hash current)) #t))))
+
+;; Ends one session of an account by the id the Devices page shows. The
+;; account is checked so one account cannot end another's sessions.
+(define (session-close-by-id! account id)
+  (define prefix (if (and (string? id) (>= (string-length id) 8)) (substring id 0 12) #f))
+  (and prefix
+       (call-with-semaphore
+        sessions-lock
+        (lambda ()
+          (load-sessions)
+          (define mine (filter (lambda (s) (and (equal? (hash-ref s 'account #f) account)
+                                                (string-prefix? (hash-ref s 'token "") prefix)))
+                               (unbox sessions-box)))
+          (set-box! sessions-box (filter (lambda (s) (not (member s mine))) (unbox sessions-box)))
+          (save-sessions!)
+          (pair? mine)))))
 
 (define (session-close! token)
   (define h (session-token-hash token))
