@@ -199,6 +199,15 @@ racket server.rkt --public      # server deployment: loopback port for a reverse
 racket app/cli.rkt status       # the same Core from the terminal
 ```
 
+To package the desktop app on macOS with its icon (the same source as
+the Windows `.ico`), build and then put the icon into the bundle:
+
+```sh
+racket scripts/make-icons.rkt icns
+raco glaze build --entry main.rkt --name Troupe --version "$(cat VERSION)" --icon dist/Troupe.icns --sign - --out dist
+racket scripts/macos-icon.rkt   # .icns into Contents/Resources + Info.plist
+```
+
 `--lan` is for a trusted network (home Wi-Fi): no HTTPS, and the token
 crosses the LAN once in the clear. For reach from anywhere, run the
 server on a machine with a public address and put a reverse proxy in
