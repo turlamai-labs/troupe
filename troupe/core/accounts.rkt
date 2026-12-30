@@ -63,6 +63,9 @@
          account-create!
          account-set-password!
          account-remove!
+         account-expires
+         account-set-expiry!
+         account-expired?
          password-hash
          password-matches?
          sessions-close-account!
@@ -237,6 +240,23 @@
 
 (define (account-remove! id)
   (accounts-save! (filter (lambda (a) (not (equal? (hash-ref a 'id #f) id))) (accounts-load))))
+
+;; The account's validity deadline (epoch seconds), or #f when it does
+;; not expire.
+(define (account-expires id)
+  (define a (account-record id))
+  (and a (hash-ref a 'expires #f)))
+
+(define (account-set-expiry! id expires)
+  (account-update! id (lambda (a)
+                        (if expires (hash-set a 'expires expires) (hash-remove a 'expires)))))
+
+;; Whether the account's validity has passed. An account without an
+;; expiry never expires; `now` is an optional argument so tests do not
+;; sleep.
+(define (account-expired? id [now (current-seconds)])
+  (define e (account-expires id))
+  (and e (> now e)))
 
 ;; ---------- passwords -------------------------------------------------------------
 

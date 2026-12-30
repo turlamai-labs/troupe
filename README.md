@@ -172,7 +172,10 @@ What works today, end to end with Claude Code, Codex, Doubao CLI and ZCode:
   owner invites; each account's data lives in its own directory under the
   installation root. The desktop app and `troupe-cli` are the owner and
   never sign in; a browser signs in with a name and a password (the
-  Settings page claims the installation and invites members). See
+  Settings page claims the installation and invites members). In the
+  hosted service accounts open with an admin-generated activation code
+  that carries a validity period; an expired account redeems another code
+  to renew. Payment plugs into code generation later. See
   `docs/ARCHITECTURE.md`.
 
 **Not yet:** the desktop app connecting to a remote server, push of
