@@ -100,15 +100,17 @@ sh deploy/pack.sh --node [out-dir]   # -> <out-dir>/troupe-node-<sha>.tar.gz
 
 ### 安装
 
-把 `troupe-node-<sha>.tar.gz` 和 `deploy/node-install.sh` 放到目标机器上：
+中枢的 `download/` 目录里放着安装脚本和节点包，所以一条命令就能装：
 
 ```sh
-# 交互式：TTY 上依次问服务器地址、账号、密码（密码不回显）
-sudo bash node-install.sh
+# 交互式：依次问服务器地址、账号、密码（密码不回显），节点包从中枢下载
+curl -fsSL <hub>/download/node-install.sh -o node-install.sh && sudo bash node-install.sh
 
 # 非交互：凭据走环境变量，写入 systemd 凭据 drop-in
 sudo TROUPE_SERVER=https://troupe.example.com TROUPE_ACCOUNT=alice TROUPE_PASSWORD=… bash node-install.sh
 ```
+
+离线机器也可以把 `troupe-node-<sha>.tar.gz` 和 `deploy/node-install.sh` 拷过去再运行；脚本会先用脚本旁的包，其次 `/opt/troupe-node` 里已有的包，最后才从中枢下载。
 
 脚本做的事：
 
