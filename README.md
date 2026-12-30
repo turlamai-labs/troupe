@@ -199,8 +199,23 @@ racket main.rkt                 # the desktop app
 racket server.rkt              # or: the browser entry (prints a token URL; loopback only)
 racket server.rkt --lan         # ...also on the LAN for a phone: prints lan: http://<address>:8088/?glaze-token=…
 racket server.rkt --public      # server deployment: loopback port for a reverse proxy (Caddy/nginx does HTTPS)
+racket client.rkt               # the desktop app as a client of a troupe-server: the window shows the
+                               # server's page and this computer's engines are offered to it as a node
 racket app/cli.rkt status       # the same Core from the terminal
 ```
+
+**Desktop as a client of a server.** `racket client.rkt` opens a
+connect page: the server address, an account of that server and a
+name for this computer. After that the window shows the server's page
+(data and conversations live on the server) and this computer signs in
+to the server as an *engine node*: it polls the server over HTTPS,
+runs a dispatched turn with a local engine (Claude Code, Codex, …) and
+streams the events back. Nothing connects into this computer, so it
+works behind a company network. The node appears on the server's
+Devices page, where it can be signed out; its engines appear in the
+engine list as `<engine> · <computer>`. When the computer is offline,
+a conversation on one of its engines says so instead of failing.
+`racket main.rkt` stays the local app with its own data.
 
 To package the desktop app on macOS with its icon (the same source as
 the Windows `.ico`), build and then put the icon into the bundle:

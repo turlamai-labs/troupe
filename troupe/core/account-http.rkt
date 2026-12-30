@@ -107,6 +107,9 @@
           [(regexp-match? #rx"Safari/" ua) "Safari"]
           [(regexp-match? #rx"curl/" ua) "curl"]
           [(regexp-match? #rx"^troupe-cli" ua) "troupe-cli"]
+          ;; An engine node signs in from the desktop app; its device
+          ;; name says which system it runs on.
+          [(regexp-match? #rx"^troupe-node/" ua) "Troupe node"]
           [else #f]))
   (cond [(and browser system) (format "~a on ~a" browser system)]
         [(or browser system) (or browser system)]

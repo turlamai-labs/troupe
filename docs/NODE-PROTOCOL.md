@@ -20,7 +20,7 @@
 ## 路由
 
 ### POST /api/node/register  {name, platform, engines:[{id,name,installed}]}
-注册或重新关联节点。同一会话重复注册返回同一个 nodeId。响应 `{ok:true, nodeId, interval:25}`。服务端记录：nodeId、所属账号、会话 token、name、platform、engines、lastSeen（=现在）。会话被下线（session 关闭）后，该节点的请求一律 401，节点应停止并提示重新登录。
+注册或重新关联节点。同一会话重复注册返回同一个 nodeId；同一账号下同名设备用新会话注册（桌面端重启后重新登录）也接管原 nodeId，旧会话随后的请求一律 401，挂起中的任务以错误结束。响应 `{ok:true, nodeId, interval:25}`。服务端记录：nodeId、所属账号、会话 token、name、platform、engines、lastSeen（=现在）。会话被下线（session 关闭）后，该节点的请求一律 401，节点应停止并提示重新登录。
 
 ### POST /api/node/poll {nodeId, engines:[{id,name,installed}]}
 长轮询。更新 lastSeen 与 engines。有任务立即返回；无任务最多等 25 秒。响应
