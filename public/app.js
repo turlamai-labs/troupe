@@ -1992,6 +1992,38 @@ function renderSettings() {
       cc.appendChild(setting(L('连接服务器', 'Connect a server'), L('没有服务器时，Troupe 只在这台电脑上使用，不需要账号。', 'Without a server, Troupe runs on this computer only and needs no account.'), null));
       cc.appendChild(form); cc.appendChild(note); cc.appendChild(go);
     }).catch(function () { cc.appendChild(setting(L('云服务', 'Cloud service'), null, h('span', 'pill offline', L('不可用', 'Unavailable')))); });
+
+    // Copy this computer's conversations to the saved server connection.
+    // The cloud-service status route ships with the connection work; if it
+    // is missing (404) or reports no connection, the card stays hidden.
+    var si = section(L('导入本机对话', 'Import local conversations'));
+    var ci = h('div', 'card'); ci.style.padding = '0 16px';
+    var importBtn = h('button', 'primary sm', L('开始导入', 'Start import'));
+    ci.appendChild(setting(L('本机对话', 'Local conversations'),
+      L('把这台电脑上的对话复制到服务器；服务器上已有的同名对话不会重复导入。',
+        'Copy this computer\'s conversations to the server; conversations the server already has are not imported again.'),
+      importBtn));
+    si.appendChild(ci);
+    importBtn.addEventListener('click', function () {
+      importBtn.disabled = true;
+      fetch('/api/import/local', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          importBtn.disabled = false;
+          if (!j.ok) { setStatus(L('导入失败：' + (j.error || ''), 'Import failed: ' + (j.error || ''))); return; }
+          var skipped = (j.skipped || []).length;
+          toast(L('已导入 ' + (j.imported || 0) + ' 段对话' + (skipped ? '，' + skipped + ' 段已存在' : ''),
+                  'Imported ' + (j.imported || 0) + ' conversation(s)' + (skipped ? ', ' + skipped + ' already present' : '')));
+        })
+        .catch(function (e) {
+          importBtn.disabled = false;
+          setStatus(L('导入失败：' + errorReason(e.message), 'Import failed: ' + errorReason(e.message)));
+        });
+    });
+    fetch('/api/client/status', { method: 'POST' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+      if (current.view !== 'settings' || settingsTab !== 'devices') return;
+      if (j && j.connected === true) body.appendChild(si);
+    }).catch(function () {});
     fetch('/api/account/sessions', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
       if (current.view !== 'settings' || settingsTab !== 'devices') return;
       loadingD.remove();

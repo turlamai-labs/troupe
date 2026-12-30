@@ -10,6 +10,8 @@
          glaze/types
          keel/error
          keel/operation
+         json
+         racket/file
          racket/string
          (only-in racket/async-channel make-async-channel async-channel-put async-channel-get)
          (prefix-in core: "../../troupe/core/version.rkt")
@@ -25,6 +27,8 @@
          (prefix-in settings: "../../troupe/core/settings.rkt")
          (prefix-in sys: glaze/sys/main)
          (only-in "../../troupe/core/history.rkt" history-append! history-entries history-summary history-load history-rename! history-delete! history-rewind! history-fork! history-archive! conversation-id?)
+         (only-in "../../troupe/core/import.rkt" import-conversations!)
+         (only-in "../../troupe/core/import-client.rkt" import-local!)
          (only-in "../../troupe/engines/status.rkt" engine-statuses)
          (only-in "../../troupe/core/lark.rkt" lark-status lark-configure! lark-unbind! lark-reload!)
          "../../troupe/core/ops.rkt"
@@ -467,6 +471,39 @@
    (conversations-fork [conversation GString] [keep GInt64])
    (hasheq 'ok #t 'conversation (history-fork! conversation keep))]
 
+  ;; Conversations another installation sent over the API. The request
+  ;; runs under the signed-in account; conversations the account already
+  ;; has are skipped, the rest are appended in order. One batch over the
+  ;; entry limit is refused wholesale, so nothing partial lands.
+  [(POST "api/import/conversations" #:returns GValue)
+   (import-conversations [conversations GValue])
+   (define list (body-list conversations 'conversations "conversations"))
+   (define total-entries
+     (for/sum ([c (in-list list)])
+       (length (body-list (and (hash? c) (hash-ref c 'history (lambda () (hash-ref c "history" #f))))
+                           'history "history"))))
+   (if (> total-entries 2000)
+       (error-response 400 "batch too large" "too-large")
+       (let ([result (import-conversations! list)])
+         (hasheq 'ok #t
+                 'imported (hash-ref result 'imported 0)
+                 'skipped (hash-ref result 'skipped '()))))]
+
+  ;; The desktop shell copies this computer's conversations to the server
+  ;; it signed in to. The saved connection lives in client.json under the
+  ;; installation root; no saved connection means 409 not-connected.
+  [(POST "api/import/local" #:returns GValue)
+   (import-local)
+   (define connection (read-cloud-connection))
+   (if (not connection)
+       (error-response 409 "no saved server connection" "not-connected")
+       (with-handlers ([exn:fail? (lambda (e) (hasheq 'ok #f 'error (exn-message e)))])
+         (let ([result (import-local! #:server (hash-ref connection "server")
+                                       #:token (hash-ref connection "token"))])
+           (hasheq 'ok #t
+                   'imported (hash-ref result 'imported 0)
+                   'skipped (hash-ref result 'skipped '())))))]
+
   ;; Files engines left in conversation directories, and one of them
   ;; for the preview.
   [(POST "api/apps" #:returns GValue)
@@ -643,6 +680,20 @@
                (and (list? l) l))
              '())]
         [else '()]))
+
+;; The saved cloud connection: client.json in the installation root,
+;; written by the sign-in flow on the Devices page. Answers the parsed
+;; hash, or #f when there is no usable server and token.
+(define (read-cloud-connection)
+  (define file (build-path (troupe-root) "client.json"))
+  (and (file-exists? file)
+       (with-handlers ([exn:fail? (lambda (_) #f)])
+         (define j (string->jsexpr (file->string file)))
+         (define (get k) (hash-ref j k (lambda () (hash-ref j (symbol->string k) #f))))
+         (and (hash? j)
+              (non-empty-string? (get 'server))
+              (non-empty-string? (get 'token))
+              (body-map j)))))
 
 ;; Every route runs under the request's account (see account-http.rkt): the
 ;; session cookie decides, and the sign-in routes join the table.
