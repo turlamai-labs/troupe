@@ -357,12 +357,12 @@ function renderRecent() {
     var note = c.state === 'needs' ? L('等你回答', 'Waiting for you') : convState[c.id] === 'working' ? L('工作中', 'Working') : c.state === 'failed' ? L('上一轮失败', 'Last turn failed') : '';
     if (note) { var n = h('span', 'note' + (c.state === 'needs' ? ' needs' : ''), note); b.appendChild(n); }
     b.appendChild(h('span', 'time', c.at ? dayLabel(new Date(c.at * 1000)) : ''));
-    // The row's "more" shows on hover; a right-click opens the same menu.
+    // Persistent trailing "more": opens the actions bottom sheet. The row
+    // itself opens the conversation; the menu never depends on hover/right-click.
     var more = h('span', 'more'); more.title = L('重命名、归档或删除', 'Rename, archive or delete'); more.appendChild(icon('more'));
     more.addEventListener('click', function (e) { e.stopPropagation(); openChatMenu(c, more); });
     b.appendChild(more);
     b.addEventListener('click', function () { show('chat', { chat: c.id }); });
-    b.addEventListener('contextmenu', function (e) { e.preventDefault(); openChatMenu(c, b); });
     list.appendChild(b);
   });
   renderArchivedConvs();
@@ -413,40 +413,18 @@ function openAgent(id) {
 // items are buttons in order.
 var chatMenu = null;
 function closeChatMenu() { if (chatMenu) { chatMenu.remove(); chatMenu = null; } }
+// The row's "more" opens a bottom sheet with the conversation actions;
+// the row itself opens the conversation. No hover-only or right-click
+// path on touch.
 function openChatMenu(conv, anchor) {
-  closeChatMenu();
   var c = conv;
-  chatMenu = h('div', 'menu'); chatMenu.id = 'chatMenu'; chatMenu.setAttribute('role', 'menu');
-  chatMenu.style.cssText = 'right:24px;top:56px';
-  if (anchor) {
-    var r = anchor.getBoundingClientRect();
-    chatMenu.style.right = 'auto';
-    chatMenu.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 184)) + 'px';
-    chatMenu.style.top = Math.min(r.bottom + 4, window.innerHeight - 150) + 'px';
-  }
-  function item(label, fn, danger) {
-    var b = h('button', 'menu-item' + (danger ? ' danger' : ''), label); b.setAttribute('role', 'menuitem'); b.tabIndex = -1;
-    b.addEventListener('click', fn); chatMenu.appendChild(b);
-  }
-  item(L('重命名', 'Rename'), function () { closeChatMenu(); show('chat', { chat: c.id }); renameChat(c); });
-  if (c.archived) {
-    item(L('恢复到对话列表', 'Restore to conversations'), function () { closeChatMenu(); archiveConversation(c, false); });
-  } else {
-    item(L('归档', 'Archive'), function () { closeChatMenu(); archiveConversation(c, true); });
-  }
-  item(L('删除对话…', 'Delete conversation…'), function () { closeChatMenu(); deleteConversation(c, anchor); }, true);
-  // Arrow keys move between the items, Escape closes, as in a native menu.
-  chatMenu.addEventListener('keydown', function (e) {
-    var items = Array.prototype.slice.call(chatMenu.querySelectorAll('[role=menuitem]'));
-    var i = items.indexOf(document.activeElement);
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus(); }
-    else if (e.key === 'Home') { e.preventDefault(); items[0].focus(); }
-    else if (e.key === 'End') { e.preventDefault(); items[items.length - 1].focus(); }
-    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeChatMenu(); var back = anchor && anchor.closest ? anchor.closest('button') : null; if (back) back.focus(); }
+  openSheet({
+    menu: [
+      { label: L('重命名', 'Rename'), fn: function () { show('chat', { chat: c.id }); renameChat(c); } },
+      { label: c.archived ? L('恢复到对话列表', 'Restore to conversations') : L('归档', 'Archive'), fn: function () { archiveConversation(c, !c.archived); } },
+      { label: L('删除对话…', 'Delete conversation…'), danger: true, fn: function () { deleteConversation(c, anchor); } }
+    ]
   });
-  document.body.appendChild(chatMenu);
-  var first = chatMenu.querySelector('button'); if (first) first.focus();
-  setTimeout(function () { document.addEventListener('click', closeChatMenu, { once: true }); }, 0);
 }
 // Deleting is for good: the owner is asked first, with the way out
 // named (archive instead).
@@ -501,9 +479,52 @@ function confirmDialog(opts) {
     cancel.focus();
   });
 }
+// Bottom sheet: backdrop + panel, used for row menus and confirmations.
+// On wide screens it renders as a centered card; on phones it rises from
+// the bottom. Tap the backdrop, press Escape, or the caller's action
+// closes it. `menu` items and `actions` buttons wire their own fn; the
+// promise resolves false on dismiss without an action.
+function openSheet(opts) {
+  return new Promise(function (resolve) {
+    var o = h('div', 'sheet'); o.id = opts.id || 'sheet';
+    var back = h('div', 'sheet-backdrop');
+    var panel = h('div', 'sheet-panel'); panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'true');
+    panel.appendChild(h('div', 'sheet-grab'));
+    if (opts.title) panel.appendChild(h('h2', 'sheet-title', opts.title));
+    if (opts.sub) panel.appendChild(h('p', 'sheet-sub', opts.sub));
+    var body = h('div', 'sheet-body');
+    if (opts.body) body.appendChild(opts.body);
+    if (opts.menu) {
+      var menu = h('div', 'sheet-menu');
+      opts.menu.forEach(function (m) {
+        var b = h('button', 'sheet-menu-item' + (m.danger ? ' danger' : ''), m.label);
+        b.addEventListener('click', function () { close(); m.fn(); });
+        menu.appendChild(b);
+      });
+      body.appendChild(menu);
+    }
+    panel.appendChild(body);
+    if (opts.actions) {
+      var acts = h('div', 'sheet-actions');
+      opts.actions.forEach(function (a) {
+        var b = h('button', a.danger ? 'destructive' : (a.primary ? 'primary' : 'quiet'), a.label);
+        b.addEventListener('click', function () { close(); a.fn(); });
+        acts.appendChild(b);
+      });
+      panel.appendChild(acts);
+    }
+    function close() { o.remove(); document.removeEventListener('keydown', key, true); resolve(false); }
+    function key(e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } }
+    back.addEventListener('click', close);
+    document.addEventListener('keydown', key, true);
+    o.appendChild(back); o.appendChild(panel);
+    document.body.appendChild(o);
+    var first = panel.querySelector('input, select, button'); if (first) first.focus();
+  });
+}
 function renameChat(c) {
   var holder = $('chatName'), input = document.createElement('input');
-  input.type = 'text'; input.value = S(c.title); input.style.cssText = 'font:inherit;font-weight:600;width:min(420px,50vw);padding:0 var(--space-2)';
+  input.type = 'text'; input.value = S(c.title); input.style.cssText = 'font-weight:600;width:min(420px,50vw);padding:0 var(--space-2)';
   holder.replaceWith(input); input.focus(); input.select();
   function done(save) {
     var title = input.value.trim();
@@ -526,6 +547,7 @@ function stateLabel(s) {
 
 // ---- conversation -----------------------------------------------------------------
 var convState = {}; // per conversation: working | idle | offline
+var convNodeLabel = {}; // per conversation: resolved node name from the SSE `node` event
 // The agent a conversation belongs to: looked up through the conversation,
 // never through its id (a conversation id never names an agent).
 function chatAgent() { var c = convById(current.chat); return c && agentById(c.agent); }
@@ -540,6 +562,18 @@ function renderChatHead() {
   $('chatAvatar').textContent = a.initial; $('chatAvatar').className = 'avatar lg' + (a.builtIn ? ' accent' : '');
   $('chatName').textContent = S(a.name);
   $('chatEngine').textContent = a.engine + (a.model && a.model !== '—' ? ' · ' + a.model : '');
+  // Where the turn runs: the SSE `node` event resolves an auto choice to a
+  // name; until it arrives a node engine shows "自动", a chosen node shows
+  // its name.
+  var nodeEl = $('chatNode'), dot = $('chatMetaDot');
+  var resolved = convNodeLabel[c.id];
+  var split = splitEngine(a.engineId);
+  var nodeText = '';
+  if (resolved) nodeText = L('· 在 ', '· on ') + resolved;
+  else if (split.node === 'auto') nodeText = L('· 自动', '· Auto');
+  else if (split.node !== 'local') nodeText = L('· 在 ', '· on ') + nodeName(split.node);
+  nodeEl.hidden = !nodeText; nodeEl.textContent = nodeText;
+  if (dot) dot.hidden = !nodeText;
   $('toName').textContent = S(a.name);
   var toAv = $('composer').querySelector('.to .avatar'); toAv.textContent = a.initial; toAv.className = 'avatar' + (a.builtIn ? ' accent' : '');
   var input = $('input'); input.setAttribute('aria-label', L('给 ' + S(a.name) + ' 发消息', 'Message ' + S(a.name)));
@@ -951,6 +985,7 @@ function sendLive(text) {
       if (!name || !data) return;
       var j = JSON.parse(data);
       if (name === 'chunk') { buf += j.text; reply.text = { zh: buf, en: buf }; renderThread(); }
+      else if (name === 'node') { convNodeLabel[c.id] = j.name || (j.id ? nodeName(j.id) : ''); renderChatHead(); }
       else if (name === 'done') finishTurn(c);
       else if (name === 'question') askLive(c, j);
       else if (name === 'tool') toolLive(c, j);
@@ -966,7 +1001,14 @@ function sendLive(text) {
     }
     return pump();
   })
-  .catch(function (e) { if (e.name !== 'AbortError') fail(e.message); });
+  .catch(function (e) {
+    if (e.name !== 'AbortError') {
+      fail(e.message);
+      // Stream dropped: refetch history so a partially streamed reply is
+      // completed from what the server stored.
+      setTimeout(resyncAfterReconnect, 300);
+    }
+  });
   renderThread(); renderChatHead(); renderRecent();
 }
 // A tool call as the engine reports it: one entry per call, placed before
@@ -1056,6 +1098,48 @@ function autosize() { var t = $('input'); t.style.height = 'auto'; t.style.heigh
 $('input').addEventListener('input', autosize);
 $('stopBtn').addEventListener('click', stop);
 $('newChat').addEventListener('click', function () { newChat(); setTimeout(function () { $('input').focus(); }, 50); });
+
+// ---- viewport / keyboard state ---------------------------------------------------
+// Keep --vvh on the live visual viewport so the composer stays above the
+// mobile keyboard; the dvh value in CSS is the fallback. Never 100vh.
+function applyViewport() {
+  var vv = window.visualViewport;
+  var h = vv ? vv.height : window.innerHeight;
+  document.documentElement.style.setProperty('--vvh', h + 'px');
+}
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', applyViewport);
+  window.visualViewport.addEventListener('scroll', applyViewport);
+}
+window.addEventListener('resize', applyViewport);
+applyViewport();
+
+function blurFocused() {
+  var ae = document.activeElement;
+  if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) ae.blur();
+}
+// Focusing the input jumps to the newest message; scrolling the transcript
+// dismisses the keyboard (iOS on-drag equivalent); tapping blank space does too.
+$('input').addEventListener('focus', function () { var tr = $('transcript'); tr.scrollTop = tr.scrollHeight; });
+$('transcript').addEventListener('touchmove', function () { blurFocused(); }, { passive: true });
+$('transcript').addEventListener('click', function (e) { if (e.target === this || e.target.classList.contains('thread')) blurFocused(); });
+
+// Reconnect: back from the lock screen, after a network switch, or after a
+// stream error — refetch the open conversation's history so no streamed
+// reply is missed; the login session is never dropped.
+function resyncAfterReconnect() {
+  if (!live) return;
+  refreshConversations();
+  if (current.view === 'chat' && current.chat) loadHistory(current.chat);
+}
+document.addEventListener('visibilitychange', function () { if (!document.hidden) resyncAfterReconnect(); });
+window.addEventListener('online', resyncAfterReconnect);
+
+// Conversation list refresh affordance (pull-to-refresh equivalent).
+$('refreshConvs').addEventListener('click', function () {
+  refreshAgents(function () { refreshConversations(); if (current.view === 'chat') renderThread(); });
+  setStatus(L('已刷新', 'Refreshed'));
+});
 
 // ---- detail panel (artifact preview) -------------------------------------------
 var detailOpen = false;
@@ -1164,6 +1248,18 @@ function engineChoices() {
   var ids = Object.keys(liveEngines);
   return ids.length ? ids.map(function (id) { return { id: id, name: liveEngines[id].name || engineName(id) }; }) : engines;
 }
+// Engines for a node choice: the chosen node's reported engines, else the
+// engines on this machine (the "local" and "auto" choices).
+function enginesForNode(nodeVal) {
+  if (nodeVal && nodeVal !== 'auto' && nodeVal !== 'local') {
+    var n = nodeById(nodeVal);
+    if (n && Array.isArray(n.engines) && n.engines.length) {
+      return n.engines.map(function (e) { return { id: e.id, name: e.name || e.id }; });
+    }
+    return [];
+  }
+  return engineChoices();
+}
 // The engine a new member gets, and the one the edit form falls back
 // to: the first engine installed on this computer, else the first one
 // listed. Claude Code is listed first.
@@ -1172,16 +1268,41 @@ function defaultEngine() {
   var installed = all.filter(function (e) { return liveEngines && liveEngines[e.id] && liveEngines[e.id].installed; });
   return (installed[0] || all[0]).id;
 }
+// "本机" is offered when the app runs on this machine with local engines
+// (the desktop window); a browser on a server only sees nodes and auto.
+function hasLocalEngines() { return !live || localShell; }
+function populateNodeSelect(sel) {
+  sel.textContent = '';
+  var auto = document.createElement('option'); auto.value = 'auto'; auto.textContent = L('自动（任选在线节点）', 'Auto (any online node)'); sel.appendChild(auto);
+  if (hasLocalEngines()) { var lo = document.createElement('option'); lo.value = 'local'; lo.textContent = L('本机', 'This machine'); sel.appendChild(lo); }
+  liveNodes.forEach(function (n) {
+    var o = document.createElement('option'); o.value = n.nodeId;
+    o.textContent = (n.name || n.nodeId) + (n.online ? '' : '（' + L('离线', 'offline') + '）');
+    sel.appendChild(o);
+  });
+}
+function populateEngineSelect(sel, nodeVal) {
+  sel.textContent = '';
+  enginesForNode(nodeVal).forEach(function (e) { var o = document.createElement('option'); o.value = e.id; o.textContent = e.name; sel.appendChild(o); });
+}
 var editing = false;
 function openEdit(open) {
   if (open && !live) { setStatus(L('智能体设置只在应用里可改', 'Agent settings are editable in the app')); return; }
   editing = open; $('mEditForm').hidden = !open;
   if (!open) return;
-  var a = agentById(selectedAgent), sel = $('eEngine'); sel.textContent = '';
-  engineChoices().forEach(function (e) { var o = document.createElement('option'); o.value = e.id; o.textContent = e.name; sel.appendChild(o); });
+  var a = agentById(selectedAgent);
+  var nodeSel = $('eNode'), sel = $('eEngine');
+  var split = splitEngine(a.engineId);
+  populateNodeSelect(nodeSel);
+  var nodeExists = Array.prototype.some.call(nodeSel.options, function (o) { return o.value === split.node; });
+  if (!nodeExists) split.node = hasLocalEngines() ? 'local' : 'auto';
+  nodeSel.value = split.node;
+  populateEngineSelect(sel, split.node);
+  nodeSel.onchange = function () { populateEngineSelect(sel, nodeSel.value); };
   $('eName').value = S(a.name); $('eRole').value = S(a.description); $('eInstructions').value = S(a.instructions);
   $('eModel').value = a.model === '—' ? '' : a.model;
-  sel.value = a.engineId || engines.map(function (e) { return e.id; }).filter(function (id) { return engineName(id) === a.engine; })[0] || defaultEngine();
+  var engIds = Array.prototype.map.call(sel.options, function (o) { return o.value; });
+  sel.value = engIds.indexOf(split.engine) >= 0 ? split.engine : (engIds[0] || defaultEngine());
 }
 $('mEdit').addEventListener('click', function () { openEdit(!editing); });
 $('eCancel').addEventListener('click', function () { openEdit(false); });
@@ -1189,7 +1310,7 @@ $('eSave').addEventListener('click', function () {
   var a = agentById(selectedAgent);
   agentAction('/api/agents/update', {
     id: a.id, name: $('eName').value.trim() || a.name, description: $('eRole').value.trim(), instructions: $('eInstructions').value.trim(),
-    engine: $('eEngine').value, model: $('eModel').value.trim() || 'default'
+    engine: composeEngine($('eNode').value, $('eEngine').value), model: $('eModel').value.trim() || 'default'
   }, L('已保存 ' + S(a.name) + ' 的设置', 'Saved settings for ' + S(a.name)), false);
 });
 // Calls one member operation; the answer carries the member and the
@@ -1216,8 +1337,12 @@ $('addMember').addEventListener('click', function () {
   if (!live) { setStatus(L('新建智能体：原型里不创建', 'New Agent: not created in the prototype')); return; }
   current.open = true; show('agents');
   var name = L('新智能体', 'New agent');
+  // Preselect the account's default node; the owner can change it in the
+  // edit form that opens next.
+  var defNode = nodeDefault !== 'auto' && nodeById(nodeDefault) ? nodeDefault : 'auto';
+  var defEng = (enginesForNode(defNode)[0] || {}).id || defaultEngine();
   fetch('/api/agents/create', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ fields: { name: name, engine: defaultEngine(), model: 'default' } }) })
+    body: JSON.stringify({ fields: { name: name, engine: composeEngine(defNode, defEng), model: 'default' } }) })
     .then(function (r) { return r.json(); })
     .then(function (j) {
       if (!j.ok) throw new Error(j.message || 'failed');
@@ -1755,6 +1880,77 @@ if (live) fetch('/api/engines', { method: 'POST' }).then(function (r) { return r
   liveEngines = {}; (j.engines || []).forEach(function (e) { liveEngines[e.id] = e; });
   if (current.view === 'settings' && settingsTab === 'engines') renderSettings();
 }).catch(function () {});
+// Nodes: the computers (desktop or cloud) that run engines for this
+// account. Every signed-in device sees the same data; remote operation
+// controls a node. `default` is the node a new agent starts on: "auto"
+// or a nodeId.
+var liveNodes = [];
+var nodeDefault = 'auto';
+function loadNodes(after) {
+  fetch('/api/nodes', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
+    liveNodes = (j && j.ok) ? (j.nodes || []) : [];
+    nodeDefault = (j && (j.default || j.default === 0)) ? j.default : 'auto';
+    if (after) after();
+  }).catch(function () { liveNodes = []; if (after) after(); });
+}
+if (live) loadNodes(function () { if (current.view === 'settings' && settingsTab === 'devices') renderSettings(); });
+// Rename a node: bottom sheet with a 1–40 char input.
+function renameNode(node) {
+  var input = document.createElement('input');
+  input.type = 'text'; input.maxLength = 40; input.value = node.name || '';
+  input.setAttribute('aria-label', L('节点名字', 'Node name'));
+  openSheet({
+    title: L('改名节点', 'Rename node'),
+    body: input,
+    actions: [
+      { label: L('取消', 'Cancel'), fn: function () {} },
+      { label: L('保存', 'Save'), primary: true, fn: function () { saveNodeName(node, input.value.trim()); } }
+    ]
+  });
+}
+function saveNodeName(node, name) {
+  if (!name) { setStatus(L('名字不能空', 'Name cannot be empty')); return; }
+  fetch('/api/nodes/rename', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nodeId: node.nodeId, name: name }) })
+    .then(function (r) { return r.json(); }).then(function (j) {
+      if (!j.ok) { setStatus(L('改名失败：' + (j.error || ''), 'Could not rename: ' + (j.error || ''))); return; }
+      setStatus(L('已改名', 'Renamed')); loadNodes(renderSettings);
+    })
+    .catch(function (e) { setStatus(L('改名失败：' + errorReason(e.message), 'Could not rename: ' + errorReason(e.message))); });
+}
+// Take a node offline: confirm in a sheet, then close its session.
+function closeNode(node) {
+  openSheet({
+    title: L('下线这个节点？', 'Take this node offline?'),
+    sub: L('它上面正在跑的对话会回到等待状态；本机数据不受影响。', 'Turns running there go back to waiting; this machine\'s data is untouched.'),
+    actions: [
+      { label: L('取消', 'Cancel'), fn: function () {} },
+      { label: L('下线', 'Sign out'), danger: true, fn: function () { doCloseNode(node); } }
+    ]
+  });
+}
+function doCloseNode(node) {
+  fetch('/api/nodes/close', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nodeId: node.nodeId }) })
+    .then(function (r) { return r.json(); }).then(function (j) {
+      if (!j.ok) { setStatus(L('下线失败：' + (j.error || ''), 'Could not sign out: ' + (j.error || ''))); return; }
+      loadNodes(renderSettings);
+    })
+    .catch(function (e) { setStatus(L('下线失败：' + errorReason(e.message), 'Could not sign out: ' + errorReason(e.message))); });
+}
+function nodeById(id) { return liveNodes.filter(function (n) { return n.nodeId === id; })[0]; }
+function nodeName(id) { var n = nodeById(id); return n ? (n.name || n.nodeId) : id; }
+// Engine id encodes where the engine runs: plain id = this machine,
+// `node:auto:<engineId>` = any online node, `node:<nodeId>:<engineId>`
+// = the chosen node.
+function splitEngine(engineId) {
+  var m = /^node:(auto|[^:]+):(.+)$/.exec(engineId || '');
+  if (m) return { node: m[1] === 'auto' ? 'auto' : m[1], engine: m[2] };
+  return { node: 'local', engineId: engineId, engine: engineId };
+}
+function composeEngine(nodeVal, engineId) {
+  if (nodeVal === 'local' || !nodeVal) return engineId;
+  if (nodeVal === 'auto') return 'node:auto:' + engineId;
+  return 'node:' + nodeVal + ':' + engineId;
+}
 // Owner preferences the Core keeps (notifications); the prototype has no Core.
 var liveSettings = {};
 if (live) fetch('/api/settings', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
@@ -1948,145 +2144,121 @@ function renderSettings() {
     var s5 = section(L('手机应用', 'Phone apps'), L('iPhone、iPad 和 Android 的原生应用是手机上唯一的入口；通知只带一句「有智能体在等你」，内容回到这台服务器上取。', 'Native apps on iPhone, iPad and Android are the only phone entry. A notification carries just "an agent needs you"; the content is fetched from this server.'));
     body.appendChild(s4); body.appendChild(s5);
   } else if (settingsTab === 'devices') {
-    // The sessions this account has open, each with the device it was
-    // opened on. The desktop window has no session, so it has nothing to list.
-    var sd = section(L('设备', 'Devices'), L('登录过这个账号的浏览器和客户端。丢了设备就在这里把它下线。', 'Browsers and clients signed in to this account. Sign a lost device out from here.'));
-    var cd = h('div', 'card'); cd.style.padding = '0 16px';
-    var loadingD = h('div', 'setting', L('读取中…', 'Loading…')); cd.appendChild(loadingD);
-    sd.appendChild(cd); body.appendChild(sd);
-    // The cloud service: a troupe-server this computer serves as an
-    // engine node. Connected, the window can show the server's page.
-    var s6 = section(L('云服务', 'Cloud service'), L('连接一台 troupe-server：这台电脑的引擎提供给服务器，出门在外用手机也能和它们对话。', 'Connect a troupe-server: this computer\'s engines serve it, so a phone away from home can talk to them.'));
-    var cc = h('div', 'card'); cc.style.padding = '0 16px'; s6.appendChild(cc); body.appendChild(s6);
-    var nodeLabel = function (st) { return st && st[0] === 'online' ? L('在线', 'online') : st && st[0] === 'backoff' ? L('重连中', 'reconnecting') : st && st[0] === 'unauthorized' ? L('需要重新登录', 'sign in again') : L('连接中', 'connecting'); };
-    fetch('api/client/status', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
-      if (current.view !== 'settings' || settingsTab !== 'devices') return;
-      if (!j.ok) { cc.appendChild(setting(L('云服务', 'Cloud service'), L('这个版本的服务端还没有云服务接口。', 'This build has no cloud service interface.'), h('span', 'pill offline', L('不可用', 'Unavailable')))); return; }
-      if (j.connected) {
-        var open = h('button', 'sm', L('在窗口中打开', 'Open in this window'));
-        open.addEventListener('click', function () { fetch('api/client/open', { method: 'POST' }); });
-        var off = h('button', 'sm', L('断开，只在本机使用', 'Disconnect'));
-        off.addEventListener('click', function () { if (confirm(L('断开后这台电脑的引擎不再提供给服务器；本机的对话和设置不受影响。', 'This computer\'s engines stop serving the server; local conversations and settings stay.'))) fetch('api/client/disconnect', { method: 'POST' }).then(function () { renderSettings(); }); });
-        var ctl = h('span'); ctl.style.cssText = 'display:inline-flex;gap:8px;align-items:center'; ctl.appendChild(open); ctl.appendChild(off);
-        cc.appendChild(setting(j.server, L('账号 ', 'Account ') + j.account + L(' · 这台电脑显示为 ', ' · this computer is listed as ') + j.device, pill(j.node && j.node[0] === 'online' ? 'idle' : 'offline', nodeLabel(j.node))));
-        cc.appendChild(setting(L('本机模式', 'Local mode'), L('窗口现在显示服务器上的对话；重新打开应用回到本机模式，节点继续在后台运行。', 'The window shows the server\'s conversations; reopening the app returns to local mode while the node keeps running.'), ctl));
-        return;
-      }
-      var srv = textField(L('服务器地址', 'Server address'), 'csServer'); srv.querySelector('input').placeholder = 'https://';
-      var nm = textField(L('账号', 'Account'), 'csName');
-      var pw = passwordField(L('密码', 'Password'), 'csPassword');
-      var dv = textField(L('这台电脑显示为', 'This computer is listed as'), 'csDevice');
-      var note = h('div', 'setting'); note.style.cssText = 'color:var(--muted);font-size:12px';
-      var go = h('button', 'primary sm', L('连接服务器', 'Connect')); go.style.marginTop = '8px';
-      var form = h('div'); form.style.cssText = 'display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end';
-      [srv, nm, pw, dv].forEach(function (f) { form.appendChild(f); });
-      go.addEventListener('click', function () {
-        go.disabled = true; note.textContent = L('正在连接…', 'Connecting…');
-        fetch('api/client/connect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ server: $('csServer').value.trim(), name: $('csName').value.trim(), password: $('csPassword').value, device: $('csDevice').value.trim() }) })
-          .then(function (r) { return r.json(); }).then(function (j2) {
-            go.disabled = false;
-            if (!j2.ok) { note.textContent = L('连接失败：', 'Could not connect: ') + (j2.message || ''); return; }
-            note.textContent = L('已连接。', 'Connected.');
-          }).catch(function (e) { go.disabled = false; note.textContent = L('连接失败：', 'Could not connect: ') + errorReason(e.message); });
-      });
-      cc.appendChild(setting(L('连接服务器', 'Connect a server'), L('没有服务器时，Troupe 只在这台电脑上使用，不需要账号。', 'Without a server, Troupe runs on this computer only and needs no account.'), null));
-      cc.appendChild(form); cc.appendChild(note); cc.appendChild(go);
-    }).catch(function () { cc.appendChild(setting(L('云服务', 'Cloud service'), null, h('span', 'pill offline', L('不可用', 'Unavailable')))); });
+    // Nodes: the computers that run engines. Remote operation controls a
+    // node; every signed-in device sees the same data, there is no
+    // "switch device".
+    var sd = section(L('节点', 'Nodes'), L('这些设备登录的是同一份数据；节点是运行引擎的电脑，远程操作就是在控制节点。', 'These devices sign in to the same data; a node is the computer running the engines, and remote operation controls that node.'));
+    var nodesCard = h('div', 'card'); nodesCard.style.padding = '0 16px';
+    var nodesList = h('div', 'node-list'); nodesList.style.padding = 'var(--space-2) 0';
+    var nodesLoading = h('div', 'setting', L('读取中…', 'Loading…'));
+    nodesList.appendChild(nodesLoading);
+    nodesCard.appendChild(nodesList);
+    // The node a new agent starts on: auto or a chosen node.
+    var defRow = h('div', 'node-default');
+    var defLabel = h('label', null, L('新建智能体默认用：', 'New agents default to:'));
+    var defSel = document.createElement('select'); defSel.setAttribute('aria-label', L('默认节点', 'Default node'));
+    defRow.appendChild(defLabel); defRow.appendChild(defSel);
+    nodesCard.appendChild(defRow);
+    sd.appendChild(nodesCard); body.appendChild(sd);
 
-    // Copy this computer's conversations to the saved server connection.
-    // The cloud-service status route ships with the connection work; if it
-    // is missing (404) or reports no connection, the card stays hidden.
-    var si = section(L('导入本机对话', 'Import local conversations'));
-    var ci = h('div', 'card'); ci.style.padding = '0 16px';
-    var importBtn = h('button', 'primary sm', L('开始导入', 'Start import'));
-    ci.appendChild(setting(L('本机对话', 'Local conversations'),
-      L('把这台电脑上的对话复制到服务器；服务器上已有的同名对话不会重复导入。',
-        'Copy this computer\'s conversations to the server; conversations the server already has are not imported again.'),
-      importBtn));
-    si.appendChild(ci);
-    importBtn.addEventListener('click', function () {
-      importBtn.disabled = true;
-      fetch('/api/import/local', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
-        .then(function (r) { return r.json(); })
-        .then(function (j) {
-          importBtn.disabled = false;
-          if (!j.ok) { setStatus(L('导入失败：' + (j.error || ''), 'Import failed: ' + (j.error || ''))); return; }
-          var skipped = (j.skipped || []).length;
-          toast(L('已导入 ' + (j.imported || 0) + ' 段对话' + (skipped ? '，' + skipped + ' 段已存在' : ''),
-                  'Imported ' + (j.imported || 0) + ' conversation(s)' + (skipped ? ', ' + skipped + ' already present' : '')));
-        })
-        .catch(function (e) {
-          importBtn.disabled = false;
-          setStatus(L('导入失败：' + errorReason(e.message), 'Import failed: ' + errorReason(e.message)));
-        });
-    });
-    fetch('/api/client/status', { method: 'POST' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
-      if (current.view !== 'settings' || settingsTab !== 'devices') return;
-      if (j && j.connected === true) body.appendChild(si);
-    }).catch(function () {});
-    fetch('/api/account/sessions', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
-      if (current.view !== 'settings' || settingsTab !== 'devices') return;
-      loadingD.remove();
-      if (!j.ok) {
-        // The desktop window: no session, nothing to list.
-        cd.appendChild(setting(L('这部设备', 'This device'), L('桌面应用是这台电脑的本机窗口，不用登录。登录过服务器的浏览器会列在这里。', 'The desktop app is this computer\'s own window and does not sign in. Browsers that signed in to the server are listed here.'), h('span', 'pill idle', L('本机', 'Local'))));
-        return;
-      }
-      var rows = j.sessions || [];
-        if (!rows.length) { cd.appendChild(setting(L('没有其他设备', 'No other devices'), null, null)); return; }
-        rows.sort(function (a, b) { return b.last - a.last; });
-        rows.forEach(function (row) {
-          var right;
-          if (row.current) right = h('span', 'pill idle', L('当前设备', 'This device'));
-          else { right = h('button', 'sm', L('下线', 'Sign out')); right.addEventListener('click', function () {
-            fetch('/api/account/sessions/close', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: row.id }) })
-              .then(function (r) { return r.json(); }).then(function (j2) { if (!j2.ok) setStatus(L('下线失败：' + (j2.error || ''), 'Could not sign out: ' + (j2.error || ''))); renderSettings(); })
-              .catch(function (e) { setStatus(L('下线失败：' + errorReason(e.message), 'Could not sign out: ' + errorReason(e.message))); });
-          }); }
-          var name = row.device || L('未知设备', 'Unknown device');
-          var platform = (name.indexOf(' on ') > 0 ? name.split(' on ')[1] : '');
-          var desc = (row.last ? L('最近使用 ', 'Last used ') + relWhen(row.last) : L('最近使用时间未知', 'Last use unknown')) + (platform ? ' · ' + platform : '');
-          cd.appendChild(setting(name, desc, right));
-        });
-      }).catch(function (e) { setStatus(L('读取设备失败：' + errorReason(e.message), 'Could not read devices: ' + errorReason(e.message))); });
-
-    // Engine nodes: desktop clients on other machines that register their
-    // local engines with this server. The page lists them and can drop a
-    // node's session from here.
-    var sn = section(L('引擎节点', 'Engine nodes'), L('在其他电脑上运行的 Troupe 桌面端，把本机引擎接进来。节点离线时，上面的智能体会提示回到那台电脑登录。', 'Desktop Troupe running on other machines, contributing their local engines. When a node goes offline, its agents ask you to sign in on that machine.'));
-    var cn = h('div', 'card'); cn.style.padding = '0 16px';
-    var loadingN = h('div', 'setting', L('读取中…', 'Loading…')); cn.appendChild(loadingN);
-    sn.appendChild(cn); body.appendChild(sn);
     function nodePlatform(p) {
       if (p === 'macos') return 'macOS';
       if (p === 'windows') return 'Windows';
       if (p === 'linux') return 'Linux';
       return p || '';
     }
-    fetch('/api/nodes', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
-      if (current.view !== 'settings' || settingsTab !== 'devices') return;
-      loadingN.remove();
-      var nodes = (j && j.ok) ? (j.nodes || []) : [];
-      if (!nodes.length) { cn.appendChild(setting(L('还没有接入节点', 'No connected nodes yet'), L('在另一台电脑上登录同一个账号，那边的桌面端会出现在这里。', 'Sign in to the same account on another machine; its desktop client shows up here.'), null)); return; }
-      nodes.forEach(function (node) {
-        var engineNames = (node.engines || []).map(function (e) { return e.name || e.id; }).filter(Boolean).join('、');
-        var parts = [];
-        if (engineNames) parts.push(engineNames);
-        var plat = nodePlatform(node.platform);
-        if (plat) parts.push(plat);
-        if (node.lastSeen) parts.push(L('上次在线 ', 'Last seen ') + relWhen(node.lastSeen));
-        var pillNode = h('span', node.online ? 'pill idle' : 'pill offline', node.online ? L('在线', 'Online') : L('离线', 'Offline'));
-        var drop = h('button', 'sm', L('下线', 'Sign out'));
-        drop.addEventListener('click', function () {
-          fetch('/api/nodes/close', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nodeId: node.nodeId }) })
-            .then(function (r) { return r.json(); }).then(function (j2) { if (!j2.ok) setStatus(L('下线失败：' + (j2.error || ''), 'Could not sign out: ' + (j2.error || ''))); renderSettings(); })
-            .catch(function (e) { setStatus(L('下线失败：' + errorReason(e.message), 'Could not sign out: ' + errorReason(e.message))); });
-        });
-        var right = h('span'); right.style.cssText = 'display:inline-flex;align-items:center;gap:8px';
-        right.appendChild(pillNode); right.appendChild(drop);
-        cn.appendChild(setting(node.name || node.nodeId, parts.join(' · '), right));
+    function nodeCardEl(node) {
+      var card = h('div', 'node-card');
+      var top = h('div', 'node-top');
+      top.appendChild(h('span', 'node-name', node.name || node.nodeId));
+      var plat = nodePlatform(node.platform);
+      if (plat) top.appendChild(h('span', 'node-plat', plat));
+      top.appendChild(h('span', 'grow'));
+      top.appendChild(h('span', node.online ? 'pill idle' : 'pill offline', node.online ? L('在线', 'Online') : L('离线', 'Offline')));
+      card.appendChild(top);
+      var running = node.running || [];
+      if (running.length) {
+        var run = h('div', 'node-run');
+        run.appendChild(document.createTextNode(L('正在跑：', 'Running: ')));
+        run.appendChild(h('b', null, running.map(function (r) { return r.title || r.conversation; }).filter(Boolean).join('、')));
+        card.appendChild(run);
+      }
+      var acts = h('div', 'node-actions');
+      var rename = h('button', 'sm', L('改名', 'Rename'));
+      rename.addEventListener('click', function () { renameNode(node); });
+      var off = h('button', 'sm', L('下线', 'Sign out')); off.style.color = 'var(--danger)';
+      off.addEventListener('click', function () { closeNode(node); });
+      acts.appendChild(rename); acts.appendChild(off);
+      card.appendChild(acts);
+      return card;
+    }
+    function fillNodes() {
+      nodesLoading.remove();
+      nodesList.textContent = '';
+      if (!liveNodes.length) {
+        nodesList.appendChild(settingRow(L('还没有接入节点', 'No connected nodes yet'),
+          L('在另一台电脑上登录同一个账号，那边的桌面端会出现在这里。', 'Sign in to the same account on another machine; its desktop client shows up here.'), null));
+      } else {
+        liveNodes.forEach(function (node) { nodesList.appendChild(nodeCardEl(node)); });
+      }
+      defSel.textContent = '';
+      var auto = document.createElement('option'); auto.value = 'auto'; auto.textContent = L('自动', 'Auto'); defSel.appendChild(auto);
+      liveNodes.forEach(function (n) {
+        var o = document.createElement('option'); o.value = n.nodeId;
+        o.textContent = (n.name || n.nodeId) + (n.online ? '' : '（' + L('离线', 'offline') + '）');
+        defSel.appendChild(o);
       });
-    }).catch(function (e) { setStatus(L('读取节点失败：' + errorReason(e.message), 'Could not read nodes: ' + errorReason(e.message))); });
+      defSel.value = nodeDefault;
+    }
+    defSel.addEventListener('change', function () {
+      fetch('/api/nodes/default', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ default: defSel.value }) })
+        .then(function (r) { return r.json(); }).then(function (j) {
+          if (!j.ok) { setStatus(L('保存失败：' + (j.error || ''), 'Could not save: ' + (j.error || ''))); return; }
+          nodeDefault = j.default || defSel.value; setStatus(L('默认节点已保存', 'Default node saved'));
+        })
+        .catch(function (e) { setStatus(L('保存失败：' + errorReason(e.message), 'Could not save: ' + errorReason(e.message))); });
+    });
+    loadNodes(fillNodes);
+
+    // Signed-in sessions: security only, collapsed by default.
+    var fold = h('details', 'sessions-fold');
+    var summary = h('summary');
+    summary.appendChild(h('span', null, L('登录设备 · 安全', 'Signed-in devices · Security')));
+    var badge = h('span', 'count', '0'); summary.appendChild(badge);
+    summary.appendChild(icon('chevron')).classList.add('caret');
+    fold.appendChild(summary);
+    var sbody = h('div', 'sessions-body');
+    sbody.appendChild(h('p', 'section-intro', L('仅用于安全：手机丢了就在这里下线。', 'Security only: sign a lost phone out here.')));
+    var sessList = h('div'); sbody.appendChild(sessList);
+    fold.appendChild(sbody); body.appendChild(fold);
+    fetch('/api/account/sessions', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
+      if (current.view !== 'settings' || settingsTab !== 'devices') return;
+      var rows = (j && j.ok) ? (j.sessions || []) : [];
+      badge.textContent = String(rows.length);
+      if (!rows.length) { sessList.appendChild(settingRow(L('没有其他设备', 'No other devices'), null, null)); return; }
+      rows.sort(function (a, b) { return (b.last || 0) - (a.last || 0); });
+      rows.forEach(function (row) {
+        var right;
+        if (row.current) right = h('span', 'pill idle', L('当前设备', 'This device'));
+        else {
+          right = h('button', 'sm', L('下线', 'Sign out'));
+          right.addEventListener('click', function () {
+            fetch('/api/account/sessions/close', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: row.id }) })
+              .then(function (r) { return r.json(); }).then(function (j2) {
+                if (!j2.ok) setStatus(L('下线失败：' + (j2.error || ''), 'Could not sign out: ' + (j2.error || '')));
+                renderSettings();
+              })
+              .catch(function (e) { setStatus(L('下线失败：' + errorReason(e.message), 'Could not sign out: ' + errorReason(e.message))); });
+          });
+        }
+        var name = row.device || L('未知设备', 'Unknown device');
+        var desc = row.last ? L('最近使用 ', 'Last used ') + relWhen(row.last) : L('最近使用时间未知', 'Last use unknown');
+        var rowEl = h('div', 'session-row');
+        var txt = h('span', 'txt'); txt.appendChild(h('div', 'l1', name)); txt.appendChild(h('div', 'l2', desc));
+        rowEl.appendChild(txt); rowEl.appendChild(right);
+        sessList.appendChild(rowEl);
+      });
+    }).catch(function (e) { setStatus(L('读取设备失败：' + errorReason(e.message), 'Could not read devices: ' + errorReason(e.message))); });
   } else if (settingsTab === 'channels') {
     var s7 = section(L('渠道', 'Channels'), L('你已有的聊天工具和别的客户端，可以直接找到你的智能体。', 'The chat tools you already use, and other clients, can reach your agents.'));
     if (live) { renderLark(s7); }
