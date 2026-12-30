@@ -292,6 +292,8 @@ and mcp-stdio. No Node, no browser runtime beyond the system webview.
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the system fits together,
   the engine adapter and the engine status table (Chinese)
+- [docs/NODE-PROTOCOL.md](docs/NODE-PROTOCOL.md): the node protocol, the hub/node
+  topology and the headless Linux node install (Chinese)
 - [docs/PRODUCT.md](docs/PRODUCT.md): who it is for, what it ships as, and
   the trust boundary (Chinese)
 - [design/DESIGN.md](design/DESIGN.md): the review parameters of the

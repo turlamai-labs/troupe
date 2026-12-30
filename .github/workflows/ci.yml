@@ -62,7 +62,7 @@ jobs:
         run: raco test tests/update-test.rkt
 
       - name: Entry modules compile
-        run: raco make main.rkt server.rkt verify.rkt app/cli.rkt app/mcp.rkt
+        run: raco make main.rkt server.rkt verify.rkt app/cli.rkt app/mcp.rkt node.rkt
 
       # The installed bundle has no Racket, so the engine starts Troupe's
       # own MCP server through the troupe-mcp companion built from
