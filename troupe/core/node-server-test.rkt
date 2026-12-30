@@ -73,7 +73,8 @@
 ;; Keep the test off the OS toast path: notifications are a system side
 ;; effect, and a non-ASCII title is outside what this suite asserts.
 (define acct-id (first (account-ids)))
-(with-output-to-file (build-path (account-dir acct-id) "settings.json")
+(make-directory* (account-workspace-dir acct-id default-workspace-id))
+(with-output-to-file (build-path (account-workspace-dir acct-id default-workspace-id) "settings.json")
   (lambda () (display (jsexpr->string (hasheq 'notify.device #f))))
   #:exists 'replace)
 

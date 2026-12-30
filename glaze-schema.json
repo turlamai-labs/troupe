@@ -249,6 +249,34 @@
     },
     {
       "method": "POST",
+      "path": "/api/workspaces"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/create"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/update"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/switch"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/members"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/members/add"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/members/remove"
+    },
+    {
+      "method": "POST",
       "path": "/api/node/register"
     },
     {
@@ -282,6 +310,10 @@
     {
       "method": "POST",
       "path": "/api/nodes/default"
+    },
+    {
+      "method": "POST",
+      "path": "/api/nodes/share"
     },
     {
       "method": "POST",
@@ -1682,6 +1714,30 @@
       },
       {
         "errors": [],
+        "name": "nodesShare",
+        "parameters": [
+          {
+            "name": "nodeId",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "shared",
+            "type": {
+              "kind": "scalar",
+              "name": "Bool"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
         "name": "schedules",
         "parameters": [],
         "result": {
@@ -1731,6 +1787,145 @@
             "type": {
               "kind": "scalar",
               "name": "Value"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "workspaces",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "workspacesCreate",
+        "parameters": [
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "workspacesMembers",
+        "parameters": [
+          {
+            "name": "id",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "workspacesMembersAdd",
+        "parameters": [
+          {
+            "name": "id",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "account",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "role",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "workspacesMembersRemove",
+        "parameters": [
+          {
+            "name": "id",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "account",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "workspacesSwitch",
+        "parameters": [
+          {
+            "name": "id",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "workspacesUpdate",
+        "parameters": [
+          {
+            "name": "id",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
             }
           }
         ],
