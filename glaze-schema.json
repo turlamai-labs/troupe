@@ -181,6 +181,34 @@
     },
     {
       "method": "POST",
+      "path": "/api/node/register"
+    },
+    {
+      "method": "POST",
+      "path": "/api/node/poll"
+    },
+    {
+      "method": "POST",
+      "path": "/api/node/event"
+    },
+    {
+      "method": "POST",
+      "path": "/api/node/answer"
+    },
+    {
+      "method": "POST",
+      "path": "/api/node/cancel"
+    },
+    {
+      "method": "POST",
+      "path": "/api/nodes"
+    },
+    {
+      "method": "POST",
+      "path": "/api/nodes/close"
+    },
+    {
+      "method": "POST",
       "path": "/api/account/me"
     },
     {
@@ -1200,6 +1228,144 @@
         "errors": [],
         "name": "larkUnbind",
         "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "nodeAnswer",
+        "parameters": [
+          {
+            "name": "nodeId",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "jobId",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "nodeCancel",
+        "parameters": [
+          {
+            "name": "nodeId",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "jobId",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "nodeEvent",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "nodePoll",
+        "parameters": [
+          {
+            "name": "nodeId",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "engines",
+            "type": {
+              "kind": "scalar",
+              "name": "Value"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "nodeRegister",
+        "parameters": [
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "platform",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "engines",
+            "type": {
+              "kind": "scalar",
+              "name": "Value"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "nodes",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "nodesClose",
+        "parameters": [
+          {
+            "name": "nodeId",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
         "result": {
           "kind": "scalar",
           "name": "Value"

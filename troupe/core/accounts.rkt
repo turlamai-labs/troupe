@@ -77,7 +77,10 @@
          session-close-by-id!
          session-close!
          session-lifetime
-         session-cookie-name)
+         session-cookie-name
+         session-prefix
+         account-snapshot
+         restore-snapshot)
 
 ;; Account ids are lowercase letters, digits and dashes, up to 41 characters.
 (define (valid-account-id? id)
@@ -157,6 +160,25 @@
     (thunk)))
 
 (define (call-with-account id thunk) (with-account id thunk))
+
+;; Snapshot the account-scoped parameters. A streaming response writes its
+;; body after the request wrapper's dynamic extent has exited, so the writer
+;; thread restores these from the snapshot instead of the installation
+;; defaults.
+(define (account-snapshot id)
+  (for/list ([p (in-list (account-files id))])
+    (cons (car p) ((car p)))))
+
+(define (restore-snapshot snapshot thunk)
+  (define saved
+    (for/list ([p (in-list snapshot)])
+      (cons (car p) ((car p)))))
+  (for ([p (in-list snapshot)])
+    ((car p) (cdr p)))
+  (dynamic-wind void thunk
+                (lambda ()
+                  (for ([p (in-list saved)])
+                    ((car p) (cdr p))))))
 
 (define (root-file name) (build-path (troupe-root) name))
 
@@ -396,6 +418,12 @@
           (set-box! sessions-box (filter (lambda (s) (not (member s mine))) (unbox sessions-box)))
           (save-sessions!)
           (pair? mine)))))
+
+;; The short session id a record shows on the Devices page: the hash
+;; prefix, never the token itself. #f when the session is gone.
+(define (session-prefix token)
+  (define s (session-record token))
+  (and s (substring (hash-ref s 'token "") 0 12)))
 
 (define (session-close! token)
   (define h (session-token-hash token))

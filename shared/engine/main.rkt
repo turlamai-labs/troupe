@@ -31,6 +31,7 @@
          "../../troupe/core/account-id.rkt"
          (only-in "../../troupe/core/account-http.rkt" wrap-routes-for-accounts
                                                native-request? current-http-request)
+         (only-in "../../troupe/core/node-server.rkt" node-routes node-engine-values install-node-hooks!)
          (only-in "../../troupe/core/license-http.rkt" license-routes)
          "../../troupe/core/delivery.rkt"
          glaze/browser
@@ -157,6 +158,11 @@
 ;; opens a console window (see main.rkt).
 (void (lark-reload!))
 
+;; Engine nodes: remote engines registered by desktop apps reach this
+;; server over the node routes; the chat layer claims their engine ids
+;; through the hooks installed here.
+(void (install-node-hooks!))
+
 ;; ---------- application pages -------------------------------------------
 ;; One loopback server for the whole app: every application's page is
 ;; served from it, so the page and its backend share an origin and the
@@ -258,7 +264,7 @@
   ;; the version it reports.
   [(POST "api/engines" #:returns GValue)
    (engines)
-   (hasheq 'ok #t 'engines (engine-statuses))]
+   (hasheq 'ok #t 'engines (append (engine-statuses) (node-engine-values (current-account))))]
 
   ;; MCP servers the owner registered; a new engine session gets them all.
   [(POST "api/connectors" #:returns GValue)
@@ -585,4 +591,4 @@
 
 ;; Every route runs under the request's account (see account-http.rkt): the
 ;; session cookie decides, and the sign-in routes join the table.
-(define api (wrap-routes-for-accounts api-routes license-routes))
+(define api (wrap-routes-for-accounts api-routes (append node-routes license-routes)))
