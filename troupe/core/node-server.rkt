@@ -20,11 +20,13 @@
          racket/async-channel
          racket/file
          racket/list
+         racket/set
          racket/string
          (only-in web-server/http/response-structs response/full response?)
-         (only-in "account-id.rkt" current-account)
-         (only-in "accounts.rkt" troupe-root session-account session-close! session-prefix
-                  account-default-node account-set-default-node!)
+         (only-in "account-id.rkt" current-account current-workspace-id default-workspace-id)
+         (only-in "accounts.rkt" troupe-root session-account session-close! session-close-by-id! session-prefix
+                  account-default-node account-set-default-node!
+                  find-workspace workspace-admin?)
          (only-in "account-http.rkt" request-session-token request-admin current-http-request)
          (only-in "chat.rkt" current-question-timeout
                   current-remote-claim current-remote-start current-remote-wait
@@ -76,6 +78,8 @@
               'name (hash-ref rec 'name)
               'platform (hash-ref rec 'platform)
               'engines (hash-ref rec 'engines)
+              'workspace (hash-ref rec 'workspace default-workspace-id)
+              'shared (and (hash-ref rec 'shared #f) #t)
               'lastSeen (hash-ref rec 'lastSeen 0))))
   (define tmp (path-add-extension (nodes-file) ".tmp"))
   (with-output-to-file tmp #:exists 'replace
@@ -100,19 +104,44 @@
             'name (or (hash-ref e 'name "") "")
             'installed (and (hash-ref e 'installed #f) #t))))
 
+;; Old clients sent "<Platform> · <hostname>"; the stored name is the
+;; plain hostname, so the leading platform segment is stripped here too.
+(define (strip-platform-prefix name)
+  (define parts (string-split (or name "") " · "))
+  (string-trim (if (>= (length parts) 2) (last parts) (or name ""))))
+
+;; A fresh registration whose name collides with another node in the same
+;; workspace (offline records included) gets a "(2)", "(3)" suffix.
+(define (unique-node-name ws name)
+  (define taken
+    (for/set ([rec (in-list (hash-values (load-nodes)))]
+              #:when (string=? (hash-ref rec 'workspace default-workspace-id) ws))
+      (hash-ref rec 'name "")))
+  (if (not (set-member? taken name))
+      name
+      (let loop ([n 2])
+        (define candidate (format "~a (~a)" name n))
+        (if (set-member? taken candidate)
+            (loop (add1 n))
+            candidate))))
+
 (define (node-online? rec)
   (> offline-age (- (current-seconds) (hash-ref rec 'lastSeen 0))))
 
-(define (lookup-node account node-id)
+(define (find-node node-id)
   (call-with-semaphore nodes-lock
-    (lambda ()
-      (define rec (hash-ref (load-nodes) node-id #f))
-      (and rec (equal? (hash-ref rec 'account) account) rec))))
+    (lambda () (hash-ref (load-nodes) node-id #f))))
+
+(define (lookup-node account node-id)
+  (define rec (find-node node-id))
+  (and rec (equal? (hash-ref rec 'account) account) rec))
 
 (define (session-alive? rec account)
   (equal? (session-account (hash-ref rec 'token #f)) account))
 
 (define (node-register! account token name platform engines [hint #f])
+  (define clean-name (strip-platform-prefix name))
+  (define ws (current-workspace-id))
   (call-with-semaphore nodes-lock
     (lambda ()
       ;; A saved nodeId hint names the record to reuse: the desktop sends
@@ -130,20 +159,26 @@
             (for/or ([rec (in-list (hash-values (load-nodes)))])
               (and (equal? (hash-ref rec 'account) account)
                    (or (equal? (hash-ref rec 'token #f) token)
-                       (equal? (hash-ref rec 'name) name))
+                       (equal? (hash-ref rec 'name) clean-name))
                    rec))))
       (define node-id (or (and existing (hash-ref existing 'nodeId)) (fresh-id "n_")))
       (define rec (or existing (make-hash (list (cons 'poll-ch (make-async-channel))))))
       (define previous (and existing (hash-ref existing 'token #f)))
       (hash-set! rec 'nodeId node-id)
       (hash-set! rec 'account account)
-      ;; A hint-reused record keeps its user-given name; the same-name
-      ;; takeover without a hint still adopts the reported name.
-      (unless hint-rec (hash-set! rec 'name name))
+      ;; A hint-reused record keeps its user-given name; a fresh record's
+      ;; name is made unique within the workspace. A same-name takeover
+      ;; without a hint still adopts the reported name.
+      (unless hint-rec
+        (hash-set! rec 'name (if existing clean-name (unique-node-name ws clean-name))))
       (hash-set! rec 'platform platform)
       (hash-set! rec 'engines engines)
       (hash-set! rec 'lastSeen (current-seconds))
       (hash-set! rec 'token token)
+      ;; The workspace the registering session belongs to; sharing stays
+      ;; an opt-in kept across re-registration.
+      (hash-set! rec 'workspace ws)
+      (unless (hash-has-key? rec 'shared) (hash-set! rec 'shared #f))
       (hash-set! (load-nodes) node-id rec)
       (save-nodes!)
       ;; A take-over ends the earlier session and its waiting jobs.
@@ -169,12 +204,35 @@
         (hasheq 'conversation conversation
                 'title (or (hash-ref summary 'title #f) ""))))))
 
+;; A node is visible to an account when it is the account's own node, or
+;; it was shared by its owner and sits in the account's current workspace.
+;; This governs engine selection and claim; the nodes list itself shows
+;; every node in the current workspace.
+(define (node-visible? rec account)
+  (or (string=? (hash-ref rec 'account "") account)
+      (and (hash-ref rec 'shared #f)
+           (string=? (hash-ref rec 'workspace default-workspace-id)
+                     (current-workspace-id)))))
+
+;; The nodes list: every node registered in the current workspace.
+(define (node-same-workspace? rec)
+  (string=? (hash-ref rec 'workspace default-workspace-id) (current-workspace-id)))
+
+;; The node's own account, or an owner/admin of its workspace, may rename
+;; or close it.
+(define (node-manage-allowed? rec account)
+  (or (string=? (hash-ref rec 'account "") account)
+      (let ([ws (find-workspace (hash-ref rec 'workspace default-workspace-id))])
+        (and ws (workspace-admin? account ws)))))
+
 (define (node-record-value rec)
   (hasheq 'nodeId (hash-ref rec 'nodeId)
           'name (hash-ref rec 'name)
           'platform (hash-ref rec 'platform)
           'engines (hash-ref rec 'engines)
           'online (node-online? rec)
+          'workspace (hash-ref rec 'workspace default-workspace-id)
+          'shared (and (hash-ref rec 'shared #f) #t)
           'lastSeen (hash-ref rec 'lastSeen 0)
           'running (node-running-list (hash-ref rec 'nodeId))
           'sessionId (session-prefix (hash-ref rec 'token #f))))
@@ -183,11 +241,19 @@
   (call-with-semaphore nodes-lock
     (lambda ()
       (for/list ([rec (in-list (hash-values (load-nodes)))]
-                 #:when (equal? (hash-ref rec 'account) account))
+                 #:when (node-same-workspace? rec))
         (node-record-value rec)))))
 
 ;; Engines the node reports, in the engines-list shape the page shows.
+;; Selection follows the claim rule: the account's own nodes plus nodes
+;; shared into the current workspace.
 (define (node-engine-values account)
+  (define visible
+    (call-with-semaphore nodes-lock
+      (lambda ()
+        (for/list ([rec (in-list (hash-values (load-nodes)))]
+                   #:when (node-visible? rec account))
+          rec))))
   (append-map
    (lambda (rec)
      (for/list ([e (in-list (hash-ref rec 'engines '()))])
@@ -197,7 +263,7 @@
                'installed (and (hash-ref e 'installed #f) #t)
                'device (hash-ref rec 'name)
                'nodeId (hash-ref rec 'nodeId))))
-   (nodes-value account)))
+   visible))
 
 ;; ---------- jobs ----------------------------------------------------------------
 
@@ -310,10 +376,10 @@
 (define (engine-label rec local)
   (or (engine-report-name rec local) local))
 
-;; Online nodes of the account, most recently seen first.
+;; Visible online nodes of the account, most recently seen first.
 (define (online-nodes account)
   (sort (for/list ([rec (in-list (hash-values (load-nodes)))]
-                   #:when (and (equal? (hash-ref rec 'account) account) (node-online? rec)))
+                   #:when (and (node-visible? rec account) (node-online? rec)))
           rec)
         > #:key (lambda (r) (hash-ref r 'lastSeen 0))))
 
@@ -325,22 +391,34 @@
   (and m
        (let* ([node-key (cadr m)] [local (caddr m)] [account (current-account)]
               [auto? (equal? node-key "auto")]
-              [fixed (and (not auto?) (lookup-node account node-key))]
+              [fixed (and (not auto?) (find-node node-key))]
               [rec
                (if auto?
                    (for/or ([candidate (in-list (online-nodes account))])
                      (and (member local (map (lambda (e) (hash-ref e 'id ""))
                                              (hash-ref candidate 'engines '())))
                           candidate))
-                   (and fixed (node-online? fixed) fixed))])
-         (unless rec
-           (raise (exn:fail
-                   (if auto?
-                       (format "没有在线的节点能运行 ~a；请在设备页确认节点已连接" (engine-label #f local))
-                       (format "节点「~a」现在离线，~a 无法运行"
-                               (or (and fixed (hash-ref fixed 'name "")) node-key)
-                               (engine-label fixed local)))
-                   (current-continuation-marks))))
+                   fixed)])
+         (cond
+           ;; A node the account may not use (not its own, not shared into
+           ;; this workspace) is refused before anything is dispatched.
+           [(and fixed (not (node-visible? fixed account)))
+            (raise (exn:fail
+                    (format "节点「~a」只供它的所有者使用" (hash-ref fixed 'name node-key))
+                    (current-continuation-marks)))]
+           [(not rec)
+            (raise (exn:fail
+                    (if auto?
+                        (format "没有在线的节点能运行 ~a；请在设备页确认节点已连接" (engine-label #f local))
+                        (format "节点「~a」现在离线，~a 无法运行"
+                                (or (and fixed (hash-ref fixed 'name "")) node-key)
+                                (engine-label fixed local)))
+                    (current-continuation-marks)))]
+           [(and (not auto?) (not (node-online? rec)))
+            (raise (exn:fail (format "节点「~a」现在离线，~a 无法运行"
+                                     (hash-ref rec 'name node-key) (engine-label rec local))
+                             (current-continuation-marks)))]
+         )
          (hasheq 'id (hash-ref rec 'nodeId)
                  'name (hash-ref rec 'name)
                  'engine local))))
@@ -460,17 +538,18 @@
         (node-json (hasheq 'ok #t 'optionId v)))))
 
 (define (node-close! account node-id)
-  (define rec (lookup-node account node-id))
-  (and rec
-       (begin
-         (session-close! (hash-ref rec 'token #f))
-         (call-with-semaphore nodes-lock (lambda () (hash-remove! (load-nodes) node-id)))
-         (save-nodes!)
-         (for ([job (in-list (hash-values jobs))]
-               #:when (equal? (hash-ref job 'nodeId) node-id))
-           (finish-job! job (hasheq 'status 'error 'message "设备已下线"
-                                    'reply (unbox (hash-ref job 'reply)))))
-         (nodes-value account))))
+  (define rec (find-node node-id))
+  (if (and rec (node-manage-allowed? rec account))
+      (begin
+        (session-close! (hash-ref rec 'token #f))
+        (call-with-semaphore nodes-lock (lambda () (hash-remove! (load-nodes) node-id)))
+        (save-nodes!)
+        (for ([job (in-list (hash-values jobs))]
+              #:when (equal? (hash-ref job 'nodeId) node-id))
+          (finish-job! job (hasheq 'status 'error 'message "设备已下线"
+                                   'reply (unbox (hash-ref job 'reply)))))
+        (nodes-value account))
+      #f))
 
 ;; Shared auth check for the node-facing routes: #f is "no such node",
 ;; 'session-dead is a closed or superseded session, otherwise the record.
@@ -510,10 +589,19 @@
 (define node-name-max 40)
 
 (define (node-rename! account node-id name)
-  (define rec (lookup-node account node-id))
-  (and rec
+  (define rec (find-node node-id))
+  (and rec (node-manage-allowed? rec account)
        (begin
          (call-with-semaphore nodes-lock (lambda () (hash-set! rec 'name name)))
+         (save-nodes!)
+         (node-record-value rec))))
+
+;; Sharing is the owner's opt-in: only the node's own account flips it.
+(define (node-share! account node-id shared)
+  (define rec (find-node node-id))
+  (and rec (string=? (hash-ref rec 'account "") account)
+       (begin
+         (call-with-semaphore nodes-lock (lambda () (hash-set! rec 'shared (and shared #t))))
          (save-nodes!)
          (node-record-value rec))))
 
@@ -557,9 +645,12 @@
    (nodes-rename [nodeId GString] [name GString])
    (define account (current-account))
    (define trimmed (string-trim name))
+   (define target (find-node nodeId))
    (cond
-     [(not (request-admin (current-http-request)))
-      (node-error-response 403 "admin-only" "only the admin can rename a node")]
+     [(not target)
+      (node-error-response 404 "no-such-node" "no such node")]
+     [(not (node-manage-allowed? target account))
+      (node-error-response 403 "not-allowed" "only the node's owner or a workspace admin can rename it")]
      [(or (string=? trimmed "") (> (string-length trimmed) node-name-max))
       (node-error-response 400 "bad-name" "name must be 1-40 characters")]
      [else
@@ -584,9 +675,22 @@
       (account-set-default-node! account default)
       (node-json (hasheq 'ok #t 'default default))])]
 
+  [(POST "api/nodes/share" #:returns GValue)
+   (nodes-share [nodeId GString] [shared GBool])
+   (define result (node-share! (current-account) nodeId shared))
+   (if result
+       (node-json (hasheq 'ok #t 'node result))
+       (node-error-response 403 "not-owner" "only the node's owner can share it"))]
+
   [(POST "api/nodes/close" #:returns GValue)
    (nodes-close [nodeId GString])
-   (define result (node-close! (current-account) nodeId))
-   (if result
-       (node-json (hasheq 'ok #t 'nodes result))
-       (node-error-response 404 "no-such-node" "no such node"))])
+   (define account (current-account))
+   (define target (find-node nodeId))
+   (cond
+     [(not target)
+      (node-error-response 404 "no-such-node" "no such node")]
+     [(not (node-manage-allowed? target account))
+      (node-error-response 403 "not-allowed" "only the node's owner or a workspace admin can close it")]
+     [else
+      (define result (node-close! account nodeId))
+      (node-json (hasheq 'ok #t 'nodes result))])])

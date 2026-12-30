@@ -87,7 +87,7 @@
   (make-parameter (lambda (agent conversation text)
                     (error 'app-build "no turn runner is configured"))))
 
-(define stored-apps (box '()))
+(define stored-apps (make-hash))   ;; apps file -> stored record list
 
 (define (apps-dir)
   (build-path (path-only (current-apps-file)) "apps"))
@@ -205,25 +205,28 @@
     (lambda () (display (jsexpr->string (map application->record apps)))))
   (rename-file-or-directory tmp file #t))
 
-;; The record store: every change replaces one app in the box and
-;; writes the whole file, so two surfaces editing different apps never
-;; overwrite each other's app.
+;; The record store: every change replaces one app in the list and writes
+;; the whole file, so two surfaces editing different apps never overwrite
+;; each other's app. The list is cached per apps file so one account's
+;; apps do not leak into another workspace.
 (define (apps-store! a)
-  (define others (for/list ([o (in-list (unbox stored-apps))] #:unless (string=? (application-id o) (application-id a))) o))
-  (set-box! stored-apps (append others (list a)))
-  (save-apps! (unbox stored-apps))
+  (define others (for/list ([o (in-list (apps-all))] #:unless (string=? (application-id o) (application-id a))) o))
+  (define saved (append others (list a)))
+  (hash-set! stored-apps (current-apps-file) saved)
+  (save-apps! saved)
   a)
 
 (define (apps-all)
-  (when (null? (unbox stored-apps))
+  (define file (current-apps-file))
+  (unless (hash-has-key? stored-apps file)
     (define loaded (apps-load))
-    (when loaded (set-box! stored-apps loaded)))
-  (unbox stored-apps))
+    (hash-set! stored-apps file (or loaded '())))
+  (hash-ref stored-apps file))
 
 ;; Forgets what was loaded, so the next read loads the stored records
 ;; again; tests use it to start from their own file.
 (define (apps-reset!)
-  (set-box! stored-apps '()))
+  (hash-clear! stored-apps))
 
 (define (apps-listed)
   (filter (lambda (a) (not (application-archived a))) (apps-all)))

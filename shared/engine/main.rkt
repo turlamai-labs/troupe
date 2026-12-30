@@ -144,16 +144,17 @@
                         (apps:application-change! a prompt)
                         (chat-turn! (agent-engine-id agent) conversation prompt void #f #f (agent-instructions agent) agent)))))
 
-;; One runner and one list per account, started the first time the
-;; account's schedules are read or saved; the runner's thread keeps the
-;; account's file set.
+;; One runner and one list per account and workspace, started the first
+;; time the account's schedules are read or saved; the runner's thread
+;; keeps that account's file set.
 (define schedule-boxes (make-hash))
-(define (schedule-box id)
-  (hash-ref! schedule-boxes id
-             (lambda () (with-account id
+(define (schedule-box account ws)
+  (define key (cons account ws))
+  (hash-ref! schedule-boxes key
+             (lambda () (with-workspace account ws
                           (lambda ()
                             (start-scheduler! (lambda (m c p s) ((schedule-run!) m c p s))))))))
-(define schedules-box (schedule-box default-account))
+(define schedules-box (schedule-box default-account default-workspace-id))
 
 ;; ---------- Lark channel ------------------------------------------------
 ;; One long connection for the whole app, brought up from the stored
@@ -367,7 +368,7 @@
   [(POST "api/chat" #:returns GValue)
    (chat [agent GString] [conversation GString] [text GString])
    (define events (make-async-channel))
-   (define snapshot (account-snapshot (current-account)))
+   (define snapshot (account-snapshot (current-account) (current-workspace-id)))
    ;; The turn runs under the server's custodian and reports through the
    ;; channel; the connection only relays. When the page goes away the
    ;; relay ends and the turn still finishes and is recorded.
@@ -612,17 +613,17 @@
   ;; A kept id keeps its last run so saving does not re-run today's turn.
   [(POST "api/schedules" #:returns GValue)
    (schedules)
-   (hasheq 'ok #t 'schedules (map schedule-value (unbox (schedule-box (current-account)))))]
+   (hasheq 'ok #t 'schedules (map schedule-value (unbox (schedule-box (current-account) (current-workspace-id)))))]
 
   [(POST "api/schedules/save" #:returns GValue)
    (schedules-save [schedules GValue])
-   (define old (unbox (schedule-box (current-account))))
+   (define old (unbox (schedule-box (current-account) (current-workspace-id))))
    (define saved
      (for/list ([v (in-list (body-list schedules 'schedules "schedules"))])
        (define s (schedule-from-value v))
        (define prev (for/first ([o (in-list old)] #:when (equal? (schedule-id o) (schedule-id s))) o))
        (if prev (struct-copy schedule s [last (schedule-last prev)] [last-state (schedule-last-state prev)]) s)))
-   (set-box! (schedule-box (current-account)) saved)
+   (set-box! (schedule-box (current-account) (current-workspace-id)) saved)
    (save-schedules! saved)
    (hasheq 'ok #t 'schedules (map schedule-value saved))]
 
