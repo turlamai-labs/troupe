@@ -1946,6 +1946,44 @@ function renderSettings() {
     var cd = h('div', 'card'); cd.style.padding = '0 16px';
     var loadingD = h('div', 'setting', L('读取中…', 'Loading…')); cd.appendChild(loadingD);
     sd.appendChild(cd); body.appendChild(sd);
+    // The cloud service: a troupe-server this computer serves as an
+    // engine node. Connected, the window can show the server's page.
+    var s6 = section(L('云服务', 'Cloud service'), L('连接一台 troupe-server：这台电脑的引擎提供给服务器，出门在外用手机也能和它们对话。', 'Connect a troupe-server: this computer\'s engines serve it, so a phone away from home can talk to them.'));
+    var cc = h('div', 'card'); cc.style.padding = '0 16px'; s6.appendChild(cc); body.appendChild(s6);
+    var nodeLabel = function (st) { return st && st[0] === 'online' ? L('在线', 'online') : st && st[0] === 'backoff' ? L('重连中', 'reconnecting') : st && st[0] === 'unauthorized' ? L('需要重新登录', 'sign in again') : L('连接中', 'connecting'); };
+    fetch('api/client/status', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
+      if (current.view !== 'settings' || settingsTab !== 'devices') return;
+      if (!j.ok) { cc.appendChild(setting(L('云服务', 'Cloud service'), L('这个版本的服务端还没有云服务接口。', 'This build has no cloud service interface.'), h('span', 'pill offline', L('不可用', 'Unavailable')))); return; }
+      if (j.connected) {
+        var open = h('button', 'sm', L('在窗口中打开', 'Open in this window'));
+        open.addEventListener('click', function () { fetch('api/client/open', { method: 'POST' }); });
+        var off = h('button', 'sm', L('断开，只在本机使用', 'Disconnect'));
+        off.addEventListener('click', function () { if (confirm(L('断开后这台电脑的引擎不再提供给服务器；本机的对话和设置不受影响。', 'This computer\'s engines stop serving the server; local conversations and settings stay.'))) fetch('api/client/disconnect', { method: 'POST' }).then(function () { renderSettings(); }); });
+        var ctl = h('span'); ctl.style.cssText = 'display:inline-flex;gap:8px;align-items:center'; ctl.appendChild(open); ctl.appendChild(off);
+        cc.appendChild(setting(j.server, L('账号 ', 'Account ') + j.account + L(' · 这台电脑显示为 ', ' · this computer is listed as ') + j.device, pill(j.node && j.node[0] === 'online' ? 'idle' : 'offline', nodeLabel(j.node))));
+        cc.appendChild(setting(L('本机模式', 'Local mode'), L('窗口现在显示服务器上的对话；重新打开应用回到本机模式，节点继续在后台运行。', 'The window shows the server\'s conversations; reopening the app returns to local mode while the node keeps running.'), ctl));
+        return;
+      }
+      var srv = textField(L('服务器地址', 'Server address'), 'csServer'); srv.querySelector('input').placeholder = 'https://';
+      var nm = textField(L('账号', 'Account'), 'csName');
+      var pw = passwordField(L('密码', 'Password'), 'csPassword');
+      var dv = textField(L('这台电脑显示为', 'This computer is listed as'), 'csDevice');
+      var note = h('div', 'setting'); note.style.cssText = 'color:var(--muted);font-size:12px';
+      var go = h('button', 'primary sm', L('连接服务器', 'Connect')); go.style.marginTop = '8px';
+      var form = h('div'); form.style.cssText = 'display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end';
+      [srv, nm, pw, dv].forEach(function (f) { form.appendChild(f); });
+      go.addEventListener('click', function () {
+        go.disabled = true; note.textContent = L('正在连接…', 'Connecting…');
+        fetch('api/client/connect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ server: $('csServer').value.trim(), name: $('csName').value.trim(), password: $('csPassword').value, device: $('csDevice').value.trim() }) })
+          .then(function (r) { return r.json(); }).then(function (j2) {
+            go.disabled = false;
+            if (!j2.ok) { note.textContent = L('连接失败：', 'Could not connect: ') + (j2.message || ''); return; }
+            note.textContent = L('已连接。', 'Connected.');
+          }).catch(function (e) { go.disabled = false; note.textContent = L('连接失败：', 'Could not connect: ') + errorReason(e.message); });
+      });
+      cc.appendChild(setting(L('连接服务器', 'Connect a server'), L('没有服务器时，Troupe 只在这台电脑上使用，不需要账号。', 'Without a server, Troupe runs on this computer only and needs no account.'), null));
+      cc.appendChild(form); cc.appendChild(note); cc.appendChild(go);
+    }).catch(function () { cc.appendChild(setting(L('云服务', 'Cloud service'), null, h('span', 'pill offline', L('不可用', 'Unavailable')))); });
     fetch('/api/account/sessions', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
       if (current.view !== 'settings' || settingsTab !== 'devices') return;
       loadingD.remove();

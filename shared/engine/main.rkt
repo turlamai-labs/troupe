@@ -32,6 +32,8 @@
          (only-in "../../troupe/core/account-http.rkt" wrap-routes-for-accounts
                                                native-request? current-http-request)
          (only-in "../../troupe/core/license-http.rkt" license-routes)
+         (only-in "../../troupe/core/client-config.rkt" client-config client-connected? client-node-status current-node
+                                                  client-connect! client-disconnect! current-client-navigate)
          "../../troupe/core/delivery.rkt"
          glaze/browser
          "updater.rkt")
@@ -249,6 +251,35 @@
    ;; of this computer and never signs in.
    (hasheq 'name "Troupe" 'version app-version
            'local (and (native-request? (current-http-request)) #t))]
+
+  ;; The cloud service from the local app: this computer as an engine
+  ;; node of a troupe-server, and the window showing that server's page.
+  [(POST "api/client/status" #:returns GValue)
+   (client-status)
+   (define cfg (client-config))
+   (hasheq 'ok #t
+           'connected (and (client-connected?) (current-node) #t)
+           'server (and cfg (hash-ref cfg 'server ""))
+           'account (and cfg (hash-ref cfg 'name ""))
+           'device (and cfg (hash-ref cfg 'device ""))
+           'node (client-node-status))]
+
+  [(POST "api/client/connect" #:returns GValue)
+   (client-connect [server GString] [name GString] [password GString] [device GString])
+   (with-handlers ([exn:fail? (lambda (e) (error-response 401 (exn-message e) "bad-credentials"))])
+     (client-connect! server name password device)
+     (hasheq 'ok #t))]
+
+  [(POST "api/client/open" #:returns GValue)
+   (client-open)
+   (define nav (current-client-navigate))
+   (define cfg (client-config))
+   (if (and nav cfg) (begin (nav (hash-ref cfg 'server "")) (hasheq 'ok #t)) (hasheq 'ok #f))]
+
+  [(POST "api/client/disconnect" #:returns GValue)
+   (client-disconnect)
+   (client-disconnect!)
+   (hasheq 'ok #t)]
 
   [(POST "api/agents" #:returns GValue)
    (agents)
