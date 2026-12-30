@@ -32,7 +32,8 @@
 
 (provide node-routes
          node-engine-values
-         install-node-hooks!)
+         install-node-hooks!
+         nodes-reload!)
 
 ;; ---------- constants ----------------------------------------------------------
 
@@ -53,10 +54,17 @@
       (with-handlers ([exn:fail? (lambda (_) (void))])
         (define j (string->jsexpr (file->string (nodes-file))))
         (for ([r (in-list (if (hash? j) (hash-ref j 'nodes '()) '()))])
+          ;; A record from disk is made mutable again: the routes update it.
           (hash-set! h (hash-ref r 'nodeId "")
-                     (hash-set r 'poll-ch (make-async-channel))))))
+                     (make-hash (hash->list (hash-set r 'poll-ch (make-async-channel))))))))
     (set-box! nodes-box h))
   (unbox nodes-box))
+
+;; Drops the in-memory registry so the next access reads nodes.json
+;; again, the way a restart does.
+(define (nodes-reload!)
+  (call-with-semaphore nodes-lock
+    (lambda () (set-box! nodes-box #f) (void))))
 
 (define (save-nodes!)
   (make-directory* (troupe-root))

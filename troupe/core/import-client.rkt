@@ -70,13 +70,25 @@
     [clen (read-bytes* in clen)]
     [else (or (port->bytes in) #"")]))
 
+;; The wire hashes here carry string keys for readability while history
+;; entries carry symbol keys; the JSON writer wants symbol keys, so every
+;; string key is converted on the way out.
+(define (symbolize v)
+  (cond
+    [(hash? v)
+     (for/hash ([k (in-hash-keys v)])
+       (values (if (string? k) (string->symbol k) k) (symbolize (hash-ref v k))))]
+    [(list? v) (map symbolize v)]
+    [(pair? v) (cons (symbolize (car v)) (symbolize (cdr v)))]
+    [else v]))
+
 ;; One JSON POST over plain HTTP or TLS. Answers (values status jsexpr-or-#f).
 ;; A custodian thread closes the connection after `timeout` seconds so a
 ;; stuck server cannot hang the import.
 (define (post-json server token route payload timeout)
   (define-values (scheme host port base-path) (split-server server))
   (define path (join-path base-path route))
-  (define body (jsexpr->bytes payload))
+  (define body (jsexpr->bytes (symbolize payload)))
   (define headers
     (list (cons "Content-Type" "application/json; charset=utf-8")
           (cons "X-Troupe-Session" token)
@@ -84,8 +96,12 @@
   (define cust (make-custodian))
   (define timer (thread (lambda () (sleep timeout) (custodian-shutdown-all cust))))
   (define result
-    (with-handlers ([exn:fail? (lambda (_) (values 0 #f))])
-      (parameterize ([current-custodian cust])
+    ;; The inner call answers two values; a failed request answers
+    ;; (list 0 #f) the same way, so the handler wraps both in a list.
+    (with-handlers ([exn:fail? (lambda (e) (eprintf "post-json failed: ~a\n" (exn-message e)) (list 0 #f))])
+      (call-with-values
+       (lambda ()
+         (parameterize ([current-custodian cust])
         (define-values (in out)
           (if (equal? scheme "https") (ssl-connect host port) (tcp-connect host port)))
         (define host-header
@@ -108,10 +124,11 @@
           (and (not (zero? (bytes-length resp)))
                (with-handlers ([exn:fail? (lambda (_) #f)])
                  (bytes->jsexpr resp))))
-        (values status j))))
+        (values status j)))
+       list)))
   (kill-thread timer)
   (custodian-shutdown-all cust)
-  result)
+  (apply values result))
 
 ;; ---------- local collection ---------------------------------------------------------
 
@@ -187,7 +204,7 @@
                          'imported total-imported 'skipped total-skipped))))
   (for ([batch (in-list batches)] [index (in-naturals 1)])
     (define-values (status j)
-      (post-json server token "/api/import/conversations" (hash "conversations" batch) 30))
+      (post-json server token "/api/import/conversations" (hash "conversations" batch) 60))
     (cond
       [(= status 0) (error 'import-local! "cannot reach ~a" server)]
       [(not (= status 200)) (error 'import-local! "server answered HTTP ~a" status)]

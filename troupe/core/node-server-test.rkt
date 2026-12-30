@@ -15,6 +15,7 @@
          racket/string
          racket/tcp
          "accounts.rkt"
+         (only-in "node-server.rkt" nodes-reload!)
          "../../server.rkt")
 
 (define port 8831)
@@ -126,6 +127,13 @@
                            (hash 'nodeId node-id 'engines engines)
                            (session-headers node-session)))
 (check-equal? (resp-status stale-poll) "401")
+;; After a server restart the records come back from nodes.json and
+;; stay updatable: the same desktop registers again under its nodeId.
+(nodes-reload!)
+(define after-restart
+  (post "/api/node/register" (hash 'name "MacBook Pro" 'platform "macos" 'engines engines)
+        (session-headers restart-session)))
+(check-equal? (hash-ref after-restart 'nodeId) node-id)
 ;; From here on the restarted desktop owns the node.
 (define node-headers (session-headers restart-session))
 
