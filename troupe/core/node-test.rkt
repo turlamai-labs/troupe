@@ -90,12 +90,18 @@
            (respond out 401 (hasheq 'ok #f 'error "account-required") '())
            (begin
              (state-set! 'register j)
+             (state-set! 'registers (cons j (or (state-get 'registers) '())))
              (respond out 200 (hasheq 'ok #t 'nodeId "n-test" 'interval 25) '())))]
       [(equal? path "/api/node/poll")
        (state-set! 'polls (cons j (or (state-get 'polls) '())))
-       (define job (state-get 'next-job))
-       (state-set! 'next-job #f)
-       (respond out 200 (hasheq 'ok #t 'job job) '())]
+       (cond
+         [(state-get 'refuse-poll-once)
+          (state-set! 'refuse-poll-once #f)
+          (respond out 401 (hasheq 'ok #f 'error "session-expired") '())]
+         [else
+          (define job (state-get 'next-job))
+          (state-set! 'next-job #f)
+          (respond out 200 (hasheq 'ok #t 'job job) '())])]
       [(equal? path "/api/node/event")
        (state-set! 'events (cons (list (hash-ref j 'type) j) (or (state-get 'events) '())))
        (respond out 200 (hasheq 'ok #t) '())]
@@ -264,6 +270,22 @@
               "a signed-out session reports unauthorized")
   (node-stop! h4)
   ((third srv4))
+
+  ;; ---------- a server that forgot the node gets one more registration ----------------------
+
+  (define srv6 (make-fake-server))
+  (define st6 (second srv6))
+  (define h6
+    (start-node! #:server (server-url (first srv6)) #:token "test-token" #:name "test-node"
+                 #:on-status void))
+  (check-true (wait-for (lambda () (eq? (car (node-status h6)) 'online))) "online")
+  (hash-set! st6 'refuse-poll-once #t)
+  (check-true (wait-for (lambda ()
+                          (and (>= (length (hash-ref st6 'registers '())) 2)
+                               (eq? (car (node-status h6)) 'online))))
+              "the node registers again and is online")
+  (node-stop! h6)
+  ((third srv6))
 
   ;; ---------- a refused connection backs off, then recovers when the server comes up ---------
 
