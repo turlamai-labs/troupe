@@ -66,6 +66,8 @@
          account-expires
          account-set-expiry!
          account-expired?
+         account-default-node
+         account-set-default-node!
          password-hash
          password-matches?
          sessions-close-account!
@@ -273,6 +275,15 @@
   (account-update! id (lambda (a)
                         (if expires (hash-set a 'expires expires) (hash-remove a 'expires)))))
 
+;; The account's default node for new agents: "auto" (pick an online
+;; node at claim time) or a node id. Stored on the account record.
+(define (account-default-node account)
+  (define a (account-record account))
+  (and a (or (hash-ref a 'defaultNode #f) "auto")))
+
+(define (account-set-default-node! account value)
+  (account-update! account (lambda (a) (hash-set a 'defaultNode value))))
+
 ;; Whether the account's validity has passed. An account without an
 ;; expiry never expires; `now` is an optional argument so tests do not
 ;; sleep.
@@ -335,6 +346,11 @@
 ;; is returned once; only its hash is stored. `device` is the name the
 ;; transport read from the request ("Edge on Windows"); it is what the
 ;; Devices page shows next to the session.
+;; Raw tokens live only in memory; the account file keeps the hash, so a
+;; stolen file cannot replay a session. The map is rebuilt after a
+;; restart: a reused record then mints a fresh token and rewrites its hash.
+(define live-tokens (make-hash))
+
 (define (session-open! name password [device "unknown"])
   (define a (ormap (lambda (rec)
                      (and (equal? (string-trim (hash-ref rec 'name "")) (string-trim name))
@@ -342,20 +358,54 @@
                           rec))
                    (accounts-load)))
   (and a
-       (let ([token (bytes->hex-string (crypto-random-bytes 32))])
-         (call-with-semaphore
-          sessions-lock
-          (lambda ()
-            (load-sessions)
-            (set-box! sessions-box (filter live-session? (unbox sessions-box)))
-            (set-box! sessions-box (cons (hasheq 'token (session-token-hash token)
-                                                  'account (hash-ref a 'id)
-                                                  'device device
-                                                  'last (current-seconds)
-                                                  'expires (+ (current-seconds) session-lifetime))
-                                          (unbox sessions-box)))
-            (save-sessions!)))
-         token)))
+       (call-with-semaphore
+        sessions-lock
+        (lambda ()
+          (load-sessions)
+          (set-box! sessions-box (filter live-session? (unbox sessions-box)))
+          (define account-id (hash-ref a 'id))
+          ;; One session per device: a second sign-in from the same device
+          ;; string refreshes the existing session instead of adding a new
+          ;; one. The node UA device string stays separate from browsers.
+          (define existing
+            (for/or ([s (in-list (unbox sessions-box))]
+                     #:when (and (equal? (hash-ref s 'account #f) account-id)
+                                 (equal? (hash-ref s 'device "unknown") device)))
+              s))
+          (define token
+            (if existing
+                (let* ([now (current-seconds)]
+                       [hash (hash-ref existing 'token "")]
+                       [stored (hash-ref live-tokens hash #f)])
+                  (if stored
+                      (begin
+                        (set-box! sessions-box
+                                  (map (lambda (x) (if (string=? (hash-ref x 'token "") hash)
+                                                       (hash-set* x 'last now 'expires (+ now session-lifetime))
+                                                       x))
+                                       (unbox sessions-box)))
+                        stored)
+                      (let ([token (bytes->hex-string (crypto-random-bytes 32))])
+                        (hash-set! live-tokens (session-token-hash token) token)
+                        (set-box! sessions-box
+                                  (map (lambda (x) (if (string=? (hash-ref x 'token "") hash)
+                                                       (hash-set* x 'token (session-token-hash token)
+                                                                  'last now 'expires (+ now session-lifetime))
+                                                       x))
+                                       (unbox sessions-box)))
+                        token)))
+                (let ([token (bytes->hex-string (crypto-random-bytes 32))])
+                  (hash-set! live-tokens (session-token-hash token) token)
+                  (set-box! sessions-box
+                            (cons (hasheq 'token (session-token-hash token)
+                                          'account account-id
+                                          'device device
+                                          'last (current-seconds)
+                                          'expires (+ (current-seconds) session-lifetime))
+                                  (unbox sessions-box)))
+                  token)))
+          (save-sessions!)
+          token))))
 
 (define (live-session? s)
   (> (hash-ref s 'expires 0) (current-seconds)))
@@ -415,6 +465,7 @@
           (define mine (filter (lambda (s) (and (equal? (hash-ref s 'account #f) account)
                                                 (string-prefix? (hash-ref s 'token "") prefix)))
                                (unbox sessions-box)))
+          (for ([s (in-list mine)]) (hash-remove! live-tokens (hash-ref s 'token "")))
           (set-box! sessions-box (filter (lambda (s) (not (member s mine))) (unbox sessions-box)))
           (save-sessions!)
           (pair? mine)))))
@@ -427,6 +478,7 @@
 
 (define (session-close! token)
   (define h (session-token-hash token))
+  (hash-remove! live-tokens h)
   (call-with-semaphore
    sessions-lock
    (lambda ()
@@ -440,5 +492,9 @@
    sessions-lock
    (lambda ()
      (load-sessions)
-     (set-box! sessions-box (filter (lambda (s) (not (equal? (hash-ref s 'account #f) id))) (unbox sessions-box)))
+     (define kept (filter (lambda (s) (not (equal? (hash-ref s 'account #f) id))) (unbox sessions-box)))
+     (for ([s (in-list (unbox sessions-box))]
+           #:when (not (member s kept)))
+       (hash-remove! live-tokens (hash-ref s 'token "")))
+     (set-box! sessions-box kept)
      (save-sessions!))))

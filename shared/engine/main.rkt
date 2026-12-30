@@ -16,7 +16,8 @@
          (only-in racket/async-channel make-async-channel async-channel-put async-channel-get)
          (prefix-in core: "../../troupe/core/version.rkt")
          (prefix-in agents: "../../troupe/core/agents.rkt")
-         (only-in "../../troupe/core/chat.rkt" chat-turn! chat-cancel! chat-answer! chat-running? chat-forget!)
+         (only-in "../../troupe/core/chat.rkt" chat-turn! chat-cancel! chat-answer! chat-running? chat-forget!
+                  current-node-announce)
          (only-in "../../troupe/core/connectors.rkt" load-connectors save-connectors! connector-value)
          (only-in "../../troupe/core/artifacts.rkt" artifacts artifact-read)
          (prefix-in apps: "../../troupe/core/apps.rkt")
@@ -322,7 +323,7 @@
   ;; editing different agents never overwrite each other.
   [(POST "api/agents/create" #:returns GValue)
    (agents-create [fields GValue])
-   (agent-result (call-operation troupe-operations "agents.create" (body-map fields)))]
+   (agent-result (call-operation troupe-operations "agents.create" (create-fields fields)))]
 
   [(POST "api/agents/update" #:returns GValue)
    (agents-update [fields GValue])
@@ -376,7 +377,13 @@
         (restore-snapshot snapshot
           (lambda ()
             (define (emit name data) (async-channel-put events (cons name data)))
-            (with-handlers ([exn:fail? (lambda (e) (emit 'error (hasheq 'message (exn-message e))))])
+            (parameterize ([current-node-announce
+                            (lambda (desc)
+                              (emit 'node
+                                    (hasheq 'id (hash-ref desc 'id)
+                                            'name (hash-ref desc 'name)
+                                            'engine (hash-ref desc 'engine))))])
+              (with-handlers ([exn:fail? (lambda (e) (emit 'error (hasheq 'message (exn-message e))))])
               (define (plain)
                 (chat-turn! (agent-engine-id agent) conversation text
                             (lambda (piece) (emit 'chunk (hasheq 'text piece)))
@@ -395,7 +402,7 @@
                                    (lambda (name data) (emit name data)))))
               (define result
                 (if (delivery-member? agent) (delivery) (plain)))
-              (emit 'done (hasheq 'stopReason (hash-ref result 'stopReason "end_turn")))))))))
+              (emit 'done (hasheq 'stopReason (hash-ref result 'stopReason "end_turn"))))))))))
    (event-stream-response
     (lambda (send)
       (let relay ()
@@ -657,6 +664,20 @@
       (for/hash ([(k value) (in-hash v)])
         (values (if (symbol? k) (symbol->string k) k) value))
       (hash)))
+
+;; Engine for a new agent when the request does not name one: copy the
+;; account's default node ("auto" or a node id) over the base engine.
+(define (default-agent-engine)
+  (define node (account-default-node (current-account)))
+  (if (equal? node "auto")
+      (format "node:auto:~a" agents:default-engine)
+      (format "node:~a:~a" node agents:default-engine)))
+
+(define (create-fields fields)
+  (define mapped (body-map fields))
+  (if (non-empty-string? (or (hash-ref mapped "engine" #f) ""))
+      mapped
+      (hash-set mapped "engine" (default-agent-engine))))
 
 ;; An agent operation's result for the page: the agent and the roster
 ;; it now shows, or the error code and message.

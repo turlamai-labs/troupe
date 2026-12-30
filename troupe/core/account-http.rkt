@@ -90,30 +90,40 @@
 ;; The name of the device a sign-in came from, read from the User-Agent
 ;; header: "<browser> on <system>", or "unknown" when the header says
 ;; nothing recognised. It is a label for the owner, not an identity.
+(define (node-system suffix)
+  (define s (string-downcase suffix))
+  (cond [(member s '("windows" "win32")) "Windows"]
+        [(member s '("macos" "macosx" "darwin" "ios")) "macOS"]
+        [(member s '("linux" "x11")) "Linux"]
+        [else #f]))
+
 (define (request-device-name req)
   (define ua (or (header-text req 'user-agent) ""))
-  (define system
-    (cond [(regexp-match? #rx"iPhone" ua) "iPhone"]
-          [(regexp-match? #rx"iPad" ua) "iPad"]
-          [(regexp-match? #rx"Android" ua) "Android"]
-          [(regexp-match? #rx"Macintosh|Mac OS X" ua) "macOS"]
-          [(regexp-match? #rx"Windows" ua) "Windows"]
-          [(regexp-match? #rx"Linux|X11" ua) "Linux"]
-          [else #f]))
-  (define browser
-    (cond [(regexp-match? #rx"Edg/" ua) "Edge"]
-          [(regexp-match? #rx"Firefox/" ua) "Firefox"]
-          [(regexp-match? #rx"Chrome/" ua) "Chrome"]
-          [(regexp-match? #rx"Safari/" ua) "Safari"]
-          [(regexp-match? #rx"curl/" ua) "curl"]
-          [(regexp-match? #rx"^troupe-cli" ua) "troupe-cli"]
-          ;; An engine node signs in from the desktop app; its device
-          ;; name says which system it runs on.
-          [(regexp-match? #rx"^troupe-node/" ua) "Troupe node"]
-          [else #f]))
-  (cond [(and browser system) (format "~a on ~a" browser system)]
-        [(or browser system) (or browser system)]
-        [else "unknown"]))
+  (define node-match (regexp-match #rx"^troupe-node/([^ ]+)" ua))
+  (if node-match
+      ;; An engine node signs in from the desktop app: the UA carries the
+      ;; platform, so the label reads "Troupe node on <system>".
+      (let ([sys (node-system (cadr node-match))])
+        (if sys (format "Troupe node on ~a" sys) "Troupe node"))
+      (let ([system
+             (cond [(regexp-match? #rx"iPhone" ua) "iPhone"]
+                   [(regexp-match? #rx"iPad" ua) "iPad"]
+                   [(regexp-match? #rx"Android" ua) "Android"]
+                   [(regexp-match? #rx"Macintosh|Mac OS X" ua) "macOS"]
+                   [(regexp-match? #rx"Windows" ua) "Windows"]
+                   [(regexp-match? #rx"Linux|X11" ua) "Linux"]
+                   [else #f])]
+            [browser
+             (cond [(regexp-match? #rx"Edg/" ua) "Edge"]
+                   [(regexp-match? #rx"Firefox/" ua) "Firefox"]
+                   [(regexp-match? #rx"Chrome/" ua) "Chrome"]
+                   [(regexp-match? #rx"Safari/" ua) "Safari"]
+                   [(regexp-match? #rx"curl/" ua) "curl"]
+                   [(regexp-match? #rx"^troupe-cli" ua) "troupe-cli"]
+                   [else #f])])
+        (cond [(and browser system) (format "~a on ~a" browser system)]
+              [(or browser system) (or browser system)]
+              [else "unknown"]))))
 
 ;; ---------- responses ------------------------------------------------------------
 
