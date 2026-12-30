@@ -313,15 +313,28 @@
       (hash-set! rec 'engines engines)
       (hash-set! rec 'lastSeen (current-seconds))))
   (save-nodes!)
-  (define job
-    (or (pending-job (hash-ref rec 'nodeId))
-        (let ([wake (sync/timeout poll-interval (hash-ref rec 'poll-ch))])
-          (and wake (lookup-job wake)))))
-  (cond
-    [(and job (equal? (unbox (hash-ref job 'status)) 'pending))
-     (set-box! (hash-ref job 'status) 'running)
-     (node-json (hasheq 'ok #t 'job (job-value job)))]
-    [else (node-json (hasheq 'ok #t 'job #f))]))
+  (define node-id (hash-ref rec 'nodeId))
+  (define deadline (+ (current-seconds) poll-interval))
+  (define (pending? job)
+    (and job
+         (equal? (hash-ref job 'nodeId) node-id)
+         (eq? (unbox (hash-ref job 'status)) 'pending)))
+  ;; A wake value left over from a finished job is drained and skipped;
+  ;; only a still-pending job is handed to the node.
+  (define (next)
+    (or (pending-job node-id)
+        (let ([remaining (- deadline (current-seconds))])
+          (and (> remaining 0)
+               (let ([wake (sync/timeout remaining (hash-ref rec 'poll-ch))])
+                 (and wake (lookup-job wake)))))))
+  (let loop ([job (next)])
+    (cond
+      [(pending? job)
+       (set-box! (hash-ref job 'status) 'running)
+       (node-json (hasheq 'ok #t 'job (job-value job)))]
+      [(> (current-seconds) deadline)
+       (node-json (hasheq 'ok #t 'job #f))]
+      [else (loop (next))])))
 
 (define (node-event! job body)
   (define conversation (hash-ref job 'conversation))

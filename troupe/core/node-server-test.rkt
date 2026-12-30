@@ -69,6 +69,13 @@
                     (list (cons "Cookie" glaze-cookie))))
 (check-true (hash-ref claim 'ok #f) (format "~s" claim))
 
+;; Keep the test off the OS toast path: notifications are a system side
+;; effect, and a non-ASCII title is outside what this suite asserts.
+(define acct-id (first (account-ids)))
+(with-output-to-file (build-path (account-dir acct-id) "settings.json")
+  (lambda () (display (jsexpr->string (hasheq 'notify.device #f))))
+  #:exists 'replace)
+
 (define login-text (request "POST" "/api/account/login"
                             (hash 'name "主人" 'password "owner-pass-123")
                             (list (cons "Cookie" glaze-cookie))))
