@@ -64,7 +64,7 @@
     <button type="button" class="nav-item" data-manage="engines"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-terminal"/></svg><span class="grow" data-zh="引擎" data-en="Engines"></span></button>
     </div>
     <div class="sidebar-foot">
-      <button type="button" class="nav-item account" data-view="settings" aria-label="账户"><span class="avatar accent">吉</span><span data-zh="账户" data-en="Account"></span></button>
+      <button type="button" class="nav-item account" id="workspaceBtn" aria-label="工作区"><span class="avatar accent" id="workspaceAvatar">吉</span><span class="name" id="workspaceName"></span><svg class="ws-caret" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-chevron"/></svg></button>
       <span class="grow"></span>
       <button type="button" class="quiet icon-btn theme-toggle" id="themeToggle" aria-label="切换浅色/深色外观">
         <svg id="iconMoon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-moon"/></svg>
@@ -226,7 +226,7 @@
           <button type="button" class="nav-item" data-s="notify"><span data-zh="通知" data-en="Notifications"></span></button>
           <button type="button" class="nav-item" data-s="access"><span data-zh="访问" data-en="Access"></span></button>
           <button type="button" class="nav-item" data-s="devices"><span data-zh="设备" data-en="Devices"></span></button>
-          <button type="button" class="nav-item" data-s="account"><span data-zh="账户与外观" data-en="Account and appearance"></span></button>
+          <button type="button" class="nav-item" data-s="account"><span data-zh="工作区与外观" data-en="Workspace and appearance"></span></button>
         </div>
         <div class="settings-body"><div class="inner" id="settingsBody"></div></div>
       </div>
