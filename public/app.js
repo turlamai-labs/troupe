@@ -460,7 +460,7 @@ function confirmDialog(opts) {
 }
 function renameChat(c) {
   var holder = $('chatName'), input = document.createElement('input');
-  input.type = 'text'; input.value = S(c.title); input.style.cssText = 'font:inherit;font-weight:600;width:min(420px,50vw);padding:2px 6px';
+  input.type = 'text'; input.value = S(c.title); input.style.cssText = 'font:inherit;font-weight:600;width:min(420px,50vw);padding:0 var(--space-2)';
   holder.replaceWith(input); input.focus(); input.select();
   function done(save) {
     var title = input.value.trim();
@@ -1271,7 +1271,7 @@ function renderLiveSchedules(sb) {
   if (!scheduleFormOpen) return;
   var formRow = document.createElement('tr'); var td = document.createElement('td'); td.colSpan = 5; formRow.appendChild(td); sb.appendChild(formRow);
   var form = h('div', 'card'); form.style.cssText = 'padding:12px;display:flex;flex-direction:column;gap:8px';
-  function labelled(text, node) { var w = h('label', null, text); w.style.cssText = 'display:flex;flex-direction:column;gap:4px;font-size:12.5px'; w.appendChild(node); return w; }
+  function labelled(text, node) { var w = h('label', null, text); w.style.cssText = 'display:flex;flex-direction:column;gap:4px;font-size:12px'; w.appendChild(node); return w; }
   var sel = document.createElement('select'); sel.id = 'schMember'; sel.style.width = '100%';
   agents.forEach(function (a) { var o = document.createElement('option'); o.value = a.id; o.textContent = S(a.name); sel.appendChild(o); });
   var ev = document.createElement('select'); ev.id = 'schEvery'; ev.style.width = '100%';
@@ -1406,7 +1406,7 @@ function openArtifact(f) {
       }
       if (file.kind === 'image') { var img = document.createElement('img'); img.style.maxWidth = '100%'; img.src = 'data:image/' + (f.name.split('.').pop() || 'png') + ';base64,' + file.data; body.appendChild(img); return; }
       var pre = h('pre', null, file.text || L('这个文件不能预览（二进制，' + fmtSize(file.size) + '）', 'This file cannot be previewed (binary, ' + fmtSize(file.size) + ')'));
-      pre.style.cssText = 'white-space:pre-wrap;font-family:var(--mono);font-size:12.5px;line-height:1.6;user-select:text;-webkit-user-select:text'; body.appendChild(pre);
+      pre.style.cssText = 'white-space:pre-wrap;font-family:var(--mono);font-size:12px;line-height:1.6;user-select:text;-webkit-user-select:text'; body.appendChild(pre);
     }).catch(function (e) { setStatus(L('打不开：' + e.message, 'Could not open: ' + e.message)); });
 }
 function togglePin(a) {
@@ -1746,7 +1746,7 @@ function renderMcp(body) {
   });
   if (!(mcpServers || []).length) card.appendChild(row(L('还没有 MCP 服务器', 'No MCP servers yet'), '', null));
   var form = h('div', 'field'); form.style.padding = '16px 0'; form.style.display = 'flex'; form.style.flexDirection = 'column'; form.style.gap = '8px';
-  function labelled(text, node) { var w = h('label', null, text); w.style.display = 'flex'; w.style.flexDirection = 'column'; w.style.gap = '4px'; w.style.fontSize = '12.5px'; w.appendChild(node); return w; }
+  function labelled(text, node) { var w = h('label', null, text); w.style.display = 'flex'; w.style.flexDirection = 'column'; w.style.gap = '4px'; w.style.fontSize = '12px'; w.appendChild(node); return w; }
   var fName = input('mcpName', 'github'), fCmd = input('mcpCmd', 'npx'), fArgs = input('mcpArgs', '-y @modelcontextprotocol/server-github'), fUrl = input('mcpUrl', 'https://…/mcp（留空则用命令）');
   form.appendChild(labelled(L('名字', 'Name'), fName));
   form.appendChild(labelled(L('启动命令', 'Command'), fCmd));
@@ -1783,7 +1783,7 @@ function renderLark(box) {
   var s = box;
   s.appendChild(h('div', 'section-head')).appendChild(h('h3', null, L('飞书', 'Lark'))); var card = h('div', 'card'); card.style.padding = '0 16px';
   function row(label, desc, control) { var r = h('div', 'setting'); var t = h('span', 'txt'); t.appendChild(h('div', 'l', label)); if (desc) t.appendChild(h('div', null, desc)); r.appendChild(t); if (control) r.appendChild(control); return r; }
-  function labelled(text, node) { var w = h('label', null, text); w.style.display = 'flex'; w.style.flexDirection = 'column'; w.style.gap = '4px'; w.style.fontSize = '12.5px'; w.appendChild(node); return w; }
+  function labelled(text, node) { var w = h('label', null, text); w.style.display = 'flex'; w.style.flexDirection = 'column'; w.style.gap = '4px'; w.style.fontSize = '12px'; w.appendChild(node); return w; }
   var states = { online: L('已连接', 'Connected'), connecting: L('连接中', 'Connecting'), error: L('连接失败', 'Failed'), off: L('未开启', 'Off') };
   var state = pill(st.state === 'online' ? 'idle' : 'offline', states[st.state] || st.state || states.off);
   if (st.state === 'error' && st.message) state.title = st.message;
