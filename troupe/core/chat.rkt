@@ -8,19 +8,29 @@
 (provide chat-turn!
          chat-cancel!
          chat-answer!
+         chat-running?
+         chat-forget!
          current-workspace
          current-launcher
          current-question-timeout
          current-troupe-mcp
-         troupe-mcp-spec)
+         troupe-mcp-spec
+         current-remote-claim
+         current-remote-start
+         current-remote-wait
+         current-remote-cancel
+         current-remote-answer
+         current-node-announce)
 
 (require racket/async-channel
          racket/file
          racket/list
          racket/path
          racket/string
+         "account-id.rkt"
          "connectors.rkt"
          "history.rkt"
+         "memory.rkt"
          "../engines/acp.rkt"
          "../engines/headless.rkt"
          "../engines/registry.rkt"
@@ -96,13 +106,50 @@
 ;; tests substitute the stand-in engine.
 (define current-launcher (make-parameter launch-command-for))
 
+;; Remote engine nodes: a claim hook maps an engine id to a node
+;; descriptor (list node-id local-engine-id) when the engine runs on a
+;; registered node, or #f for a local turn. The other hooks drive that
+;; remote job: start it, wait for its outcome, cancel it, and answer its
+;; question. The node module installs them; with no installation every
+;; turn runs locally.
+(define current-remote-claim (make-parameter #f))
+(define current-remote-start (make-parameter #f))
+(define current-remote-wait (make-parameter #f))
+(define current-remote-cancel (make-parameter #f))
+(define current-remote-answer (make-parameter #f))
+
+;; Hook called once a turn's remote node is resolved, with the descriptor
+;; hash (`id`, `name`, `engine`) before any chunk flows. The HTTP layer
+;; uses it to emit the first SSE `node` event; local turns call nothing.
+(define current-node-announce (make-parameter #f))
+
 (define sessions (make-hash))       ; (cons engine-id conversation) -> (list conn session-id)
 (define running (make-hash))        ; conversation -> (list conn session-id)
+(define locks (make-hash))          ; conversation -> semaphore, one turn at a time
+(define fresh (make-hash))          ; (cons engine-id conversation) -> #t, session not yet told the record
 ;; Keyed by identity: the conn's mutable fields change during a turn,
 ;; which would move it under an equal?-based hash.
 (define sinks (make-hasheq))
 (define tool-sinks (make-hasheq))      ; conn -> procedure receiving tool calls
 (define question-sinks (make-hasheq)) ; conn -> procedure receiving this turn's questions
+
+;; A turn in a conversation runs alone: a second one (a message queued
+;; behind the first, a schedule, a bridge) waits for it to end.
+(define (conversation-lock conversation)
+  (unless (hash-has-key? locks conversation)
+    (hash-set! locks conversation (make-semaphore 1)))
+  (hash-ref locks conversation))
+
+(define (chat-running? conversation) (hash-has-key? running conversation))
+
+;; Makes the conversation's engine sessions start over: the next turn
+;; opens a new session, which is told the record so far (see transcript).
+(define (chat-forget! conversation)
+  (for ([k (in-hash-keys sessions)]
+        #:when (equal? (cdr k) conversation))
+    (define entry (hash-ref sessions k))
+    (hash-remove! sessions k)
+    (unless (eq? (car entry) 'headless) (acp-close (car entry)))))
 
 ;; A tool call of the engine: kept in the history as it starts and as
 ;; it ends, and handed to the interface live. The id lets both the
@@ -165,10 +212,10 @@
   (define e (engine-by-id id))
   (exn:fail (format "引擎 ~a 还不能运行：~a"
                     (or (and e (engine-name e)) id)
-                    (or (and e (engine-note e)) "unknown engine"))
+                    (or (and e (engine-note e)) (format "~a is not installed on this machine" (or (and e (engine-name e)) id))))
             (current-continuation-marks)))
 
-(define (open-session! engine-id conversation)
+(define (open-session! engine-id conversation [agent-id #f])
   (define key (cons engine-id conversation))
   (define existing (hash-ref sessions key #f))
   (cond
@@ -182,13 +229,36 @@
          ;; A headless engine has no live process between turns; the
          ;; session it resumes is the id of its first reply.
          (let ([entry (list 'headless #f)]) (hash-set! sessions key entry) entry)
-         (open-acp-session! e cmd conversation))]))
+         ;; The engine's variables plus the agent's: an engine with
+         ;; native memory is pointed at this agent's directory.
+         (open-acp-session! e cmd conversation
+                            (append (engine-environment e)
+                                    (if agent-id (agent-environment engine-id agent-id) '())) agent-id))]))
 
-(define (open-acp-session! e cmd conversation)
+;; A session that starts in the middle of a conversation (after a
+;; rewind, a fork or a restart) is told what was said before, so the
+;; engine answers with the earlier turns in mind. Instructions the
+;; owner set earlier are repeated as part of the record.
+(define (transcript conversation)
+  (define parts
+    (for/list ([e (in-list (history-load conversation))]
+               #:when (member (hash-ref e 'type #f) '("instructions" "user" "agent")))
+      (define text (string-trim (hash-ref e 'text "")))
+      (and (non-empty-string? text)
+           (string-append (case (hash-ref e 'type #f)
+                            [("instructions") "Standing instructions given earlier:"]
+                            [("user") "Owner:"]
+                            [else "Assistant:"])
+                          (string-append (if (equal? (hash-ref e 'type #f) "instructions") "\n" " ") text)))))
+  (define lines (filter values parts))
+  (if (null? lines) ""
+      (string-append "Earlier in this conversation, from the record, so you have the context:" (string-join (cons "" lines) "\n\n") "\n\n---\n\n")))
+
+(define (open-acp-session! e cmd conversation environment agent-id)
   (define key (cons (engine-id e) conversation))
   (define c
     (acp-open cmd
-              #:environment (engine-environment e)
+              #:environment environment
               #:on-permission (lambda (params) (permission-choice c conversation params))
               #:on-update (lambda (params)
                             (define u (hash-ref params 'update (hasheq)))
@@ -214,6 +284,7 @@
             (and (current-troupe-mcp)
                  (hash-set (current-troupe-mcp) 'env
                            (list (hasheq 'name "TROUPE_CONVERSATION" 'value conversation)
+                                 (hasheq 'name "TROUPE_ACCOUNT" 'value (current-account))
                                  (hasheq 'name "TROUPE_HISTORY_DIR" 'value (path->string (current-history-dir)))))))
           ;; A server the engine cannot start (a security product holding
           ;; the companion, a missing binary, a connector that hangs) must
@@ -240,6 +311,7 @@
                 (acp-new-session c (conversation-dir conversation) (car remaining)))))
           (define entry (list c session))
           (hash-set! sessions key entry)
+          (hash-set! fresh key #t)
           entry))
 
 ;; Runs one turn to its end. on-chunk receives each piece of the reply
@@ -248,25 +320,97 @@
 ;; is given). The result is the engine's final value (stopReason).
 ;; instructions is the agent's standing text (role and rules); it goes
 ;; in front of the first prompt of a conversation and is recorded once in
-;; the history, so the owner sees what the engine was told.
-(define (chat-turn! engine-id conversation text on-chunk [on-question #f] [on-tool #f] [instructions ""])
+;; the history, so the owner sees what the engine was told. agent-id
+;; names the agent whose memory and skills directories the engine is
+;; pointed at (memory.rkt).
+(define (chat-turn! engine-id conversation text on-chunk [on-question #f] [on-tool #f] [instructions ""] [agent-id #f])
   (unless (non-empty-string? (string-trim text))
     (raise-argument-error 'chat-turn! "non-empty text" text))
-  (define entry (open-session! engine-id conversation))
+  ;; One turn at a time in a conversation; a second caller waits here.
+  (call-with-semaphore (conversation-lock conversation)
+                      (lambda () (turn! engine-id conversation text on-chunk on-question on-tool instructions agent-id))))
+
+(define (turn! engine-id conversation text on-chunk on-question on-tool instructions agent-id)
+  (define claim (current-remote-claim))
+  (define remote (and claim (claim engine-id)))
+  (if remote
+      (turn-remote! engine-id remote conversation text on-chunk on-question on-tool instructions agent-id)
+      (turn-local! engine-id conversation text on-chunk on-question on-tool instructions agent-id)))
+
+;; The instructions and transcript prefix a remote job carries in its
+;; prompt, the same way a local session is told the record first.
+(define (remote-lead conversation rules)
+  (define told? (for/or ([e (in-list (history-load conversation))])
+                  (equal? (hash-ref e 'type #f) "instructions")))
+  (string-append
+   (if (and (non-empty-string? rules) (not told?))
+       (string-append rules "\n\n---\n\n") "")
+   (transcript conversation)))
+
+(define (turn-remote! engine-id remote conversation text on-chunk on-question on-tool instructions agent-id)
+  (define node-id (hash-ref remote 'id))
+  (define local-engine (hash-ref remote 'engine))
+  (define announce (current-node-announce))
+  (when announce (announce remote))
+  (define rules
+    (string-trim
+     (if agent-id
+         (string-append (string-trim instructions)
+                        (if (non-empty-string? (string-trim instructions)) "\n\n" "")
+                        (agent-notice engine-id agent-id))
+         instructions)))
+  (define lead (remote-lead conversation rules))
+  (when (non-empty-string? lead)
+    (history-append! conversation (hash 'type "instructions" 'text rules 'engine engine-id)))
+  (history-append! conversation (let ([e (hash 'type "user" 'text text 'engine engine-id)])
+                                   (if agent-id (hash-set e 'agent agent-id) e)))
+  (define job-id
+    ((current-remote-start) node-id local-engine conversation (string-append lead text) rules agent-id
+                            on-chunk on-question on-tool))
+  (hash-set! running conversation (list 'node job-id))
+  (with-handlers ([exn:fail? (lambda (err)
+                               (hash-remove! running conversation)
+                               (history-append! conversation (hash 'type "error" 'text (exn-message err)))
+                               (raise err))])
+    (define outcome ((current-remote-wait) job-id))
+    (hash-remove! running conversation)
+    (define reply (hash-ref outcome 'reply ""))
+    (define stop-reason (hash-ref outcome 'stopReason "end_turn"))
+    (history-append! conversation (hash 'type "agent" 'text reply 'stopReason stop-reason))
+    (hasheq 'stopReason stop-reason 'text reply)))
+
+(define (turn-local! engine-id conversation text on-chunk on-question on-tool instructions agent-id)
+  (define entry (open-session! engine-id conversation agent-id))
   (define headless? (eq? (car entry) 'headless))
   (define c (and (not headless?) (car entry)))
   (define sid (cadr entry))
-  (define rules (string-trim instructions))
+  ;; A session opened just now is told the record first (transcript).
+  (define key (cons engine-id conversation))
+  (define replay (and (not headless?) (hash-ref fresh key #f)))
+  (when replay (hash-remove! fresh key))
+  (define rules
+    (string-trim
+     (if agent-id
+         (string-append (string-trim instructions)
+                        (if (non-empty-string? (string-trim instructions)) "\n\n" "")
+                        (agent-notice engine-id agent-id))
+         instructions)))
   (define told? (for/or ([e (in-list (history-load conversation))])
                   (equal? (hash-ref e 'type #f) "instructions")))
-  (define lead (if (and (non-empty-string? rules) (not told?))
-                   (string-append rules "\n\n---\n\n")
-                   ""))
+  (define lead (string-append
+                (if (and (non-empty-string? rules) (not told?))
+                    (string-append rules "\n\n---\n\n")
+                    "")
+                (if replay (transcript conversation) "")))
   (when (non-empty-string? lead)
     (history-append! conversation (hash 'type "instructions" 'text rules 'engine engine-id)))
   ;; The turn is written to the conversation's history as it happens:
   ;; the question first, the reply when the turn ends.
-  (history-append! conversation (hash 'type "user" 'text text 'engine engine-id))
+  ;; The question carries the agent that answers it, so the sidebar
+  ;; can put the conversation under that agent rather than under the
+  ;; first agent on the same engine.
+  (history-append! conversation (let ([e (hash 'type "user" 'text text 'engine engine-id)])
+                                   (if agent-id (hash-set e 'agent agent-id) e)))
   (define reply "")
   (when c (hash-set! sinks c (lambda (piece) (set! reply (string-append reply piece)) (on-chunk piece))))
   (when c (hash-set! question-sinks c on-question))
@@ -301,16 +445,22 @@
 ;; id from the question. Answers #f when nothing is being asked.
 (define (chat-answer! conversation option-id)
   (define q (hash-ref questions conversation #f))
-  ;; An async channel: the answer may arrive from inside the question
-  ;; callback, before the question starts waiting for it.
-  (and q (begin (async-channel-put (cadr q) option-id) #t)))
+  (cond
+    ;; An async channel: the answer may arrive from inside the question
+    ;; callback, before the question starts waiting for it.
+    [q (async-channel-put (cadr q) option-id) #t]
+    [else (define answer-hook (current-remote-answer))
+           (and answer-hook (answer-hook conversation option-id))]))
 
 ;; Stops the turn running in a conversation, if any. Answers #f when
 ;; nothing was running.
 (define (chat-cancel! conversation)
   (define entry (hash-ref running conversation #f))
   (and entry
-       (if (eq? (car entry) 'headless)
-           (headless-cancel! conversation)
-           (and (acp-conn-alive? (car entry))
-                (begin (acp-cancel! (car entry) (cadr entry)) #t)))))
+       (cond
+         [(eq? (car entry) 'node)
+          (define cancel-hook (current-remote-cancel))
+          (and cancel-hook (cancel-hook (cadr entry)) #t)]
+         [(eq? (car entry) 'headless) (headless-cancel! conversation)]
+         [else (and (acp-conn-alive? (car entry))
+                    (begin (acp-cancel! (car entry) (cadr entry)) #t))])))

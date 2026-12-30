@@ -7,8 +7,10 @@
 
 (require rackunit
          racket/file
+         racket/list
          "connectors.rkt"
          "history.rkt"
+         "memory.rkt"
          racket/runtime-path
          racket/string
          "chat.rkt")
@@ -42,6 +44,9 @@
   ;; process starts.
   (check-exn #rx"还不能运行" (lambda () (chat-turn! "claude-code" "c1" "ping" void)))
   (check-exn #rx"还不能运行" (lambda () (chat-turn! "no-such-engine" "c1" "ping" void)))
+  ;; The reason is for the owner: which engine, and that it is missing here.
+  (check-exn #rx"no-such-engine is not installed on this machine"
+             (lambda () (chat-turn! "no-such-engine" "c1" "ping" void)))
 
   ;; A headless engine runs one process per turn and resumes the session
   ;; of the conversation's first reply.
@@ -77,6 +82,8 @@
 
   ;; Every turn lands in the conversation's history, questions included.
   (define (types id) (map (lambda (e) (hash-ref e 'type)) (history-load id)))
+  (define (count-instructions id)
+    (count (lambda (e) (equal? (hash-ref e 'type) "instructions")) (history-load id)))
   (check-equal? (types "c1") '("user" "tool" "tool" "agent" "user" "tool" "tool" "agent"))
   (check-equal? (hash-ref (list-ref (history-load "c1") 3) 'text) "pong")
   (check-equal? (types "c2") '("user" "tool" "question" "tool" "agent"))
@@ -93,6 +100,64 @@
   (define sent (file->lines (build-path work "c4" "prompt.txt")))
   (check-equal? sent '("Be brief." "" "---" "" "first" "second"))
 
-  (check-equal? (history-conversations) '("c4" "c2" "c0" "c3" "c1")))
+  ;; An agent's memory and skills are named in the same standing text,
+  ;; once per conversation, so the engine knows where to read and write.
+  (parameterize ([current-agents-dir (build-path work "agents")])
+    (chat-turn! "doubao" "c5" "first" void #f #f "Be brief." "writer")
+    (chat-turn! "doubao" "c5" "second" void #f #f "Be brief." "writer"))
+  (define told (car (history-load "c5")))
+  (check-equal? (hash-ref told 'type) "instructions")
+  (check-regexp-match #rx"^Be brief" (hash-ref told 'text))
+  (check-regexp-match (regexp-quote (path->string (build-path work "agents" "writer" "memory"))) (hash-ref told 'text))
+  (check-regexp-match (regexp-quote (path->string (build-path work "agents" "writer" "skills"))) (hash-ref told 'text))
+  (check-equal? (count-instructions "c5") 1)
+
+  (check-equal? (history-conversations) '("c5" "c4" "c2" "c0" "c3" "c1"))
+
+  ;; Conversation control. A fork copies the record up to a point into
+  ;; a new conversation; a rewind marks what follows a point as not
+  ;; counting any more and the engine's session is dropped, so the next
+  ;; turn opens a new one and is told the record that remains.
+  (chat-turn! "doubao" "c6" "one" void)
+  (chat-turn! "doubao" "c6" "two" void)
+  (define forked (history-fork! "c6" 4))
+  (check-equal? (map (lambda (e) (hash-ref e 'type)) (history-load forked)) '("user" "tool" "tool" "agent"))
+  (check-not-false (member forked (history-conversations)) "the fork is a conversation of its own")
+  (check-equal? (history-rewind! "c6" 4) 4)
+  (check-equal? (map (lambda (e) (hash-ref e 'type)) (history-load "c6")) '("user" "tool" "tool" "agent"))
+  (chat-forget! "c6")
+  (chat-turn! "doubao" "c6" "three" void)
+  (check-equal? (file->lines (build-path work "c6" "prompt.txt"))
+                '("one"
+                  "two"
+                  "Earlier in this conversation, from the record, so you have the context:"
+                  ""
+                  "Owner: one"
+                  ""
+                  "Assistant: pong"
+                  ""
+                  "---"
+                  ""
+                  "three"))
+
+  ;; Two turns asked for at once in one conversation run one after the
+  ;; other: the second waits for the first, so the record keeps whole
+  ;; turns in order.
+  (define b-started (make-semaphore 0))
+  (define b-thread #f)
+  (chat-turn! "doubao" "c7" "a"
+              (lambda (piece)
+                (check-true (chat-running? "c7") "the turn counts as running while it runs")
+                (unless b-thread
+                  (set! b-thread (thread (lambda ()
+                                           (semaphore-post b-started)
+                                           (chat-turn! "doubao" "c7" "b" void))))
+                  (semaphore-wait b-started))))
+  (check-false (chat-running? "c7") "nothing runs between turns")
+  (thread-wait b-thread)
+  (check-equal? (map (lambda (e) (hash-ref e 'type)) (history-load "c7"))
+                '("user" "tool" "tool" "agent" "user" "tool" "tool" "agent"))
+  (check-equal? (for/list ([e (in-list (history-load "c7"))] #:when (equal? (hash-ref e 'type) "user")) (hash-ref e 'text))
+                '("a" "b")))
 
 (delete-directory/files work)

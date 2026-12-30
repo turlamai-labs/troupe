@@ -22,6 +22,8 @@
          (prefix-in keel: keel/value)
          (prefix-in keel: keel/error)
          mcp-stdio
+         "../troupe/core/accounts.rkt"
+         "../troupe/core/account-id.rkt"
          "../troupe/core/ops.rkt"
          (only-in "../troupe/core/history.rkt" current-history-dir history-append!)
          "../troupe/core/version.rkt"
@@ -239,7 +241,10 @@
 (define (troupe-mcp-main #:in [in (current-input-port)]
                          #:out [out (current-output-port)]
                          #:log [log (current-error-port)])
-  ;; The tool list is decided at this server's depth; engines it starts
+  ;; The account is TROUPE_ACCOUNT, or the default account; every file the
+  ;; tools touch is the account''s.
+  (with-account (account-from-environment)
+    (lambda ()
   ;; then inherit one level deeper. Doubao starts this server with an
   ;; empty environment, so the basics come back from the record first.
   (adopt-launch-environment!)
@@ -256,7 +261,7 @@
          #:version app-version
          #:tools tools
          #:in server-in #:out server-out #:log debug-out)
-  (finish))
+  (finish))))
 
 (module+ main
   (troupe-mcp-main))

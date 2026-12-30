@@ -11,6 +11,7 @@
          racket/file
          "history.rkt"
          "agents.rkt"
+         (only-in "memory.rkt" current-agents-dir agent-memory-dir)
          "apps.rkt"
          "ops.rkt"
          "chat.rkt"
@@ -24,7 +25,13 @@
 ;; neither depends on nor changes what is installed on this machine.
 (define scratch (make-temporary-file "troupe-ops-test-~a" 'directory))
 (define (scratch-file name) (build-path scratch name))
-(roster-reset!)
+;; The fresh install has one agent; the operations are exercised on a
+;; roster of four, as an owner's roster looks after adding members.
+(roster-reset!
+ (list (agent "assistant" "助理" "claude-code" "default" 'idle "运营" "" #f)
+       (agent "reviewer" "Reviewer" "claude-code" "sonnet" 'working "评审" "" #f)
+       (agent "scout" "Scout" "zcode" "glm" 'idle "调研" "" #f)
+       (agent "writer" "Writer" "codex" "gpt-5" 'offline "文案" "" #f)))
 (parameterize ([current-agents-file (scratch-file "agents.json")]
                [current-apps-file (scratch-file "apps.json")]
                [current-schedules-file (scratch-file "schedules.json")]
@@ -40,7 +47,7 @@
   (call-result-value result))
 
 (check-equal? (operation-table-names troupe-operations)
-              '("agents.archive" "agents.create" "agents.get" "agents.list" "agents.update"
+              '("agents.archive" "agents.create" "agents.delete" "agents.get" "agents.list" "agents.update"
                 "apps.archive" "apps.backend" "apps.backend.stop" "apps.call" "apps.change" "apps.create" "apps.get" "apps.list" "apps.pin"
                 "apps.restore" "apps.tools" "apps.update"
                 "chat" "chat.send" "conversation.read" "status"))
@@ -110,6 +117,28 @@
   (check-equal? (app-error-code (call-result-value (parameterize ([current-agents-file file])
                                 (call-operation troupe-operations "agents.archive" (hash "id" "nobody")))))
                  "not-found"))
+
+;; Delete removes an agent for good, memory and skills included. An
+;; agent with conversations is refused: those are kept by archiving.
+(let ([dir (make-temporary-file "troupe-delete~a" 'directory)])
+  (parameterize ([current-agents-file (scratch-file "agents.json")]
+                 [current-history-dir scratch]
+                 [current-agents-dir dir])
+    (define (op name . fields) (ok-value name (apply hash fields)))
+    (define lonely (op "agents.create" "name" "Lonely" "engine" "codex"))
+    (define busy (op "agents.create" "name" "Busy" "engine" "codex"))
+    (make-directory* (agent-memory-dir (hash-ref lonely "id")))
+    (history-append! "c-delete" (hash 'type "user" 'text "ping" 'engine "codex" 'agent (hash-ref busy "id")))
+    (define (refused id)
+      (app-error-code (call-result-value (call-operation troupe-operations "agents.delete" (hash "id" id)))))
+    (check-equal? (refused (hash-ref busy "id")) "invalid-argument")
+    (check-equal? (refused "assistant") "invalid-argument")
+    (check-equal? (refused "nobody") "not-found")
+    (define after (ok-value "agents.delete" (hash "id" (hash-ref lonely "id"))))
+    (check-false (ormap (lambda (m) (equal? (hash-ref m "id") (hash-ref lonely "id"))) (hash-ref after "agents")))
+    (check-false (directory-exists? (agent-memory-dir (hash-ref lonely "id"))))
+    (check-false (ormap (lambda (r) (equal? (hash-ref r 'id) (hash-ref lonely "id")))
+                        (call-with-input-file (scratch-file "agents.json") read-json)))))
 
 ;; A conversation is read back as its spoken turns only: tool calls,
 ;; questions and instructions stay out of what a delegating agent sees.

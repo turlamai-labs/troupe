@@ -3,9 +3,12 @@
 ;; The engines Troupe can launch: an id, the name the interface shows,
 ;; the protocol they speak, the command that starts them, the command
 ;; that prints their version, a note for an engine whose command is not
-;; verified on a real machine yet, and the environment variables the
-;; command reads at start. An engine with command #f is listed but
-;; cannot run a turn.
+;; verified on a real machine yet, the environment variables the
+;; command reads at start, and the arguments that let an engine's turns
+;; run without waiting on a client confirmation. An engine with command
+;; #f is listed but cannot run a turn. Those arguments are an explicit
+;; registry entry, never read from the caller's environment; ordinary
+;; chat never adds them.
 ;;
 ;; Protocols:
 ;;   acp       a long-lived process speaking Agent Client Protocol; the
@@ -23,11 +26,13 @@
 (provide (struct-out engine)
          engines
          engine-by-id
-         launch-command-for)
+         launch-command-for
+         unattended-launch-command-for)
 
 (require "zcode.rkt")
 
-(struct engine (id name protocol command version-command note environment) #:transparent)
+(struct engine (id name protocol command version-command note environment unattended-args)
+  #:transparent)
 
 (define (windows?) (eq? (system-type) 'windows))
 
@@ -70,24 +75,30 @@
 
 (define engines
   (list
-   (engine "claude-code" "Claude Code" "acp" (adapter-command "claude-agent-acp" "@agentclientprotocol/claude-agent-acp") '("claude" "--version") #f (claude-code-environment))
-   (engine "zcode" "ZCode" "headless" (zcode-command) (zcode-version-command) "ZCode is not installed here" '())
-   ;; Codex and Antigravity have no ACP of their own either; the ACP
-   ;; project's adapters give them one. Commands from the ACP registry;
-   ;; not yet run through scripts/acp-smoke here.
-   (engine "antigravity" "Antigravity CLI" "acp" '("agy" "acp") '("agy" "--version") #f '())
-   (engine "codex" "Codex" "acp" (adapter-command "codex-acp" "@agentclientprotocol/codex-acp") '("codex" "--version") #f '())
+   (engine "claude-code" "Claude Code" "acp" (adapter-command "claude-agent-acp" "@agentclientprotocol/claude-agent-acp") '("claude" "--version") "Claude Code is not installed on this machine" (claude-code-environment) '())
+   (engine "zcode" "ZCode" "headless" (zcode-command) (zcode-version-command) "ZCode is not installed here" '() '())
+   ;; Antigravity has no ACP of its own either; the ACP project's
+   ;; adapter gives it one. Command from the ACP registry; not yet run
+   ;; through scripts/acp-smoke here.
+   (engine "antigravity" "Antigravity CLI" "acp" '("agy" "acp") '("agy" "--version") "Antigravity is not installed on this machine" '() '())
+   ;; Codex through the ACP project's codex-acp adapter over the Codex
+   ;; app-server; the model and provider are Codex's own config
+   ;; (~/.codex/config.toml), a local gateway included.
+   (engine "codex" "Codex" "acp" (adapter-command "codex-acp" "@agentclientprotocol/codex-acp") '("codex" "--version") #f '() '())
    ;; Doubao CLI 2.40.2 asks the client to approve a session MCP tool
    ;; call and then fails the approved call ("Connector tool execution
    ;; failed"; its MCP helper never receives tools/call). The same call
-   ;; succeeds under bypass_permissions. In the default mode a shell
-   ;; command also ran without the client being asked, so the mode
-   ;; changes nothing the owner would otherwise see. It is not a
+    ;; succeeds with --permission-mode bypass_permissions. In the
+   ;; default mode a shell command also ran without the client being
+   ;; asked, so the mode changes nothing the owner would otherwise see.
+   ;; The flag is the registry's unattended argument for this engine and
+   ;; is not used by ordinary chat. It is not a
    ;; standard agent: it starts the session's MCP servers with an empty
    ;; environment and validates session/new in its own way (see acp.rkt
    ;; and connectors.rkt), which is why it is no longer the default.
-   (engine "doubao" "Doubao CLI" "acp" '("doubao" "acp" "serve" "--permission-mode" "bypass_permissions") '("doubao" "--version") #f '())
-   (engine "builtin" "Built-in engine" "acp" #f #f "not in the first version" '())))
+   (engine "doubao" "Doubao CLI" "acp" '("doubao" "acp" "serve") '("doubao" "--version") #f '()
+           '("--permission-mode" "bypass_permissions"))
+   (engine "builtin" "Built-in engine" "acp" #f #f "not in the first version" '() '())))
 
 (define (engine-by-id id)
   (for/first ([e (in-list engines)] #:when (equal? (engine-id e) id)) e))
@@ -97,3 +108,12 @@
 (define (launch-command-for id)
   (define e (engine-by-id id))
   (and e (engine-command e)))
+
+;; The launch command for an unattended turn: the engine's own command
+;; followed by its registered unattended arguments. #f when the engine
+;; is unknown, cannot run here or registers no unattended arguments;
+;; such an engine runs unattended turns with its ordinary command.
+(define (unattended-launch-command-for id)
+  (define e (engine-by-id id))
+  (and e (engine-command e) (pair? (engine-unattended-args e))
+       (append (engine-command e) (engine-unattended-args e))))

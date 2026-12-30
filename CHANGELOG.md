@@ -5,9 +5,73 @@ root `VERSION` file and `troupe/core/version.rkt` always hold the same value.
 
 ## [Unreleased]
 
-Claude Code is the engine Troupe is driven with first, and the one the
-fresh-install assistant runs on.
+- **Server entry**: `racket server.rkt --public` listens on loopback
+  for a reverse proxy (Caddy, nginx) that terminates TLS and forwards
+  `X-Forwarded-Proto`; sign-in cookies then carry `Secure`. The token
+  URL printed at start claims the installation; members sign in after
+  that. `docs/ARCHITECTURE.md` and `docs/deployment.svg` describe the
+  three deployment modes (desktop, server, hosted).
+- **Sidebar**: agents and conversations are two flat lists instead of
+  conversations folded under each agent. A conversation shows the
+  avatar of the agent it belongs to and says when it waits for the
+  owner; the chat head lines up with the thread and the composer.
+  Right-clicking the page no longer opens the browser menu (text fields
+  keep theirs).
+- **Agents**: a fresh installation starts with the assistant alone.
+  An agent without conversations can be deleted for good, memory and
+  skills included (`agents.delete`); one with conversations is
+  archived, as before, and listed under "Archived" on the agents page with
+  a restore button. A conversation remembers the agent that
+  answered it, so agents on the same engine no longer share a list.
 
+- **Accounts**: an installation has an owner (admin) and the members the
+  owner invites. Each account's data lives in its own directory under the
+  installation root (`accounts/<id>/`); the files an older version left
+  in the root move into the owner's directory on first start. A browser
+  signs in with a name and a password (30-day session cookie); the
+  desktop app and `troupe-cli` are the owner and never sign in. The
+  Settings page claims the installation, changes passwords and invites or
+  removes members. Passwords are stored as scrypt hashes.
+- **GitHub delivery leaves Core**: the delivery worker, its operations
+  and `docs/DELIVERY.md` are removed. Troupe stays generic; a
+  GitHub-specific workflow belongs to an owner Application over a
+  Connector. Ordinary chat starts engines without unattended arguments.
+
+## [0.2.4] — 2026-12-29
+
+Claude Code is the engine Troupe is driven with first, and the one the
+fresh-install assistant runs on. Codex is driven the same way.
+
+- **Agents remember between conversations**: each agent has a memory
+  directory and a skills directory of its own beside the roster
+  (`agents/<id>/memory/MEMORY.md`, `agents/<id>/skills/<name>/SKILL.md`),
+  markdown the agent writes with its file tools. Claude Code's native
+  memory is pointed at the directory when a session starts; other engines
+  are told the paths and the protocol in front of the agent's standing
+  text. Checked on a real machine: what one conversation told the agent
+  was recalled in a new one.
+- **Conversation control**: a message sent while a turn runs waits
+  behind it (or cuts in by stopping the turn); under any message of
+  yours, rewind to before it or fork a second conversation from that
+  point. Both work on Troupe's own record and the engine's new session
+  is told what remains, so they need no engine support. A session that
+  starts in the middle of a conversation (after a rewind, a fork or a
+  restart) is told the record instead of answering without context.
+  The conversation the window opens on belongs to the first agent of
+  the roster, so the first message reaches a member that exists. A
+  message to the delivery inbox that is not a delivery (a question, a
+  remark) is answered as an ordinary turn instead of failing.
+- **A phone on the LAN**: `racket server.rkt --lan` also listens on every
+  interface (port + 1) and prints an address with the one-time token; a
+  small proxy forwards to the loopback server with the origin headers
+  rewritten, so the token stays the only way in and streaming works.
+  Opened in a browser, the page asks for notification permission and
+  announces a question or a finished reply while it is not in front.
+- **Codex drives conversations** through the ACP project's `codex-acp`
+  adapter, with the model and provider from Codex's own config (a local
+  gateway included). Checked on a real machine: streaming reply, a tool
+  call the owner approves through the question card, a call into Troupe's
+  own MCP server and a cancelled turn.
 - **Claude Code drives conversations**: the ACP client starts the ACP
   project's `claude-agent-acp` adapter (a command of its own when
   installed, otherwise `npx -y`) and points it at the `claude` on the

@@ -10,10 +10,14 @@
          glaze/types
          keel/error
          keel/operation
+         json
+         racket/file
          racket/string
+         (only-in racket/async-channel make-async-channel async-channel-put async-channel-get)
          (prefix-in core: "../../troupe/core/version.rkt")
          (prefix-in agents: "../../troupe/core/agents.rkt")
-         (only-in "../../troupe/core/chat.rkt" chat-turn! chat-cancel! chat-answer!)
+         (only-in "../../troupe/core/chat.rkt" chat-turn! chat-cancel! chat-answer! chat-running? chat-forget!
+                  current-node-announce)
          (only-in "../../troupe/core/connectors.rkt" load-connectors save-connectors! connector-value)
          (only-in "../../troupe/core/artifacts.rkt" artifacts artifact-read)
          (prefix-in apps: "../../troupe/core/apps.rkt")
@@ -23,10 +27,20 @@
          "../../troupe/core/schedules.rkt"
          (prefix-in settings: "../../troupe/core/settings.rkt")
          (prefix-in sys: glaze/sys/main)
-         (only-in "../../troupe/core/history.rkt" history-append! history-entries history-summary history-load history-rename! history-delete!)
+         (only-in "../../troupe/core/history.rkt" history-append! history-entries history-summary history-load history-rename! history-delete! history-rewind! history-fork! history-archive! conversation-id?)
+         (only-in "../../troupe/core/import.rkt" import-conversations!)
+         (only-in "../../troupe/core/import-client.rkt" import-local!)
          (only-in "../../troupe/engines/status.rkt" engine-statuses)
          (only-in "../../troupe/core/lark.rkt" lark-status lark-configure! lark-unbind! lark-reload!)
          "../../troupe/core/ops.rkt"
+         "../../troupe/core/accounts.rkt"
+         "../../troupe/core/account-id.rkt"
+         (only-in "../../troupe/core/account-http.rkt" wrap-routes-for-accounts
+                                               native-request? current-http-request)
+         (only-in "../../troupe/core/node-server.rkt" node-routes node-engine-values install-node-hooks!)
+         (only-in "../../troupe/core/license-http.rkt" license-routes)
+         (only-in "../../troupe/core/client-config.rkt" client-config client-connected? client-node-status current-node
+                                                  client-connect! client-disconnect! current-client-navigate)
          glaze/browser
          "updater.rkt")
 
@@ -45,6 +59,11 @@
 ;; JSON (the HTTP carrier validates that; the native bridge tolerated it).
 (define (troupe-agents)
   (map string-keys->symbols (map agents:agent->app-value (agents:active-agents (agents-now)))))
+
+;; The archived ones, for the page's archived list: kept with their
+;; conversations, out of every working list.
+(define (troupe-archived-agents)
+  (map string-keys->symbols (map agents:agent->app-value (filter agents:agent-archived (agents-now)))))
 
 ;; The engine An agent thinks with; unknown ids fall back to the first agent.
 (define (agent-engine-id id)
@@ -83,17 +102,40 @@
                         ;; A schedule that names an app: its owner changes the
                         ;; app (a new version), the text is the change request.
                         (apps:application-change! a prompt)
-                        (chat-turn! (agent-engine-id agent) conversation prompt void #f #f (agent-instructions agent))))))
+                        (chat-turn! (agent-engine-id agent) conversation prompt void #f #f (agent-instructions agent) agent)))))
 
-(define schedules-box (start-scheduler! (lambda (m c p s) ((schedule-run!) m c p s))))
+;; One runner and one list per account, started the first time the
+;; account's schedules are read or saved; the runner's thread keeps the
+;; account's file set.
+(define schedule-boxes (make-hash))
+(define (schedule-box id)
+  (hash-ref! schedule-boxes id
+             (lambda () (with-account id
+                          (lambda ()
+                            (start-scheduler! (lambda (m c p s) ((schedule-run!) m c p s))))))))
+(define schedules-box (schedule-box default-account))
 
 ;; ---------- Lark channel ------------------------------------------------
 ;; One long connection for the whole app, brought up from the stored
 ;; settings at start and restarted whenever the Channels page saves.
+;; The installation's files live per account (accounts/<id>/); a layout from before accounts is moved into the default account first, before anything reads a file.
+(void (migrate-legacy-layout!))
+
 ;; The module body's bare calls are wrapped in void: `raco exe` prints
 ;; every non-void top-level result, and a packaged GUI app that prints
 ;; opens a console window (see main.rkt).
 (void (lark-reload!))
+
+;; Engine nodes: remote engines registered by desktop apps reach this
+;; server over the node routes; the chat layer claims their engine ids
+;; through the hooks installed here.
+(void (install-node-hooks!))
+
+;; The custodian turns run under. A page's connection owns only the
+;; relay of events, so a page that goes away mid-turn (a phone browser
+;; on a slow network, a long silence from the engine) does not take the
+;; turn down: it finishes and the reply lands in the conversation.
+(define turn-custodian (current-custodian))
 
 ;; ---------- application pages -------------------------------------------
 ;; One loopback server for the whole app: every application's page is
@@ -110,7 +152,7 @@
  (current-agent-api-handler
   (make-agent-api
    (lambda (agent conversation prompt)
-     (chat-turn! (agent-engine-id agent) conversation prompt void #f #f (agent-instructions agent)))
+     (chat-turn! (agent-engine-id agent) conversation prompt void #f #f (agent-instructions agent) agent))
    (lambda ()
      (map (lambda (m) (hash 'id (agents:agent-id m) 'name (agents:agent-name m) 'description (agents:agent-description m)))
           (agents:active-agents (agents-now))))))
@@ -175,7 +217,7 @@
               'error (app-error-code (call-result-value result))
               'message (app-error-message (call-result-value result)))))
 
-(define-api-routes api
+(define-api-routes api-routes
   [(GET "api/health" #:returns (grecord "Health" "ok" GBool
                                         "version" GString))
    (health)
@@ -183,17 +225,49 @@
 
   [(POST "api/app/meta" #:returns GValue)
    (app-meta)
-   (hasheq 'name "Troupe" 'version app-version)]
+   ;; local: the page runs in the desktop window, which is the owner
+   ;; of this computer and never signs in.
+   (hasheq 'name "Troupe" 'version app-version
+           'local (and (native-request? (current-http-request)) #t))]
+
+  ;; The cloud service from the local app: this computer as an engine
+  ;; node of a troupe-server, and the window showing that server's page.
+  [(POST "api/client/status" #:returns GValue)
+   (client-status)
+   (define cfg (client-config))
+   (hasheq 'ok #t
+           'connected (and (client-connected?) (current-node) #t)
+           'server (and cfg (hash-ref cfg 'server ""))
+           'account (and cfg (hash-ref cfg 'name ""))
+           'device (and cfg (hash-ref cfg 'device ""))
+           'node (client-node-status))]
+
+  [(POST "api/client/connect" #:returns GValue)
+   (client-connect [server GString] [name GString] [password GString] [device GString])
+   (with-handlers ([exn:fail? (lambda (e) (error-response 401 (exn-message e) "bad-credentials"))])
+     (client-connect! server name password device)
+     (hasheq 'ok #t))]
+
+  [(POST "api/client/open" #:returns GValue)
+   (client-open)
+   (define nav (current-client-navigate))
+   (define cfg (client-config))
+   (if (and nav cfg) (begin (nav (hash-ref cfg 'server "")) (hasheq 'ok #t)) (hasheq 'ok #f))]
+
+  [(POST "api/client/disconnect" #:returns GValue)
+   (client-disconnect)
+   (client-disconnect!)
+   (hasheq 'ok #t)]
 
   [(POST "api/agents" #:returns GValue)
    (agents)
-   (hasheq 'ok #t 'agents (troupe-agents))]
+   (hasheq 'ok #t 'agents (troupe-agents) 'archived (troupe-archived-agents))]
 
   ;; What the engine page shows: whether each engine can start here and
   ;; the version it reports.
   [(POST "api/engines" #:returns GValue)
    (engines)
-   (hasheq 'ok #t 'engines (engine-statuses))]
+   (hasheq 'ok #t 'engines (append (engine-statuses) (node-engine-values (current-account))))]
 
   ;; MCP servers the owner registered; a new engine session gets them all.
   [(POST "api/connectors" #:returns GValue)
@@ -209,7 +283,7 @@
   ;; editing different agents never overwrite each other.
   [(POST "api/agents/create" #:returns GValue)
    (agents-create [fields GValue])
-   (agent-result (call-operation troupe-operations "agents.create" (body-map fields)))]
+   (agent-result (call-operation troupe-operations "agents.create" (create-fields fields)))]
 
   [(POST "api/agents/update" #:returns GValue)
    (agents-update [fields GValue])
@@ -218,6 +292,10 @@
   [(POST "api/agents/archive" #:returns GValue)
    (agents-archive [id GString])
    (agent-result (call-operation troupe-operations "agents.archive" (hash "id" id)))]
+
+  [(POST "api/agents/delete" #:returns GValue)
+   (agents-delete [id GString])
+   (agent-result (call-operation troupe-operations "agents.delete" (hash "id" id)))]
 
   [(POST "api/app/set-appearance" #:returns GValue)
    (app-set-appearance [mode GString "system"])
@@ -248,15 +326,38 @@
   ;; arrives, "done" ends the turn, "error" ends it without a reply.
   [(POST "api/chat" #:returns GValue)
    (chat [agent GString] [conversation GString] [text GString])
+   (define events (make-async-channel))
+   (define snapshot (account-snapshot (current-account)))
+   ;; The turn runs under the server's custodian and reports through the
+   ;; channel; the connection only relays. When the page goes away the
+   ;; relay ends and the turn still finishes and is recorded.
+   (parameterize ([current-custodian turn-custodian])
+     (thread
+      (lambda ()
+        (restore-snapshot snapshot
+          (lambda ()
+            (define (emit name data) (async-channel-put events (cons name data)))
+            (parameterize ([current-node-announce
+                            (lambda (desc)
+                              (emit 'node
+                                    (hasheq 'id (hash-ref desc 'id)
+                                            'name (hash-ref desc 'name)
+                                            'engine (hash-ref desc 'engine))))])
+              (with-handlers ([exn:fail? (lambda (e) (emit 'error (hasheq 'message (exn-message e))))])
+              (define (plain)
+                (chat-turn! (agent-engine-id agent) conversation text
+                            (lambda (piece) (emit 'chunk (hasheq 'text piece)))
+                            (lambda (question) (notify-owner! agent (hash-ref question 'title "")) (emit 'question question))
+                            (lambda (tool) (emit 'tool tool)) (agent-instructions agent) agent))
+              (define result (plain))
+              (emit 'done (hasheq 'stopReason (hash-ref result 'stopReason "end_turn"))))))))))
    (event-stream-response
     (lambda (send)
-      (with-handlers ([exn:fail? (lambda (e) (send 'error (hasheq 'message (exn-message e))))])
-        (define result
-          (chat-turn! (agent-engine-id agent) conversation text
-                      (lambda (piece) (send 'chunk (hasheq 'text piece)))
-                      (lambda (question) (notify-owner! agent (hash-ref question 'title "")) (send 'question question))
-                      (lambda (tool) (send 'tool tool)) (agent-instructions agent)))
-        (send 'done (hasheq 'stopReason (hash-ref result 'stopReason "end_turn"))))))]
+      (let relay ()
+        (define e (async-channel-get events))
+        ;; A page that already left: stop relaying, the turn goes on.
+        (with-handlers ([exn:fail? void]) (send (car e) (cdr e)))
+        (unless (member (car e) '(done error)) (relay)))))]
 
   [(POST "api/chat/cancel" #:returns GValue)
    (chat-cancel [conversation GString])
@@ -267,15 +368,18 @@
    (hasheq 'ok #t 'answered (and (chat-answer! conversation optionId) #t))]
 
   ;; Every stored conversation for the sidebar, newest first. Each one
-  ;; carries the agent that owns it: the agent whose engine answered.
+  ;; carries the agent that owns it: the agent that answered its first
+  ;; message, else the first agent on the engine that did (conversations
+  ;; kept before agents were recorded).
   [(POST "api/conversations" #:returns GValue)
    (conversations)
    (hasheq 'ok #t
            'conversations (for/list ([e (in-list (history-entries))])
                             (define s (history-summary (car e)))
-                            (define owner (for/or ([m (in-list (troupe-agents))]
-                                                   #:when (equal? (hash-ref m 'engine) (hash-ref s 'engine)))
-                                            (hash-ref m 'id)))
+                            (define owner (or (hash-ref s 'agent #f)
+                                              (for/or ([m (in-list (troupe-agents))]
+                                                       #:when (equal? (hash-ref m 'engine) (hash-ref s 'engine)))
+                                                (hash-ref m 'id))))
                             (hash-set* s 'at (cdr e) 'agent (or owner "assistant"))))]
 
   ;; The events of one stored conversation, oldest first, as written.
@@ -286,11 +390,74 @@
   ;; The owner names or removes a conversation.
   [(POST "api/conversations/rename" #:returns GValue)
    (conversations-rename [conversation GString] [title GString])
-   (hasheq 'ok #t 'title (history-rename! conversation title))]
+   (if (not (conversation-id? conversation))
+       (error-response 400 "bad conversation id" "invalid-args")
+       (hasheq 'ok #t 'title (history-rename! conversation title)))]
 
+  ;; Deleting is for good: the record and the engine's working files go
+  ;; with it. The page asks first.
   [(POST "api/conversations/delete" #:returns GValue)
    (conversations-delete [conversation GString])
-   (hasheq 'ok #t 'deleted (history-delete! conversation))]
+   (if (not (conversation-id? conversation))
+       (error-response 400 "bad conversation id" "invalid-args")
+       (hasheq 'ok #t 'deleted (history-delete! conversation)))]
+
+  ;; Archive takes a conversation out of the lists and keeps it; restore
+  ;; brings it back. Nothing moves on disk but a marker.
+  [(POST "api/conversations/archive" #:returns GValue)
+   (conversations-archive [conversation GString] [archived GBool])
+   (if (not (conversation-id? conversation))
+       (error-response 400 "bad conversation id" "invalid-args")
+       (hasheq 'ok #t 'archived (history-archive! conversation archived)))]
+
+  ;; Conversation control. Rewind takes the conversation back to its
+  ;; first `keep` events: the engine's session is dropped, and the next
+  ;; turn opens a new one told the record that remains. Fork starts a
+  ;; second conversation from that point. Neither is allowed while a
+  ;; turn is running.
+  [(POST "api/conversations/rewind" #:returns GValue)
+   (conversations-rewind [conversation GString] [keep GInt64])
+   (if (chat-running? conversation)
+       (hasheq 'ok #f 'reason "running")
+       (begin (chat-forget! conversation)
+              (hasheq 'ok #t 'kept (history-rewind! conversation keep))))]
+
+  [(POST "api/conversations/fork" #:returns GValue)
+   (conversations-fork [conversation GString] [keep GInt64])
+   (hasheq 'ok #t 'conversation (history-fork! conversation keep))]
+
+  ;; Conversations another installation sent over the API. The request
+  ;; runs under the signed-in account; conversations the account already
+  ;; has are skipped, the rest are appended in order. One batch over the
+  ;; entry limit is refused wholesale, so nothing partial lands.
+  [(POST "api/import/conversations" #:returns GValue)
+   (import-conversations [conversations GValue])
+   (define list (body-list conversations 'conversations "conversations"))
+   (define total-entries
+     (for/sum ([c (in-list list)])
+       (length (body-list (and (hash? c) (hash-ref c 'history (lambda () (hash-ref c "history" #f))))
+                           'history "history"))))
+   (if (> total-entries 2000)
+       (error-response 400 "batch too large" "too-large")
+       (let ([result (import-conversations! list)])
+         (hasheq 'ok #t
+                 'imported (hash-ref result 'imported 0)
+                 'skipped (hash-ref result 'skipped '()))))]
+
+  ;; The desktop shell copies this computer's conversations to the server
+  ;; it signed in to. The saved connection lives in client.json under the
+  ;; installation root; no saved connection means 409 not-connected.
+  [(POST "api/import/local" #:returns GValue)
+   (import-local)
+   (define connection (read-cloud-connection))
+   (if (not connection)
+       (error-response 409 "no saved server connection" "not-connected")
+       (with-handlers ([exn:fail? (lambda (e) (hasheq 'ok #f 'error (exn-message e)))])
+         (let ([result (import-local! #:server (hash-ref connection "server")
+                                       #:token (hash-ref connection "token"))])
+           (hasheq 'ok #t
+                   'imported (hash-ref result 'imported 0)
+                   'skipped (hash-ref result 'skipped '())))))]
 
   ;; Files engines left in conversation directories, and one of them
   ;; for the preview.
@@ -393,17 +560,17 @@
   ;; A kept id keeps its last run so saving does not re-run today's turn.
   [(POST "api/schedules" #:returns GValue)
    (schedules)
-   (hasheq 'ok #t 'schedules (map schedule-value (unbox schedules-box)))]
+   (hasheq 'ok #t 'schedules (map schedule-value (unbox (schedule-box (current-account)))))]
 
   [(POST "api/schedules/save" #:returns GValue)
    (schedules-save [schedules GValue])
-   (define old (unbox schedules-box))
+   (define old (unbox (schedule-box (current-account))))
    (define saved
      (for/list ([v (in-list (body-list schedules 'schedules "schedules"))])
        (define s (schedule-from-value v))
        (define prev (for/first ([o (in-list old)] #:when (equal? (schedule-id o) (schedule-id s))) o))
        (if prev (struct-copy schedule s [last (schedule-last prev)] [last-state (schedule-last-state prev)]) s)))
-   (set-box! schedules-box saved)
+   (set-box! (schedule-box (current-account)) saved)
    (save-schedules! saved)
    (hasheq 'ok #t 'schedules (map schedule-value saved))]
 
@@ -446,15 +613,31 @@
         (values (if (symbol? k) (symbol->string k) k) value))
       (hash)))
 
+;; Engine for a new agent when the request does not name one: copy the
+;; account's default node ("auto" or a node id) over the base engine.
+(define (default-agent-engine)
+  (define node (account-default-node (current-account)))
+  (if (equal? node "auto")
+      (format "node:auto:~a" agents:default-engine)
+      (format "node:~a:~a" node agents:default-engine)))
+
+(define (create-fields fields)
+  (define mapped (body-map fields))
+  (if (non-empty-string? (or (hash-ref mapped "engine" #f) ""))
+      mapped
+      (hash-set mapped "engine" (default-agent-engine))))
+
 ;; An agent operation's result for the page: the agent and the roster
 ;; it now shows, or the error code and message.
 (define (agent-result result)
   (if (call-result-ok? result)
-      (hasheq 'ok #t 'agent (string-keys->symbols (call-result-value result)) 'agents (troupe-agents))
+      (hasheq 'ok #t 'agent (string-keys->symbols (call-result-value result)) 'agents (troupe-agents)
+              'archived (troupe-archived-agents))
       (hasheq 'ok #f
               'error (app-error-code (call-result-value result))
               'message (app-error-message (call-result-value result))
-              'agents (troupe-agents))))
+              'agents (troupe-agents)
+              'archived (troupe-archived-agents))))
 
 ;; The page posts {key: [...]}; GValue may hand the object over with
 ;; symbol or string keys, so both spellings are accepted. A bare list is
@@ -466,3 +649,21 @@
                (and (list? l) l))
              '())]
         [else '()]))
+
+;; The saved cloud connection: client.json in the installation root,
+;; written by the sign-in flow on the Devices page. Answers the parsed
+;; hash, or #f when there is no usable server and token.
+(define (read-cloud-connection)
+  (define file (build-path (troupe-root) "client.json"))
+  (and (file-exists? file)
+       (with-handlers ([exn:fail? (lambda (_) #f)])
+         (define j (string->jsexpr (file->string file)))
+         (define (get k) (hash-ref j k (lambda () (hash-ref j (symbol->string k) #f))))
+         (and (hash? j)
+              (non-empty-string? (get 'server))
+              (non-empty-string? (get 'token))
+              (body-map j)))))
+
+;; Every route runs under the request's account (see account-http.rkt): the
+;; session cookie decides, and the sign-in routes join the table.
+(define api (wrap-routes-for-accounts api-routes (append node-routes license-routes)))

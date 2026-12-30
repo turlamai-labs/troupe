@@ -13,6 +13,22 @@
     },
     {
       "method": "POST",
+      "path": "/api/client/status"
+    },
+    {
+      "method": "POST",
+      "path": "/api/client/connect"
+    },
+    {
+      "method": "POST",
+      "path": "/api/client/open"
+    },
+    {
+      "method": "POST",
+      "path": "/api/client/disconnect"
+    },
+    {
+      "method": "POST",
       "path": "/api/agents"
     },
     {
@@ -38,6 +54,10 @@
     {
       "method": "POST",
       "path": "/api/agents/archive"
+    },
+    {
+      "method": "POST",
+      "path": "/api/agents/delete"
     },
     {
       "method": "POST",
@@ -78,6 +98,26 @@
     {
       "method": "POST",
       "path": "/api/conversations/delete"
+    },
+    {
+      "method": "POST",
+      "path": "/api/conversations/archive"
+    },
+    {
+      "method": "POST",
+      "path": "/api/conversations/rewind"
+    },
+    {
+      "method": "POST",
+      "path": "/api/conversations/fork"
+    },
+    {
+      "method": "POST",
+      "path": "/api/import/conversations"
+    },
+    {
+      "method": "POST",
+      "path": "/api/import/local"
     },
     {
       "method": "POST",
@@ -162,10 +202,304 @@
     {
       "method": "POST",
       "path": "/api/lark/unbind"
+    },
+    {
+      "method": "POST",
+      "path": "/api/account/me"
+    },
+    {
+      "method": "POST",
+      "path": "/api/account/claim"
+    },
+    {
+      "method": "POST",
+      "path": "/api/account/login"
+    },
+    {
+      "method": "POST",
+      "path": "/api/account/logout"
+    },
+    {
+      "method": "POST",
+      "path": "/api/account/password"
+    },
+    {
+      "method": "POST",
+      "path": "/api/accounts/create"
+    },
+    {
+      "method": "POST",
+      "path": "/api/accounts/remove"
+    },
+    {
+      "method": "POST",
+      "path": "/api/accounts/password"
+    },
+    {
+      "method": "POST",
+      "path": "/api/account/sessions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/account/sessions/close"
+    },
+    {
+      "method": "POST",
+      "path": "/api/accounts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/node/register"
+    },
+    {
+      "method": "POST",
+      "path": "/api/node/poll"
+    },
+    {
+      "method": "POST",
+      "path": "/api/node/event"
+    },
+    {
+      "method": "POST",
+      "path": "/api/node/answer"
+    },
+    {
+      "method": "POST",
+      "path": "/api/node/cancel"
+    },
+    {
+      "method": "POST",
+      "path": "/api/nodes"
+    },
+    {
+      "method": "POST",
+      "path": "/api/nodes/rename"
+    },
+    {
+      "method": "GET",
+      "path": "/api/nodes/default"
+    },
+    {
+      "method": "POST",
+      "path": "/api/nodes/default"
+    },
+    {
+      "method": "POST",
+      "path": "/api/nodes/close"
+    },
+    {
+      "method": "POST",
+      "path": "/api/license/codes/create"
+    },
+    {
+      "method": "POST",
+      "path": "/api/license/codes"
+    },
+    {
+      "method": "POST",
+      "path": "/api/license/codes/revoke"
+    },
+    {
+      "method": "POST",
+      "path": "/api/license/redeem"
+    },
+    {
+      "method": "POST",
+      "path": "/api/license/renew"
     }
   ],
   "schema": {
     "commands": [
+      {
+        "errors": [],
+        "name": "accountClaim",
+        "parameters": [
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "password",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "accountLogin",
+        "parameters": [
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "password",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "accountLogout",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "accountMe",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "accountPassword",
+        "parameters": [
+          {
+            "name": "oldPassword",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "newPassword",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "accountSessions",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "accountSessionsClose",
+        "parameters": [
+          {
+            "name": "id",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "accounts",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "accountsCreate",
+        "parameters": [
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "password",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "accountsPassword",
+        "parameters": [
+          {
+            "name": "id",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "password",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "accountsRemove",
+        "parameters": [
+          {
+            "name": "id",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
       {
         "errors": [],
         "name": "agents",
@@ -201,6 +535,23 @@
             "type": {
               "kind": "scalar",
               "name": "Value"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "agentsDelete",
+        "parameters": [
+          {
+            "name": "id",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
             }
           }
         ],
@@ -701,6 +1052,71 @@
       },
       {
         "errors": [],
+        "name": "clientConnect",
+        "parameters": [
+          {
+            "name": "server",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "password",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "device",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "clientDisconnect",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "clientOpen",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "clientStatus",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
         "name": "connectors",
         "parameters": [],
         "result": {
@@ -736,6 +1152,30 @@
       },
       {
         "errors": [],
+        "name": "conversationsArchive",
+        "parameters": [
+          {
+            "name": "conversation",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "archived",
+            "type": {
+              "kind": "scalar",
+              "name": "Bool"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
         "name": "conversationsDelete",
         "parameters": [
           {
@@ -743,6 +1183,30 @@
             "type": {
               "kind": "scalar",
               "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "conversationsFork",
+        "parameters": [
+          {
+            "name": "conversation",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "keep",
+            "type": {
+              "kind": "scalar",
+              "name": "Int64"
             }
           }
         ],
@@ -767,6 +1231,30 @@
             "type": {
               "kind": "scalar",
               "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "conversationsRewind",
+        "parameters": [
+          {
+            "name": "conversation",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "keep",
+            "type": {
+              "kind": "scalar",
+              "name": "Int64"
             }
           }
         ],
@@ -805,6 +1293,32 @@
             }
           }
         ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "importConversations",
+        "parameters": [
+          {
+            "name": "conversations",
+            "type": {
+              "kind": "scalar",
+              "name": "Value"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "importLocal",
+        "parameters": [],
         "result": {
           "kind": "scalar",
           "name": "Value"
@@ -861,6 +1375,306 @@
         "errors": [],
         "name": "larkUnbind",
         "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "licenseCodes",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "licenseCodesCreate",
+        "parameters": [
+          {
+            "name": "days",
+            "type": {
+              "kind": "scalar",
+              "name": "Int64"
+            }
+          },
+          {
+            "name": "note",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "count",
+            "type": {
+              "kind": "scalar",
+              "name": "Int64"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "licenseCodesRevoke",
+        "parameters": [
+          {
+            "name": "code",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "licenseRedeem",
+        "parameters": [
+          {
+            "name": "code",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "password",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "licenseRenew",
+        "parameters": [
+          {
+            "name": "code",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "nodeAnswer",
+        "parameters": [
+          {
+            "name": "nodeId",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "jobId",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "nodeCancel",
+        "parameters": [
+          {
+            "name": "nodeId",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "jobId",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "nodeEvent",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "nodePoll",
+        "parameters": [
+          {
+            "name": "nodeId",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "engines",
+            "type": {
+              "kind": "scalar",
+              "name": "Value"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "nodeRegister",
+        "parameters": [
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "platform",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "engines",
+            "type": {
+              "kind": "scalar",
+              "name": "Value"
+            }
+          },
+          {
+            "name": "nodeId",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "nodes",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "nodesClose",
+        "parameters": [
+          {
+            "name": "nodeId",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "nodesDefault-get",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "nodesDefault-post",
+        "parameters": [
+          {
+            "name": "default",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "nodesRename",
+        "parameters": [
+          {
+            "name": "nodeId",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
         "result": {
           "kind": "scalar",
           "name": "Value"

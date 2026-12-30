@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Troupe · 连接服务器</title>
+<style>
+  :root { --bg:#f6f6f4; --card:#ffffff; --text:#1d1d1b; --muted:#6b6b66; --line:#e3e3de; --accent:#2f6fed; --danger:#c2392b; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#17181a; --card:#202124; --text:#ececea; --muted:#9a9a96; --line:#34363a; --accent:#6f9cf5; --danger:#f08a7c; } }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; display: flex; align-items: center; justify-content: center; }
+  .card { width: 360px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 24px; box-shadow: 0 8px 24px rgba(0,0,0,.06); }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  p.lead { margin: 0 0 20px; color: var(--muted); }
+  label { display: block; margin: 0 0 12px; }
+  label span { display: block; margin-bottom: 4px; color: var(--muted); font-size: 12px; }
+  input { width: 100%; height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; }
+  input:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: transparent; }
+  .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
+  button { height: 36px; min-width: 40px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .6; cursor: default; }
+  .status { margin-top: 16px; min-height: 20px; font-size: 13px; color: var(--muted); }
+  .status.error { color: var(--danger); }
+</style>
+</head>
+<body>
+  <form class="card" id="form">
+    <h1>连接服务器</h1>
+    <p class="lead">登录后，这台电脑的引擎会提供给服务器使用；对话和数据都留在服务器上。</p>
+    <label><span>服务器地址</span><input id="server" type="url" placeholder="https://" required autocomplete="url"></label>
+    <label><span>账户名</span><input id="name" type="text" required autocomplete="username"></label>
+    <label><span>密码</span><input id="password" type="password" required autocomplete="current-password"></label>
+    <label><span>这台电脑在设备页显示为</span><input id="device" type="text" placeholder="工作电脑"></label>
+    <div class="row"><button type="submit" class="primary" id="connect">连接</button></div>
+    <div class="status" id="status"></div>
+  </form>
+  <script>
+    var status = document.getElementById('status');
+    function say(text, error) { status.textContent = text || ''; status.className = 'status' + (error ? ' error' : ''); }
+    fetch('api/client/status', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
+      if (j.server) { document.getElementById('server').value = j.server; document.getElementById('name').value = j.account || ''; }
+      if (j.device) document.getElementById('device').value = j.device;
+      if (j.message) say(j.message, j.error);
+    }).catch(function () {});
+    document.getElementById('form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var btn = document.getElementById('connect'); btn.disabled = true; say('正在连接…');
+      fetch('api/client/connect', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ server: document.getElementById('server').value.trim(), name: document.getElementById('name').value.trim(),
+          password: document.getElementById('password').value, device: document.getElementById('device').value.trim() }) })
+        .then(function (r) { return r.json(); }).then(function (j) {
+          if (!j.ok) { btn.disabled = false; say(j.message || '连接失败', true); return; }
+          say('已连接，正在打开…');
+        }).catch(function (err) { btn.disabled = false; say('连接失败：' + err.message, true); });
+    });
+  </script>
+</body>
+</html>

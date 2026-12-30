@@ -53,7 +53,7 @@
   (define reply "")
   (define result (chat-turn! (agent-engine m) conversation text
                              (lambda (piece) (set! reply (string-append reply piece)))
-                             on-question #f (agent-instructions m)))
+                             on-question #f (agent-instructions m) (agent-id m)))
   (hash 'text reply 'stopReason (hash-ref result 'stopReason "")))
 
 (define current-lark-turn (make-parameter lark-default-turn))

@@ -41,3 +41,20 @@
 (check-equal? (launch-command-for "no-such-engine") #f)
 (check-equal? (launch-command-for "builtin") #f)
 (check-equal? (launch-command-for "claude-code") (engine-command (engine-by-id "claude-code")))
+
+;; Unattended arguments are a registry entry: Doubao registers
+;; --permission-mode bypass_permissions, every other engine none. The
+;; ordinary command never carries them; the unattended command is the
+;; ordinary one followed by the registered arguments, and #f for an
+;; engine that registers none or cannot run.
+(for ([e (in-list engines)])
+  (check-true (list? (engine-unattended-args e)) (engine-id e))
+  (check-true (andmap string? (engine-unattended-args e)) (engine-id e))
+  (when (engine-command e)
+    (check-false (member "--permission-mode" (engine-command e)) (engine-id e))))
+(check-equal? (launch-command-for "doubao") '("doubao" "acp" "serve"))
+(check-equal? (unattended-launch-command-for "doubao")
+              '("doubao" "acp" "serve" "--permission-mode" "bypass_permissions"))
+(check-false (unattended-launch-command-for "claude-code"))
+(check-false (unattended-launch-command-for "builtin"))
+(check-false (unattended-launch-command-for "no-such-engine"))

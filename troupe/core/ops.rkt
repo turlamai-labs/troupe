@@ -16,13 +16,15 @@
 ;; and enforced by the adapter's authorization policy, not here.
 
 (require keel/operation
+         (prefix-in id: "account-id.rkt")
          keel/schema
          keel/value
          racket/format
          racket/string
          (only-in "chat.rkt" chat-turn!)
-         (only-in "history.rkt" history-append! history-load)
+         (only-in "history.rkt" history-append! history-load history-entries history-summary)
          "agents.rkt"
+         (only-in "memory.rkt" agent-dirs-delete!)
          "apps.rkt"
          (only-in "app-backends.rkt" backend-state-value backend-stop! backend-has?)
          (only-in "app-tools.rkt" call-app-tool!)
@@ -124,7 +126,7 @@
  (lambda (agent conversation text)
    (define m (find-any-agent agent))
    (unless m (error 'app-build "no agent named ~a" agent))
-   (chat-turn! (agent-engine m) conversation text void #f #f (agent-instructions m))))
+   (chat-turn! (agent-engine m) conversation text void #f #f (agent-instructions m) (agent-id m))))
 
 ;; Every application the owner sees, each brought up to date with its
 ;; files first; the one changed last comes first.
@@ -161,14 +163,23 @@
 ;; thread is seen by every thread; current-agents is only an override
 ;; for tests. The first roster is the stored one, or the fresh-install
 ;; one when nothing was stored yet.
-(define stored-roster (box (or (load-agents) (default-agents))))
+;; Each account reads its own file the first time it asks, so a server
+;; restart keeps every account's agents instead of the fresh-install set.
+(define rosters (make-hash))
+(define (roster-box)
+  (define key (id:current-account))
+  (or (hash-ref rosters key #f)
+      (let ([b (box (or (load-agents) (default-agents)))])
+        (hash-set! rosters key b)
+        b)))
 (define current-agents (make-parameter #f))
-(define (agents-now) (or (current-agents) (unbox stored-roster)))
+(define (agents-now) (or (current-agents) (unbox (roster-box))))
 
-;; The roster in memory as a fresh install has it. Tests that count on
-;; the default agents call this first, with current-agents-file pointing
-;; at a file of their own so the owner's roster is not written.
-(define (roster-reset!) (set-box! stored-roster (default-agents)))
+;; The roster in memory as a test wants it: the fresh-install one, or
+;; the one the test names. Tests that count on several agents call this
+;; first, with current-agents-file pointing at a file of their own so
+;; the owner's roster is not written.
+(define (roster-reset! [roster (default-agents)]) (set-box! (roster-box) roster))
 
 ;; The roster store. Every change replaces one agent in the box and
 ;; writes the whole file, so two surfaces editing different agents
@@ -176,11 +187,19 @@
 (define (agents-store! m)
   (define others (for/list ([o (in-list (agents-now))] #:unless (string=? (agent-id o) (agent-id m))) o))
   (define agents (append others (list m)))
-  (set-box! stored-roster agents)
+  (set-box! (roster-box) agents)
   (save-agents! agents)
   m)
 
 (define (agents-create! m) (agents-store! m))
+
+;; Removes an agent from the roster for good, with its memory and skills
+;; directories. The caller makes sure nothing refers to it any more.
+(define (agents-remove! id)
+  (define agents (for/list ([o (in-list (agents-now))] #:unless (string=? (agent-id o) id)) o))
+  (set-box! (roster-box) agents)
+  (save-agents! agents)
+  (agent-dirs-delete! id))
 
 ;; The ids the owner addresses: agents that are not archived.
 (define (find-agent id)
@@ -204,7 +223,7 @@
               (with-handlers ([exn:fail? (lambda (err)
                                            (history-append! conversation
                                                              (hash 'type "error" 'text (exn-message err))))])
-                (chat-turn! (agent-engine m) conversation text void #f #f (agent-instructions m))))))
+                (chat-turn! (agent-engine m) conversation text void #f #f (agent-instructions m) (agent-id m))))))
   (hash-set! started-turns conversation th)
   (hash "conversation" conversation "state" (conversation-state conversation)))
 
@@ -348,6 +367,33 @@
                           (make-app-error not-found (format "no agent named ~a" (hash-ref input "id"))
                                           (hash "id" (hash-ref input "id")))
                           (agent-record (agents-store! (agent-change m #:archived #t))))))
+    ;; Delete refuses an agent that has conversations: those whose first
+    ;; message carries its id. Conversations kept before ids were stored
+    ;; count for no agent, so they never hold one back.
+    (make-operation "agents.delete"
+                    (list (schema-parameter "id" String))
+                    (reference-type "Status")
+                    (list not-found invalid-argument)
+                    #:description "Remove an agent for good, with its memory and skills. It must have no conversations: archive keeps those, delete does not. The built-in assistant stays. Answers the troupe as it stands."
+                    #:permission 'write
+                    #:handler
+                    (lambda (input)
+                      (define m (find-any-agent (hash-ref input "id")))
+                      (define mine
+                        (if m
+                            (for/list ([e (in-list (history-entries))]
+                                       #:when (equal? (hash-ref (history-summary (car e)) 'agent #f) (agent-id m)))
+                              e)
+                            '()))
+                      (cond [(not m)
+                             (make-app-error not-found (format "no agent named ~a" (hash-ref input "id"))
+                                             (hash "id" (hash-ref input "id")))]
+                            [(string=? (agent-id m) "assistant")
+                             (make-app-error invalid-argument "the assistant stays" (hash "id" "assistant"))]
+                            [(pair? mine)
+                             (make-app-error invalid-argument "this agent has conversations; archive it instead"
+                                             (hash "id" (agent-id m)))]
+                            [else (agents-remove! (agent-id m)) (troupe-status)])))
     ;; One turn from the command line: the agent's engine answers in the
     ;; given conversation. Blocks until the turn ends.
     (make-operation "chat"
@@ -368,7 +414,7 @@
                           (let* ([reply ""]
                                  [result (chat-turn! (agent-engine m) (hash-ref input "conversation") (hash-ref input "text")
                                                      (lambda (piece) (set! reply (string-append reply piece)))
-                                                     #f #f (agent-instructions m))])
+                                                     #f #f (agent-instructions m) (agent-id m))])
                             (hash "conversation" (hash-ref input "conversation")
                                   "text" reply
                                   "stopReason" (hash-ref result 'stopReason ""))))))

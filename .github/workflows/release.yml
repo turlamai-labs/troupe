@@ -342,8 +342,7 @@ jobs:
       - name: Inject app icon (raco exe --icns does not reach the .app wrapper)
         run: |
           APP=dist/Troupe.app
-          cp dist/Troupe.icns "$APP/Contents/Resources/Troupe.icns"
-          /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string Troupe" "$APP/Contents/Info.plist"
+          racket scripts/macos-icon.rkt
           # The companion programs live in Contents/MacOS (family contract);
           # the page they serve stays next to the app's own copy. Notarization
           # rejects any unsigned Mach-O inside the bundle, and re-sealing the

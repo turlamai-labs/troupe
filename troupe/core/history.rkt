@@ -3,7 +3,9 @@
 ;; What was said in a conversation, kept as one JSON object per line in
 ;; the conversation's own directory (history.jsonl under the workspace).
 ;; Appending is the only write: a crash leaves the last line short, which
-;; loading skips, and nothing earlier is ever rewritten.
+;; loading skips, and nothing earlier is ever rewritten. Taking a
+;; conversation back to an earlier point is a marker, not a cut: it
+;; says how many of the events before it still count.
 
 (provide current-history-dir
          history-append!
@@ -11,9 +13,14 @@
          history-conversations
          history-entries
          history-summary
+         conversation-id?
          history-rename!
          history-title
-         history-delete!)
+         history-archived?
+         history-archive!
+         history-delete!
+         history-rewind!
+         history-fork!)
 
 (require json
          racket/file
@@ -54,16 +61,52 @@
   stamped)
 
 ;; The events of a conversation, oldest first. A line that is not a
-;; complete JSON object (an interrupted write) is skipped.
+;; complete JSON object (an interrupted write) is skipped. A rewind
+;; marker cuts the events before it down to its count and is not
+;; itself part of the conversation.
 (define (history-load conversation)
   (define file (history-file conversation))
   (if (file-exists? file)
-      (for/list ([line (in-list (file->lines file))]
-                 #:unless (string=? (string-trim line) "")
-                 #:when (with-handlers ([exn:fail? (lambda (_) #f)])
-                          (hash? (string->jsexpr line))))
-        (string->jsexpr line))
+      (let loop ([lines (file->lines file)] [kept '()])
+        (cond [(null? lines) (reverse kept)]
+              [else
+               (define line (car lines))
+               (define e (and (not (string=? (string-trim line) ""))
+                              (with-handlers ([exn:fail? (lambda (_) #f)])
+                                (define v (string->jsexpr line))
+                                (and (hash? v) v))))
+               (cond [(not e) (loop (cdr lines) kept)]
+                     [(equal? (hash-ref e 'type #f) "rewind")
+                      ;; kept is newest first; the cut counts from the start
+                      (loop (cdr lines)
+                            (reverse (take (reverse kept) (min (hash-ref e 'keep 0) (length kept)))))]
+                     [else (loop (cdr lines) (cons e kept))])]))
       '()))
+
+;; Takes the conversation back to its first `keep` events: what follows
+;; is marked as not counting any more. Answers the count kept.
+(define (history-rewind! conversation keep)
+  (define n (length (history-load conversation)))
+  (define k (min (max 0 keep) n))
+  (history-append! conversation (hash 'type "rewind" 'keep k))
+  k)
+
+;; A second line from the same conversation: a new conversation whose
+;; record is a copy of the first `keep` events, title included. Answers
+;; the new conversation's id.
+(define (history-fork! conversation keep)
+  (define events (take (history-load conversation)
+                       (min (max 0 keep) (length (history-load conversation)))))
+  (define id (format "fork~a" (number->string (inexact->exact (floor (current-inexact-milliseconds))) 16)))
+  (define file (history-file id))
+  (make-directory* (path-only file))
+  (with-output-to-file file
+    (lambda ()
+      (for ([e (in-list events)])
+        (display (jsexpr->string e)) (newline))))
+  (define title (history-title conversation))
+  (when title (history-rename! id title))
+  id)
 
 ;; Every conversation that has a history, newest first. The time is the
 ;; last event's own stamp (ties fall back to the file, then to the name
@@ -95,6 +138,7 @@
   (build-path (current-history-dir) conversation "title.txt"))
 
 (define (history-rename! conversation title)
+  (check-conversation-id! 'history-rename! conversation)
   (define file (history-title-file conversation))
   (define t (string-trim title))
   (if (string=? t "")
@@ -106,21 +150,48 @@
   (define file (history-title-file conversation))
   (and (file-exists? file) (string-trim (file->string file))))
 
-;; Removes a conversation from the list without destroying anything: the
-;; directory moves under trash/ with a time suffix, so two deletions of
-;; the same id never collide. Answers #f when there was nothing to move.
+;; A conversation id is one path segment made of letters, digits, "-" and
+;; "_": every operation below joins it to the history directory, so
+;; anything with a separator or ".." in it is refused before it reaches
+;; the filesystem.
+(define (conversation-id? v)
+  (and (string? v) (positive? (string-length v)) (string-length v) <= 200
+       (regexp-match? #rx"^[A-Za-z0-9_-]+$" v)))
+
+(define (check-conversation-id! who v)
+  (unless (conversation-id? v)
+    (raise-argument-error who "conversation id" v)))
+
+;; Archive keeps a conversation and takes it out of the lists until it
+;; is restored: a marker file beside the history, nothing moved. The
+;; record stays, so the owner finds it again under "Archived".
+(define (history-archive-file conversation)
+  (build-path (current-history-dir) conversation "archived"))
+
+(define (history-archived? conversation)
+  (file-exists? (history-archive-file conversation)))
+
+(define (history-archive! conversation [archived #t])
+  (check-conversation-id! 'history-archive! conversation)
+  (define file (history-archive-file conversation))
+  (if archived
+      (unless (file-exists? file) (with-output-to-file file (lambda () (void))))
+      (when (file-exists? file) (delete-file file)))
+  archived)
+
+;; Removes a conversation for good: the directory with its history, title
+;; and the engine's working files. There is no undo; the page asks first.
+;; Answers #f when there was nothing to remove.
 (define (history-delete! conversation)
+  (check-conversation-id! 'history-delete! conversation)
   (define from (build-path (current-history-dir) conversation))
   (and (directory-exists? from)
-       (let ([to (build-path (current-history-dir) "trash"
-                             (format "~a-~a" conversation (current-inexact-milliseconds)))])
-         (make-directory* (path-only to))
-         (rename-file-or-directory from to #t)
-         #t)))
+       (begin (delete-directory/files from) #t)))
 
 ;; What the sidebar shows for a conversation: its id, a title cut from
-;; the first thing the owner wrote, the engine that answered, and when
-;; it last changed.
+;; the first thing the owner wrote, the engine that answered, the agent
+;; that was asked (#f for conversations kept before agents were
+;; recorded), and when it last changed.
 (define history-title-length 40)
 (define (history-summary conversation)
   (define events (history-load conversation))
@@ -133,6 +204,8 @@
   (hash 'id conversation
         'title short
         'engine (if first-user (hash-ref first-user 'engine "") "")
+        'agent (and first-user (hash-ref first-user 'agent #f))
+        'archived (history-archived? conversation)
         'state (cond [(null? events) "idle"]
                      [(equal? (hash-ref (last events) 'type #f) "question") "needs"]
                      [(equal? (hash-ref (last events) 'type #f) "error") "failed"]

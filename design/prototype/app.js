@@ -29,15 +29,58 @@ function icon(name) {
 }
 function pill(state, label) { var p = h('span', 'pill ' + state); p.appendChild(document.createTextNode(label)); return p; }
 function tag(text, mono) { return h('span', 'tag' + (mono ? ' mono' : ''), text); }
-function setStatus(text) { $('statusBar').textContent = text; }
-// The status line with one action the owner may take instead of just
-// reading it, such as undoing an archive.
-function setStatusAction(text, label, action) {
-  var bar = $('statusBar'); bar.textContent = '';
-  bar.appendChild(document.createTextNode(text + ' '));
-  var b = h('button', 'quiet sm', label); b.addEventListener('click', function () { action(); setStatus(''); });
-  bar.appendChild(b);
+// Feedback is a toast at the bottom centre: four seconds for something
+// done, longer with an action, never automatic for an error — an error
+// says what happened and what to do next, never a raw status code.
+var toastHost = null, toastTimer = null;
+function errorReason(message) {
+  var m = String(message || '');
+  var table = [
+    [/^HTTP 400$/, ['服务器不接受这次请求，检查填写的内容后再试', 'The server refused this request; check what you filled in and try again']],
+    [/^HTTP 401$/, ['登录已过期，请重新登录', 'Your sign-in has expired; sign in again']],
+    [/^HTTP 403$/, ['当前账户没有权限做这件事', 'This account is not allowed to do that']],
+    [/^HTTP 404$/, ['找不到对应的内容，可能已经被删除', 'That content is gone; it may have been deleted']],
+    [/^HTTP 409$/, ['和当前状态冲突，刷新后再试', 'This conflicts with the current state; refresh and try again']],
+    [/^HTTP 5\d\d$/, ['服务器出了问题，稍后再试', 'The server hit a problem; try again later']],
+    [/Failed to fetch|NetworkError|Load failed/i, ['连不上服务器，检查网络后再试', 'The server cannot be reached; check the network and try again']]
+  ];
+  for (var i = 0; i < table.length; i++) {
+    if (table[i][0].test(m)) return L(table[i][1][0], table[i][1][1]);
+  }
+  return m.replace(/HTTP (\d{3})/g, function (_, code) { return L('服务器返回错误（' + code + '）', 'server error (' + code + ')'); });
 }
+function toast(text, opts) {
+  opts = opts || {};
+  if (!toastHost) {
+    toastHost = h('div', 'toast-host'); toastHost.setAttribute('role', 'status'); toastHost.setAttribute('aria-live', 'polite');
+    document.body.appendChild(toastHost);
+  }
+  clearTimeout(toastTimer); toastHost.textContent = '';
+  // sit above the composer when one is on screen, otherwise 24px from the bottom
+          var composer = document.querySelector('.composer');
+          var base = composer && composer.offsetParent ? Math.max(0, window.innerHeight - composer.getBoundingClientRect().top) : 0;
+          toastHost.style.bottom = base ? base + 16 + 'px' : '';
+  var t = h('div', 'toast' + (opts.kind ? ' ' + opts.kind : ''));
+  t.appendChild(h('span', 'msg', text));
+  if (opts.action) {
+    var b = h('button', 'quiet sm', opts.label);
+    b.addEventListener('click', function () { toastHost.textContent = ''; opts.action(); });
+    t.appendChild(b);
+  }
+  if (opts.kind === 'error') {
+    var x = h('button', 'quiet sm', L('关闭', 'Dismiss'));
+    x.addEventListener('click', function () { toastHost.textContent = ''; });
+    t.appendChild(x);
+  } else {
+    toastTimer = setTimeout(function () { if (toastHost) toastHost.textContent = ''; }, opts.action ? 6000 : 4000);
+  }
+  toastHost.appendChild(t);
+}
+var errorPattern = /失败|不能|读不到|打不开|不到|先给|先填|至少|只在|原型里|没有|错误|Could not|Failed|Not |cannot|Pick |Give |Fill in|Keep at least|HTTP/i;
+function setStatus(text, kind) { toast(text, { kind: kind || (errorPattern.test(String(text)) ? 'error' : '') }); }
+// The same toast with one action the owner may take instead of just
+// reading it, such as undoing an archive.
+function setStatusAction(text, label, action) { toast(text, { action: action, label: label }); }
 
 // ---- fixtures ----------------------------------------------------------------
 var agents = [
@@ -162,10 +205,8 @@ function applyLang() {
   document.querySelectorAll('[data-zh-placeholder]').forEach(function (e) { e.setAttribute('placeholder', e.getAttribute(lang === 'zh' ? 'data-zh-placeholder' : 'data-en-placeholder')); });
   $('langToggle').textContent = lang === 'zh' ? 'EN' : '中文';
   $('themeToggle').setAttribute('aria-label', L('切换浅色/深色外观', 'Switch light/dark appearance'));
-  $('protoNote').textContent = L('原型 · 固定样例数据', 'Prototype · fixture data');
   document.title = 'Troupe';
   renderRecent(); renderChatHead(); renderThread(); renderAgents(); renderSchedules(); renderApps(); renderSettings();
-  setStatus(L('就绪', 'Ready'));
 }
 var darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
 function effectiveDark() {
@@ -314,7 +355,7 @@ function openChatMenu() {
     fetch('/api/conversations/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversation: c.id }) })
       .then(function (r) { return r.json(); })
       .then(function () { convs = convs.filter(function (x) { return x.id !== c.id; }); delete threads[c.id]; newChat(c.agent); setStatus(L('已删除对话', 'Conversation deleted')); })
-      .catch(function (e) { setStatus(L('删除失败：' + e.message, 'Could not delete: ' + e.message)); });
+      .catch(function (e) { setStatus(L('删除失败：' + errorReason(e.message), 'Could not delete: ' + errorReason(e.message)), 'error'); });
   });
   document.body.appendChild(chatMenu);
   setTimeout(function () { document.addEventListener('click', closeChatMenu, { once: true }); }, 0);
@@ -330,7 +371,7 @@ function renameChat(c) {
     if (save && title && title !== S(c.title)) {
       fetch('/api/conversations/rename', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversation: c.id, title: title }) })
         .then(function (r) { return r.json(); }).then(function (j) { c.title = j.title || title; renderChatHead(); renderRecent(); })
-        .catch(function (e) { setStatus(L('重命名失败：' + e.message, 'Could not rename: ' + e.message)); renderChatHead(); });
+        .catch(function (e) { setStatus(L('重命名失败：' + errorReason(e.message), 'Could not rename: ' + errorReason(e.message)), 'error'); renderChatHead(); });
     } else renderChatHead();
   }
   input.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); done(true); } else if (e.key === 'Escape') { e.preventDefault(); done(false); } });
@@ -596,7 +637,6 @@ function retry() {
 // server-sent events: chunk / done / error). The file:// preview has no
 // shell and keeps the fixture turn below.
 var liveAbort = null;
-if (live) $('protoNote').textContent = L('Troupe · 真实引擎', 'Troupe · live engine');
 
 // Stored conversations: inside the shell the sidebar lists what the Core
 // kept (POST /api/conversations) instead of the fixtures. A conversation
@@ -877,7 +917,7 @@ function agentAction(url, body, zh, en, keepEditing) {
       if (zh) setStatus(L(zh, en));
       if (keepEditing) { renderAgents(); openEdit(true); }
     })
-    .catch(function (e) { setStatus(L('没有保存：' + e.message, 'Not saved: ' + e.message)); });
+    .catch(function (e) { setStatus(L('没有保存：' + errorReason(e.message), 'Not saved: ' + errorReason(e.message))); });
 }
 // New member: the Core creates it from a name and an engine, then the
 // edit form opens for the rest. Removing archives: conversations stay.
@@ -894,7 +934,7 @@ $('addMember').addEventListener('click', function () {
       setStatus(L('已创建 ' + S(name) + '，补上说明和指令', 'Created ' + S(name) + '; add a description and instructions'));
       renderAgents(); openEdit(true);
     })
-    .catch(function (e) { setStatus(L('没有创建：' + e.message, 'Not created: ' + e.message)); });
+    .catch(function (e) { setStatus(L('没有创建：' + errorReason(e.message), 'Not created: ' + errorReason(e.message))); });
 });
 if (live) {
   var rm = h('button', 'quiet sm', L('归档智能体', 'Archive')); rm.style.color = 'var(--danger, #b42318)';
@@ -949,7 +989,7 @@ function saveSchedules(list) {
   fetch('/api/schedules/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ schedules: list }) })
     .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(function (j) { liveSchedules = j.schedules || []; setStatus(L('日程已保存', 'Schedule saved')); renderSchedules(); })
-    .catch(function (e) { setStatus(L('保存失败：' + e.message, 'Could not save: ' + e.message)); });
+    .catch(function (e) { setStatus(L('保存失败：' + errorReason(e.message), 'Could not save: ' + errorReason(e.message))); });
 }
 function whenText(s) {
   return (s.every === 'weekly' ? L('每周', 'Weekly on ') + (s.days || []).map(function (d) { return DAY_NAMES[d]; }).join(' ') + ' ' : L('每天 ', 'Daily ')) + s.at;
@@ -1049,7 +1089,7 @@ function relWhen(sec) {
 function post(op, body, after) {
   fetch('/api/' + op, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
     .then(function (r) { return r.json(); }).then(after)
-    .catch(function (e) { setStatus(L('操作失败：', 'Failed: ') + e.message); });
+    .catch(function (e) { setStatus(L('操作失败：', 'Failed: ') + errorReason(e.message), 'error'); });
 }
 var appErrors = { 'name-taken': ['已有同名应用', 'An app with this name exists'], 'bad-source': ['目录不对', 'Bad source directory'], 'no-way': ['还没有能做应用的引擎', 'No engine can build apps'], 'no-name': ['先给应用起个名字', 'Give the app a name'], 'not-found': ['找不到这个应用', 'App not found'] };
 function appErrorText(code) { var e = appErrors[code]; return e ? L(e[0], e[1]) : code; }
@@ -1112,7 +1152,7 @@ function openArtifact(f) {
       if (file.kind === 'image') { var img = document.createElement('img'); img.style.maxWidth = '100%'; img.src = 'data:image/' + (f.name.split('.').pop() || 'png') + ';base64,' + file.data; body.appendChild(img); return; }
       var pre = h('pre', null, file.text || L('这个文件不能预览（二进制，' + fmtSize(file.size) + '）', 'This file cannot be previewed (binary, ' + fmtSize(file.size) + ')'));
       pre.style.cssText = 'white-space:pre-wrap;font-family:var(--mono);font-size:12.5px;line-height:1.6;user-select:text;-webkit-user-select:text'; body.appendChild(pre);
-    }).catch(function (e) { setStatus(L('打不开：' + e.message, 'Could not open: ' + e.message)); });
+    }).catch(function (e) { setStatus(L('打不开：' + errorReason(e.message), 'Could not open: ' + errorReason(e.message))); });
 }
 function togglePin(a) {
   var want = !a.pinned;
@@ -1432,7 +1472,7 @@ function saveMcp(list, ok) {
   fetch('/api/connectors/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ connectors: list }) })
     .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(function (j) { mcpServers = j.connectors || []; setStatus(L('MCP 服务器已保存，新对话生效', 'MCP servers saved; new conversations use them')); if (ok) ok(); })
-    .catch(function (e) { setStatus(L('保存失败：' + e.message, 'Could not save: ' + e.message)); });
+    .catch(function (e) { setStatus(L('保存失败：' + errorReason(e.message), 'Could not save: ' + errorReason(e.message))); });
 }
 function input(id, placeholder) { var i = document.createElement('input'); i.id = id; i.type = 'text'; i.placeholder = placeholder || ''; i.style.width = '100%'; return i; }
 function renderMcp(body) {
@@ -1502,7 +1542,7 @@ function renderLark(body) {
     fetch('/api/lark/save', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ appId: appId, appSecret: fSecret.value, member: fMember.value, enabled: fOnInput.checked }) })
       .then(function (r) { return r.json(); }).then(function (j) { liveLark = j.lark || {}; fSecret.value = ''; setStatus(L('飞书设置已保存', 'Lark settings saved')); renderSettings(); })
-      .catch(function (e) { setStatus(L('保存失败：' + e.message, 'Could not save: ' + e.message)); });
+      .catch(function (e) { setStatus(L('保存失败：' + errorReason(e.message), 'Could not save: ' + errorReason(e.message))); });
   });
   var actions = h('div'); actions.style.display = 'flex'; actions.style.justifyContent = 'flex-end'; actions.appendChild(save); form.appendChild(actions);
   form.appendChild(h('div', 'd', L('自建应用里：开启机器人，事件订阅选「长连接」，订阅 im.message.receive_v1，权限加 im:message（读、写）和 im:message.group_at_msg，然后发布版本。', 'In the custom app: enable the bot, choose the long connection for events, subscribe to im.message.receive_v1, grant im:message (read, write) and im:message.group_at_msg, then publish.')));
@@ -1568,7 +1608,7 @@ function renderSettings() {
     function setPref(key, v) {
       fetch('/api/settings/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: key, value: v }) })
         .then(function (r) { return r.json(); }).then(function (j) { liveSettings = j.settings || {}; })
-        .catch(function (e) { setStatus(L('保存失败：' + e.message, 'Could not save: ' + e.message)); });
+        .catch(function (e) { setStatus(L('保存失败：' + errorReason(e.message), 'Could not save: ' + errorReason(e.message))); });
     }
     c3.appendChild(setting(L('这部设备', 'This device'), L('智能体提问或等你确认时，弹出系统通知；窗口开着时只在应用里标出来。', 'A system notification when an agent asks or waits for you; inside the app it is only marked.'), toggle(live ? liveSettings['notify.device'] !== false : true, function (v) { if (live) setPref('notify.device', v); })));
     c3.appendChild(setting(L('免打扰', 'Quiet hours'), L('23:00 到 08:00 之间不弹出通知，等你确认的事照常等。', 'No notifications between 23:00 and 08:00; confirmations simply wait.'), toggle(live ? !!liveSettings['notify.quiet'] : false, function (v) { if (live) setPref('notify.quiet', v); })));
@@ -1691,7 +1731,6 @@ $('langToggle').addEventListener('click', function () { lang = lang === 'zh' ? '
       var r = el.getBoundingClientRect();
       if (r.width > 0 && r.right > vw + 1) wide.push(el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (el.className && typeof el.className === 'string' ? '.' + el.className.split(' ').join('.') : '') + ' w=' + Math.round(r.width) + ' r=' + Math.round(r.right));
     });
-    var st = $('statusBar'); st.style.whiteSpace = 'normal'; st.style.display = 'block'; st.style.height = 'auto'; st.style.paddingBottom = '8px';
-    st.textContent = 'viewport=' + vw + ' scrollW=' + document.documentElement.scrollWidth + ' | ' + wide.slice(0, 8).join(' | ');
+    console.log('viewport=' + vw + ' scrollW=' + document.documentElement.scrollWidth + ' | ' + wide.slice(0, 8).join(' | '));
   }, 800);
 })();

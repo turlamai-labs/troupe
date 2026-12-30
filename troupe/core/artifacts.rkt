@@ -23,7 +23,7 @@
   '("html" "htm" "md" "txt" "csv" "json" "rkt" "js" "css" "py" "c" "h" "log" "yaml" "yml" "toml" "xml" "sh" "ps1"))
 
 ;; The files that belong to the record itself, not to the work.
-(define (internal? name) (member name '("history.jsonl" "title.txt")))
+(define (internal? name) (member name '("history.jsonl" "title.txt" "archived")))
 
 (define (artifact-dir conversation)
   (unless (and (string? conversation)
