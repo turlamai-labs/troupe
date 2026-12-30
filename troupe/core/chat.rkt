@@ -189,7 +189,7 @@
   (define e (engine-by-id id))
   (exn:fail (format "引擎 ~a 还不能运行：~a"
                     (or (and e (engine-name e)) id)
-                    (or (and e (engine-note e)) "unknown engine"))
+                    (or (and e (engine-note e)) (format "~a is not installed on this machine" (or (and e (engine-name e)) id))))
             (current-continuation-marks)))
 
 (define (open-session! engine-id conversation [agent-id #f])

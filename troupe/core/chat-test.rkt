@@ -44,6 +44,9 @@
   ;; process starts.
   (check-exn #rx"还不能运行" (lambda () (chat-turn! "claude-code" "c1" "ping" void)))
   (check-exn #rx"还不能运行" (lambda () (chat-turn! "no-such-engine" "c1" "ping" void)))
+  ;; The reason is for the owner: which engine, and that it is missing here.
+  (check-exn #rx"no-such-engine is not installed on this machine"
+             (lambda () (chat-turn! "no-such-engine" "c1" "ping" void)))
 
   ;; A headless engine runs one process per turn and resumes the session
   ;; of the conversation's first reply.

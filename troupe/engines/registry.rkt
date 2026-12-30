@@ -76,12 +76,12 @@
 
 (define engines
   (list
-   (engine "claude-code" "Claude Code" "acp" (adapter-command "claude-agent-acp" "@agentclientprotocol/claude-agent-acp") '("claude" "--version") #f (claude-code-environment) '())
+   (engine "claude-code" "Claude Code" "acp" (adapter-command "claude-agent-acp" "@agentclientprotocol/claude-agent-acp") '("claude" "--version") "Claude Code is not installed on this machine" (claude-code-environment) '())
    (engine "zcode" "ZCode" "headless" (zcode-command) (zcode-version-command) "ZCode is not installed here" '() '())
    ;; Antigravity has no ACP of its own either; the ACP project's
    ;; adapter gives it one. Command from the ACP registry; not yet run
    ;; through scripts/acp-smoke here.
-   (engine "antigravity" "Antigravity CLI" "acp" '("agy" "acp") '("agy" "--version") #f '() '())
+   (engine "antigravity" "Antigravity CLI" "acp" '("agy" "acp") '("agy" "--version") "Antigravity is not installed on this machine" '() '())
    ;; Codex through the ACP project's codex-acp adapter over the Codex
    ;; app-server; the model and provider are Codex's own config
    ;; (~/.codex/config.toml), a local gateway included.
