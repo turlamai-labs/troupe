@@ -98,7 +98,7 @@
   (define result
     ;; The inner call answers two values; a failed request answers
     ;; (list 0 #f) the same way, so the handler wraps both in a list.
-    (with-handlers ([exn:fail? (lambda (_) (list 0 #f))])
+    (with-handlers ([exn:fail? (lambda (e) (eprintf "post-json failed: ~a\n" (exn-message e)) (list 0 #f))])
       (call-with-values
        (lambda ()
          (parameterize ([current-custodian cust])

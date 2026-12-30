@@ -174,12 +174,22 @@
        (close-output-port out)
        (tcp-close l)))
     p))
+;; The client reads its own installation's conversations, not the test
+;; server's account: a separate history directory plays that installation.
+(define client-work (build-path root "client-work"))
+(make-directory* (build-path client-work "local-a"))
+(with-output-to-file (build-path client-work "local-a" "history.jsonl")
+  (lambda ()
+    (display (jsexpr->string (hasheq 'type "user" 'text "first A" 'agent "助理" 'at 1)))
+    (newline)))
 (define fake-result
-  (parameterize ([troupe-root root])
+  (parameterize ([troupe-root root]
+                  [current-history-dir client-work])
     (import-local! #:server (format "http://127.0.0.1:~a" fake-port) #:token "t" #:batch-size 500)))
 (check-equal? (hash-ref fake-result 'imported) 1)
 (define batch (hash-ref received-body 'conversations #f))
-(check-true (and (list? batch) (> (length batch) 0)) "the batch is a JSON list of the local conversations")
+(check-true (and (list? batch) (= (length batch) 1))
+            "the batch is a JSON list of the local conversations")
 
 (shutdown)
 (delete-directory/files root)
