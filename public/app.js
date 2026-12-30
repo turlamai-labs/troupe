@@ -113,8 +113,8 @@ var liveAgents = null;
 // Agents the owner archived: out of every list, kept with their
 // conversations until restored or deleted.
 var archivedAgents = [];
-// A node engine id (
-ode:<nodeId>:<engineId> or 
+// A node engine id (node:<nodeId>:<engineId> or node:auto:<engineId>)
+// names the engine after its second colon; the node is shown apart.
 ode:auto:<engineId>)
 // names the engine after its second colon; the node is shown apart.
 function engineName(id) {
