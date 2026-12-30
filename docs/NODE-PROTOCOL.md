@@ -1,4 +1,4 @@
-# Troupe 引擎节点协议（v1）
+# Troupe 节点协议（v1）
 
 服务器（troupe-server）与桌面节点（Troupe 桌面端里的本机引擎）之间的协议。节点只主动出网（HTTP，HTTPS 由反向代理终止），服务器从不连入节点。所有请求 `Content-Type: application/json; charset=utf-8`，带会话头 `X-Troupe-Session: <token>`（账号会话，`api/account/login` 得到的 token）。错误统一 `{"ok":false,"error":"<code>","message":"<text>"}`，HTTP 400/401/404/409。
 
@@ -83,3 +83,47 @@ jobId 未知或已结束 → 404 `no such job`（节点收到后忽略）。
 
 ## 服务器内存
 中枢不跑引擎，也不把自己登记成节点：它只存数据、提供网页和路由。每节点：一个长轮询线程（25 s）、一个小 JSON 记录（持久化到 `$TROUPE_ROOT/nodes.json`，只存 nodeId/account/name/platform/engines/workspace/shared/lastSeen，不存 token）。job 只在回合期间存在。
+
+## 无头节点安装（Linux）
+
+除桌面端外，节点也可以装成一台没有桌面的 Linux 机器（VPS 或常开家用机）上的 systemd 服务。协议和上面的桌面节点完全相同：账号会话登录、注册、长轮询、事件回流；下面只记打包和安装。
+
+### 打包
+
+在装了源码的机器上：
+
+```sh
+sh deploy/pack.sh --node [out-dir]   # -> <out-dir>/troupe-node-<sha>.tar.gz
+```
+
+包内只有节点需要的源码：`troupe/`（core 与 engines 子集）、入口 `node.rkt`、`run.sh`；不含服务端程序、`public/` 页面或桌面壳，也不带家族包——节点的依赖闭包只加载 Racket 自带集合和 `crypto`。中枢部署时把这个包放到 `<hub>/download/troupe-node.tar.gz` 即可，服务端代码不用改。
+
+### 安装
+
+把 `troupe-node-<sha>.tar.gz` 和 `deploy/node-install.sh` 放到目标机器上：
+
+```sh
+# 交互式：TTY 上依次问服务器地址、账号、密码（密码不回显）
+sudo bash node-install.sh
+
+# 非交互：凭据走环境变量，写入 systemd 凭据 drop-in
+sudo TROUPE_SERVER=https://troupe.example.com TROUPE_ACCOUNT=alice TROUPE_PASSWORD=… bash node-install.sh
+```
+
+脚本做的事：
+
+- 识别系统与架构（仅 Linux）；缺 Racket 时装一套私有最小发行版到 `/opt/racket`，系统已有 ≥ 8.8 的 Racket 则复用、不动它；缺 `base64`/`crypto` 集合时补装。
+- 解包到 `/opt/troupe-node`；状态目录 `/var/lib/troupe-node`，`client.json` 存在这里，和桌面端同一个文件、同一组键（`server`、`name`、`device`、`token`、`nodeId`）。默认建系统用户 `troupe-node` 运行（`TROUPE_NODE_USER` 可改）。
+- 写 `/etc/systemd/system/troupe-node.service`：`Restart=always`，内存上限 `TROUPE_NODE_MEMORY_MAX`，默认 `512M`。
+- 重跑只升级包，保留 `client.json`；中枢地址不写进仓库。
+
+入口本身也能直接跑：`node.rkt --server <url> --account <name>`，密码取 `TROUPE_PASSWORD` 或 TTY 隐藏输入；设备名是短主机名（去掉域名），平台名走会话的 `platform` 字段，不拼进名字。
+
+### 运行与日志
+
+```sh
+systemctl status troupe-node     # active；没有凭据时日志里一行 waiting for credentials
+journalctl -u troupe-node -f     # 每次状态变化一行：connecting / online / backoff / unauthorized
+```
+
+节点上没装引擎 CLI 也能注册：上报空引擎列表；之后在这台机器装好 CLI 并登录，下一次轮询就会把引擎带上来。
