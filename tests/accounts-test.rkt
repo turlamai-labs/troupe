@@ -14,6 +14,7 @@
          "../troupe/core/accounts.rkt"
          (only-in "../troupe/core/account-id.rkt" shell-token)
          (prefix-in agents: "../troupe/core/agents.rkt")
+         (only-in "../troupe/core/ops.rkt" agents-now)
          (only-in "../troupe/core/history.rkt" current-history-dir)
          (only-in "../troupe/core/settings.rkt" current-settings-file)
          "../server.rkt")
@@ -235,5 +236,16 @@
     (define-values (s20 ignore-s20 ignore2-s20) (request "POST" "/api/agents" (hash) alice-session-2 #t))
     (check-equal? s20 "401")
 
-    (shutdown))
+    ;; Each account's roster comes from its own file: an agent stored for one
+;; account is seen by that account only, and the default account's file
+;; does not leak into it.
+(with-account "carol"
+  (lambda ()
+    (agents:save-agents! (list (agents:agent "carol-agent" "Carol" "claude-code" "default" 'idle "" "" #f)))
+    (check-true (for/or ([m (in-list (agents-now))]) (string=? (agents:agent-id m) "carol-agent")))))
+(with-account default-account
+  (lambda ()
+    (check-false (for/or ([m (in-list (agents-now))]) (string=? (agents:agent-id m) "carol-agent")))))
+
+(shutdown))
   (delete-directory/files root))

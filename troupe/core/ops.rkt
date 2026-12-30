@@ -16,6 +16,7 @@
 ;; and enforced by the adapter's authorization policy, not here.
 
 (require keel/operation
+         (prefix-in id: "account-id.rkt")
          keel/schema
          keel/value
          racket/format
@@ -163,15 +164,23 @@
 ;; thread is seen by every thread; current-agents is only an override
 ;; for tests. The first roster is the stored one, or the fresh-install
 ;; one when nothing was stored yet.
-(define stored-roster (box (or (load-agents) (default-agents))))
+;; Each account reads its own file the first time it asks, so a server
+;; restart keeps every account's agents instead of the fresh-install set.
+(define rosters (make-hash))
+(define (roster-box)
+  (define key (id:current-account))
+  (or (hash-ref rosters key #f)
+      (let ([b (box (or (load-agents) (default-agents)))])
+        (hash-set! rosters key b)
+        b)))
 (define current-agents (make-parameter #f))
-(define (agents-now) (or (current-agents) (unbox stored-roster)))
+(define (agents-now) (or (current-agents) (unbox (roster-box))))
 
 ;; The roster in memory as a test wants it: the fresh-install one, or
 ;; the one the test names. Tests that count on several agents call this
 ;; first, with current-agents-file pointing at a file of their own so
 ;; the owner's roster is not written.
-(define (roster-reset! [roster (default-agents)]) (set-box! stored-roster roster))
+(define (roster-reset! [roster (default-agents)]) (set-box! (roster-box) roster))
 
 ;; The roster store. Every change replaces one agent in the box and
 ;; writes the whole file, so two surfaces editing different agents
@@ -179,7 +188,7 @@
 (define (agents-store! m)
   (define others (for/list ([o (in-list (agents-now))] #:unless (string=? (agent-id o) (agent-id m))) o))
   (define agents (append others (list m)))
-  (set-box! stored-roster agents)
+  (set-box! (roster-box) agents)
   (save-agents! agents)
   m)
 
@@ -189,7 +198,7 @@
 ;; directories. The caller makes sure nothing refers to it any more.
 (define (agents-remove! id)
   (define agents (for/list ([o (in-list (agents-now))] #:unless (string=? (agent-id o) id)) o))
-  (set-box! stored-roster agents)
+  (set-box! (roster-box) agents)
   (save-agents! agents)
   (agent-dirs-delete! id))
 
