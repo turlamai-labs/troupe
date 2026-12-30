@@ -24,6 +24,7 @@
          agent-state?
          agent-states
          default-agents
+         default-engine
          agent->app-value
          agent->record
          record->agent
