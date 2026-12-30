@@ -314,6 +314,8 @@
       (hash-set! rec 'lastSeen (current-seconds))))
   (save-nodes!)
   (define node-id (hash-ref rec 'nodeId))
+  ;; Pollers wait up to poll-interval; a stale wake from an earlier job is
+  ;; drained here so it cannot short-circuit a still-waiting next dispatch.
   (define deadline (+ (current-seconds) poll-interval))
   (define (pending? job)
     (and job
