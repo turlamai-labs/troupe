@@ -1,5 +1,5 @@
 [Unit]
-Description=Troupe self-hosted service
+Description=Troupe self-hosted service (data and web page)
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=60
@@ -9,24 +9,25 @@ StartLimitBurst=3
 Type=simple
 User=troupe
 Group=troupe
-WorkingDirectory=/opt/troupe/current
+WorkingDirectory=/var/lib/troupe
 # The installation root lives in the state directory; without TROUPE_ROOT
 # the Core would use the service user's platform configuration directory.
-Environment=TROUPE_ROOT=/var/lib/troupe/data
+Environment=TROUPE_ROOT=/var/lib/troupe
+Environment=TROUPE_PORT=18090
 Environment=HOME=/var/lib/troupe
-# The machine's Racket (shared with its other services) first, then the
-# Node that engine adapters (codex-acp, claude-agent-acp) are launched
-# through; the service user has no login shell to set a PATH.
+# The machine's Racket and Node are shared with its other services.
 Environment=PATH=/opt/racket/bin:/opt/nodejs/node-v24.14.0-linux-x64/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=/opt/racket/bin/racket server.rkt --public 8087
+ExecStart=/opt/troupe/current/run.sh
 StateDirectory=troupe
 StateDirectoryMode=0750
 UMask=0077
 Restart=on-failure
 RestartSec=5
+# Sources load from the release tree: about 250 MB once up.
+MemoryMax=300M
+MemoryHigh=240M
 NoNewPrivileges=yes
 PrivateTmp=yes
-ProtectHome=yes
 ProtectSystem=strict
 ReadWritePaths=/var/lib/troupe
 ProtectKernelTunables=yes

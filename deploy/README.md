@@ -9,85 +9,72 @@ the credentials belong to the machine's own configuration.
 ## Share the machine's Racket
 
 The machine already runs Racket for its other services (a full
-distribution, `/opt/racket`). Troupe shares that installation and its
-package directory rather than bringing a second Racket: the family
-packages go into `/opt/racket/share/pkgs` next to the distribution's
-own, and the service runs `/opt/racket/bin/racket`.
+distribution, `/opt/racket`). Troupe shares that installation rather
+than bringing a second Racket: the service runs
+`/opt/racket/bin/racket` and uses the distribution's own copies of
+crypto, ed25519 and the `*-lib` collections; the family packages ride
+inside each release (next section) instead of its package directory.
 
 This works because nothing in Troupe or the family packages needs a
-Racket newer than the distribution's. Verified on Racket 9.0 with the
-CI pins (keel `09c6f93`, glaze `86ea649`, mcp-stdio `3df8c5c`,
-waybill current) and the distribution's own copies of crypto, ed25519,
-asn1-lib, net-lib and web-server-lib: the whole suite passes (552
-tests). If a later change needs a newer Racket, split the deployment
-out into its own installation and write the reason here.
+Racket newer than the distribution's. Verified on Racket 9.0: every
+collection loads, the service starts and serves the page and the API.
+If a later change needs a newer Racket, split the deployment out into
+its own installation and write the reason here.
 
 ## Nothing compiles on the machine
 
 A small machine cannot compile the family packages: a 1.6 GB host
 spent itself into swap doing so and took its other services down. So
-everything arrives compiled:
+nothing is installed into the machine's package directory and `raco
+setup` is never run there. A release is a directory of **sources**:
+Troupe's own tree plus the `glaze`, `keel`, `waybill` and `mcp-stdio
+collections, each copied without its `compiled/` directory, and a
+launcher that adds them to the collection search path:
 
-| File | Built where | Lands where |
-| --- | --- | --- |
-| `troupe-<commit>.tgz` | a Mac (or any box) with the **same Racket version** as the machine, `raco make` of the source tree | `/opt/troupe/releases/<commit>` |
-| `family-pkgs.tgz` | the same Mac: `raco pkg install` of the pins into a Racket of that version, then `tar` of `keel`, `glaze`, `mcp-stdio`, `waybill` with their `compiled/` directories | `/opt/racket/share/pkgs/` |
-
-Racket bytecode (`.zo`) is the same on every platform for one Racket
-version, so a Mac build is what the Linux machine runs. Packages the
-distribution already has (crypto, ed25519, the `*-lib` collections) are
-not shipped; the build machine compiles against the distribution's
-copies of those (copy them over first) so the shipped `.zo` match.
-
-The only step left for the machine is `raco setup`, which verifies the
-`.zo` are newer than their sources and compiles nothing. Run it under
-a memory cap anyway:
-
-```sh
-systemd-run --quiet --wait --scope -p MemoryMax=400M -p MemorySwapMax=0 \
-  /opt/racket/bin/raco setup --no-docs --no-index
 ```
+/opt/troupe/releases/<commit>/
+  server.rkt  public/  shared/  troupe/  app/  VERSION
+  collections/{glaze,keel,waybill,mcp-stdio}/
+  run.sh      exec /opt/racket/bin/racket -S collections server.rkt --public 18090
+```
+
+`deploy/pack.sh` builds this tarball on any machine with the family
+packages installed (any Racket version: only sources are copied).
+The machine's Racket (9.0, shared with its other services) loads the
+sources directly; startup takes about ten seconds and about 250 MB,
+which the unit's `MemoryMax=300M` allows. Packages the distribution
+already has (crypto, ed25519, the `*-lib` collections) are not shipped.
 
 ## Layout on the machine
 
 | Path | What |
 | --- | --- |
-| `/opt/racket` | the machine's Racket (full distribution), now also holding keel, glaze, mcp-stdio, waybill in `share/pkgs` |
-| `/opt/troupe/releases/<commit>` | one directory per deployed build |
-| `/opt/troupe/current` | symlink to the build in use; the service's working directory |
-| `/var/lib/troupe` | state directory of the `troupe` service user; the data root is `data/` under it |
+| `/opt/racket` | the machine's Racket (full distribution), untouched; nothing is installed into its package directory |
+| `/opt/troupe/releases/<commit>` | one directory per deployed build, sources only |
+| `/opt/troupe/current` | symlink to the build in use |
+| `/var/lib/troupe` | state directory of the `troupe` service user and the data root (`TROUPE_ROOT`) |
 | `/etc/systemd/system/troupe.service` | `deploy/troupe.service` from this directory |
 | the machine's Node | shared: engine adapters (`codex-acp`, `claude-agent-acp`) install into it with `npm -g` |
 
 ## Install
 
 ```sh
-# Packages, compiled, next to the distribution's own.
-tar -xzf family-pkgs.tgz -C /opt/racket/share/
-systemd-run --quiet --wait --scope -p MemoryMax=400M -p MemorySwapMax=0 \
-  /opt/racket/bin/raco setup --no-docs --no-index
-
 id -u troupe >/dev/null 2>&1 || useradd --system --home-dir /var/lib/troupe --shell /usr/sbin/nologin troupe
 mkdir -p /opt/troupe/releases /var/lib/troupe && chown troupe:troupe /var/lib/troupe && chmod 750 /var/lib/troupe
 
-# A build from a checkout, compiled with the machine's Racket version:
-#   git worktree add <dir> <commit>
-#   raco make -j4 server.rkt app/mcp.rkt app/cli.rkt main.rkt
-#   tar --exclude=.git -czf troupe-<commit>.tgz -C <dir> .
-mkdir /opt/troupe/releases/<commit> && tar -xzf troupe-<commit>.tgz -C /opt/troupe/releases/<commit>
+# On a machine with the family packages: sh deploy/pack.sh
+tar -xzf troupe-server-<commit>.tar.gz -C /tmp && cp -R /tmp/troupe-server-<commit>/releases/<commit> /opt/troupe/releases/
 ln -sfn /opt/troupe/releases/<commit> /opt/troupe/current
-
-# Engine adapters, into the shared Node.
-npm -g install @openai/codex @agentclientprotocol/codex-acp
 
 cp /opt/troupe/current/deploy/troupe.service /etc/systemd/system/troupe.service
 systemctl daemon-reload && systemctl enable --now troupe
 journalctl -u troupe -n 5      # prints the one-time URL that claims the installation
 ```
 
-An engine CLI has to be installed and signed in **as the `troupe`
-user** (its credentials live in that user's home, which is the state
-directory).
+`run.sh` reads `TROUPE_PORT` (18090 by default); the reverse proxy
+talks to port + 1. An engine CLI, when the machine gets one, has to be
+installed and signed in **as the `troupe` user** (its credentials live
+in that user's home, which is the state directory).
 
 ## Reverse proxy
 
@@ -95,12 +82,12 @@ Caddy, on the same machine:
 
 ```
 troupe.example.com {
-	reverse_proxy 127.0.0.1:8088
+	reverse_proxy 127.0.0.1:18091
 	encode zstd gzip
 }
 ```
 
-The proxy forwards to port + 1 of the service's port (8088 for 8087).
+The proxy forwards to port + 1 of the service's port (18091 for 18090).
 It must pass `X-Forwarded-Proto` through (Caddy's `reverse_proxy` sets
 it), which is what makes the sign-in cookie `Secure`.
 
@@ -118,11 +105,11 @@ it), which is what makes the sign-in cookie `Secure`.
 
 ## Upgrade
 
-Build and compile the new commit with the machine's Racket version,
-unpack under `/opt/troupe/releases/`, move the `current` symlink,
-`systemctl restart troupe`. Data stays in the state directory. Rolling
-back is moving the symlink back. When a family package changes, ship
-it the same way and run the capped `raco setup` again.
+`sh deploy/pack.sh` at the new commit, unpack under
+`/opt/troupe/releases/`, move the `current` symlink, `systemctl
+restart troupe`. Data stays in the state directory. Rolling back is
+moving the symlink back. A new family package version rides in the
+next tarball the same way.
 
 ## Engines
 
