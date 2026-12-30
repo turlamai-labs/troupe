@@ -322,7 +322,11 @@
       (event! node-id jobId 'done (hasheq 'stopReason (hash-ref result 'stopReason ""))))
     (finish-poller))
 
-  (define (poll-loop node-id backoff)
+  ;; `re-registered?` is set right after a registration made from a
+  ;; refused poll: a second refusal then means the session itself is
+  ;; gone (or another copy of this desktop holds the node), and the
+  ;; loop stops instead of taking the node back and forth.
+  (define (poll-loop node-id backoff [re-registered? #f])
     (unless (check-stop!)
       (define res (post-json server token "/api/node/poll"
                              (hasheq 'nodeId node-id 'engines (engines-payload))
@@ -330,7 +334,11 @@
       (define kind (classify res))
       (cond
         [(eq? kind 'unauthorized)
-         (report-state 'unauthorized "the session was signed out; sign in again")]
+         (if re-registered?
+             (report-state 'unauthorized "the session was signed out; sign in again")
+             ;; The server lost the node's session (it restarted): the
+             ;; registration is repeated with this session.
+             (register-loop backoff-start #t))]
         [(eq? kind 'gone)
          ;; The server no longer knows this node: register again.
          (register-loop backoff)]
@@ -346,7 +354,7 @@
          (sleep-stop backoff)
          (poll-loop node-id (min backoff-cap (* 2 backoff)))])))
 
-  (define (register-loop backoff)
+  (define (register-loop backoff [after-refusal? #f])
     (unless (check-stop!)
       (report-state 'connecting "registering with the server")
       (define hint (node-handle-node-id handle))
@@ -373,7 +381,7 @@
                (set-node-handle-node-id! handle node-id)
                (let ([cb (node-handle-on-register handle)])
                  (when cb (cb node-id)))
-               (poll-loop node-id backoff-start))
+               (poll-loop node-id backoff-start after-refusal?))
              (begin
                (report-state 'backoff "register answered without a node id")
                (sleep-stop backoff)
