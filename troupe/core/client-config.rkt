@@ -49,14 +49,8 @@
   (define cfg (client-config))
   (and cfg (non-empty-string? (hash-ref cfg 'token "")) #t))
 
-(define (platform-title)
-  (case (system-type 'os)
-    [(windows) "Windows"]
-    [(macos) "macOS"]
-    [else "Linux"]))
-
-;; The label the Devices page shows for this computer:
-;; "<Platform> · <hostname>", the domain stripped, else a plain word.
+;; The label the Devices page shows for this computer: the plain hostname,
+;; the domain stripped, else a plain word.
 (define (env-first names)
   (for/or ([n (in-list names)])
     (define v (string-trim (or (getenv n) "")))
@@ -66,7 +60,7 @@
   (define host (or (env-first '("COMPUTERNAME" "HOSTNAME")) ""))
   (define host-no-domain (if (string=? host "") "" (car (string-split host "."))))
   (if (non-empty-string? host-no-domain)
-      (format "~a · ~a" (platform-title) host-no-domain)
+      host-no-domain
       "Troupe node"))
 
 (define (client-server-root server)

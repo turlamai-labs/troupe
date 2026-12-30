@@ -1,26 +1,32 @@
 #lang racket/base
 
-;; Accounts over the transports. Every route runs for one account: the one
-;; a session cookie (or X-Troupe-Session header) opens, or the default
-;; account when nobody has signed in yet or the request comes from the
-;; desktop shell itself. Once an installation has accounts, a browser
-;; without a session gets 401 account-required until it signs in.
-;; The sign-in routes are defined here and stay open.
+;; Accounts, sessions and workspaces over the transports. Every route runs
+;; for one account in one workspace: the account a session cookie (or
+;; X-Troupe-Session header) opens, or the default account when nobody has
+;; signed in yet or the request comes from the desktop shell itself. Once an
+;; installation has accounts, a browser without a session gets 401
+;; account-required until it signs in. The sign-in routes are defined here
+;; and stay open.
 
 (require glaze
          glaze/api-macros
          glaze/types
-         (only-in racket/list first)
-         (only-in racket/string string-join string-split string-trim)
+         (only-in racket/list first append-map)
+         (only-in racket/string string-join string-split string-trim string-prefix?)
          (only-in web-server/http/bindings request-headers)
          (only-in web-server/http/request-structs header)
          (only-in web-server/http/response-structs response response/full response? response-output)
          json
          "account-id.rkt"
          "accounts.rkt")
-(require (only-in "accounts.rkt" session-account sessions-of-account session-close-by-id!
-                  account-snapshot restore-snapshot
-                  account-expired?))
+(require (only-in "accounts.rkt" session-account session-record session-workspace
+                  session-set-workspace! sessions-of-account session-close-by-id!
+                  account-snapshot restore-snapshot account-expired?
+                  account-record account-name account-ids accounts-load
+                  find-workspace workspace-members workspace-member-role
+                  workspace-admin? account-workspaces workspace-create!
+                  workspace-update! workspace-add-member! workspace-remove-member!
+                  with-workspace default-workspace-id account-exists?))
 
 (provide wrap-routes-for-accounts
          account-routes
@@ -86,6 +92,16 @@
   ;; the Devices page can say when it was last seen.
   (and account from-session (session-touch! token))
   account)
+
+;; The session record the request carries, or #f.
+(define (request-session-record req)
+  (define token (request-session-token req))
+  (and token (session-record token)))
+
+;; The workspace the session currently uses; a session-less request runs
+;; in the default workspace.
+(define (request-workspace req)
+  (session-workspace (request-session-record req)))
 
 ;; The name of the device a sign-in came from, read from the User-Agent
 ;; header: "<browser> on <system>", or "unknown" when the header says
@@ -174,7 +190,35 @@
   (hasheq 'id (hash-ref a 'id) 'name (hash-ref a 'name) 'role (hash-ref a 'role "member")
           'created (hash-ref a 'created 0) 'expires (hash-ref a 'expires #f)))
 
-;; The account of the request, in the page's shape.
+;; ---------- workspace JSON ---------------------------------------------------------
+
+;; One membership row: account id, display name and role.
+(define (member-value m)
+  (define acc (hash-ref m 'account ""))
+  (hasheq 'account acc
+          'name (or (account-name acc) acc)
+          'role (hash-ref m 'role "member")))
+
+;; A workspace in the switcher's shape. Owner/admin see the full member
+;; list; a plain member sees only the count.
+(define (workspace-value ws account)
+  (define role (workspace-member-role account ws))
+  (define base (hasheq 'id (hash-ref ws 'id "")
+                       'name (hash-ref ws 'name "")
+                       'role (or role "member")))
+  (if (workspace-admin? account ws)
+      (hash-set base 'members (map member-value (workspace-members ws)))
+      (hash-set base 'memberCount (length (workspace-members ws)))))
+
+;; Resolve an account by id or by display name, returning the account id.
+(define (resolve-account input)
+  (for/or ([a (in-list (accounts-load))])
+    (define aid (hash-ref a 'id ""))
+    (define nm (hash-ref a 'name ""))
+    (and (or (equal? aid input) (equal? nm input)) aid)))
+
+;; The account of the request, in the page's shape, with the current
+;; workspace and the workspaces the switcher can pick.
 (define (me-value req)
   (define id (request-account req))
   (cond
@@ -190,9 +234,15 @@
          (hasheq 'ok #f 'error "account-required"))]
     [else
      (define a (or (account-record id) (hasheq 'id id 'name "Owner" 'role "admin" 'created 0)))
-     (hasheq 'ok #t 'account (account->value a) 'claimed (not (null? (accounts-load))))]))
+     (define current (request-workspace req))
+     (hasheq 'ok #t 'account (account->value a) 'claimed (not (null? (accounts-load)))
+             'workspace current
+             'workspaces (account-workspaces id))]))
 
 ;; ---------- routes ----------------------------------------------------------------
+
+(define (name-row row)
+  (hash-set row 'name (or (account-name (hash-ref row 'account "")) "")))
 
 (define-api-routes account-routes
   [(POST "api/account/me" #:returns GValue)
@@ -283,41 +333,174 @@
       (sessions-close-account! id)
       (hasheq 'ok #t 'accounts (accounts-value))])]
 
-  ;; The Devices page: the open sessions of the signed-in account, each
-  ;; with the device it was opened on and when it was last used.
+  ;; The Devices page: a member sees their own sessions; an admin sees all
+  ;; sessions, each tagged with the account it belongs to.
   [(POST "api/account/sessions" #:returns GValue)
    (account-sessions)
    (define req (current-http-request))
    (define token (request-session-token req))
    (define id (and token (session-account token)))
    (cond
-     [id (hasheq 'ok #t 'sessions (sessions-of-account id token))]
+     [id
+      (define rows
+        (if (request-admin req)
+            (append-map (lambda (aid) (sessions-of-account aid token)) (account-ids))
+            (sessions-of-account id token)))
+      (hasheq 'ok #t 'sessions (map name-row rows))]
      ;; The desktop window is the owner without a session: it is listed
      ;; as this device and never asked to sign in.
      [(native-request? req) (hasheq 'ok #t 'sessions (list (local-device-row)))]
      [else (error-response 401 "account required" "account-required")])]
 
   ;; Ends one session by the id the list shows. Ending the asking
-  ;; session is allowed: the page then sees account-required and asks
-  ;; for a sign-in again.
+  ;; session is allowed; ending another account's session is admin-only.
   [(POST "api/account/sessions/close" #:returns GValue)
    (account-sessions-close [id GString])
    (define req (current-http-request))
    (define token (request-session-token req))
    (define account (and token (session-account token)))
+   (define (refresh-rows)
+     (define rows
+       (if (request-admin req)
+           (append-map (lambda (aid) (sessions-of-account aid token)) (account-ids))
+           (sessions-of-account account token)))
+     (map name-row rows))
    (cond
      ;; The desktop window's own row is not a session; closing it is a no-op.
      [(and (not account) (native-request? req) (string=? id local-device-id))
       (hasheq 'ok #t 'sessions (list (local-device-row)))]
      [(not account) (error-response 401 "account required" "account-required")]
-     [(not (session-close-by-id! account id)) (error-response 404 "no such session" "not-found")]
-     [else (hasheq 'ok #t 'sessions (sessions-of-account account token))])]
+     [else
+      ;; Find the session being closed so a member cannot end another
+      ;; account's session; only an admin may.
+      (define all (append-map (lambda (aid) (sessions-of-account aid token)) (account-ids)))
+      (define target
+        (for/or ([row (in-list all)])
+          (and (string-prefix? (hash-ref row 'id "") id) (hash-ref row 'account ""))))
+      (cond
+        [(and target (not (equal? target account)) (not (request-admin req)))
+         (error-response 403 "admin only" "forbidden")]
+        [(session-close-by-id! (or target account) id)
+         (hasheq 'ok #t 'sessions (refresh-rows))]
+        [else (error-response 404 "no such session" "not-found")])])]
 
   [(POST "api/accounts" #:returns GValue)
    (accounts)
    (if (request-admin (current-http-request))
        (hasheq 'ok #t 'accounts (accounts-value))
-       (error-response 403 "admin only" "forbidden"))])
+       (error-response 403 "admin only" "forbidden"))]
+
+  ;; ---------- workspaces ---------------------------------------------------------
+
+  ;; The workspaces of the signed-in account, with the current one marked.
+  [(POST "api/workspaces" #:returns GValue)
+   (workspaces-list)
+   (define req (current-http-request))
+   (define id (request-account req))
+   (cond
+     [(not id) (error-response 401 "account required" "account-required")]
+     [else
+      (define current (request-workspace req))
+      (hasheq 'ok #t 'current current
+              'workspaces
+              (map (lambda (w)
+                     (workspace-value (find-workspace (hash-ref w 'id "")) id))
+                   (account-workspaces id)))])]
+
+  ;; Create a workspace: owner/admin of the current workspace may do it;
+  ;; the creator becomes the new workspace's owner.
+  [(POST "api/workspaces/create" #:returns GValue)
+   (workspaces-create [name GString])
+   (define req (current-http-request))
+   (define id (request-account req))
+   (cond
+     [(not id) (error-response 401 "account required" "account-required")]
+     [(not (workspace-admin? id (find-workspace (request-workspace req))))
+      (error-response 403 "仅工作区所有者或管理员可创建工作区" "forbidden")]
+     [else
+      (define rec (workspace-create! id name))
+      (hasheq 'ok #t 'workspace (workspace-value rec id))])]
+
+  ;; Rename a workspace: its owner or admin.
+  [(POST "api/workspaces/update" #:returns GValue)
+   (workspaces-update [id GString] [name GString])
+   (define req (current-http-request))
+   (define account (request-account req))
+   (define ws (and account (find-workspace id)))
+   (cond
+     [(not account) (error-response 401 "account required" "account-required")]
+     [(not ws) (error-response 404 "no such workspace" "not-found")]
+     [(not (workspace-admin? account ws))
+      (error-response 403 "仅工作区所有者或管理员可修改" "forbidden")]
+     [else
+      (define rec (workspace-update! id name))
+      (hasheq 'ok #t 'workspace (workspace-value rec account))])]
+
+  ;; Switch the session to another workspace the account belongs to.
+  [(POST "api/workspaces/switch" #:returns GValue)
+   (workspaces-switch [id GString])
+   (define req (current-http-request))
+   (define token (request-session-token req))
+   (define account (and token (session-account token)))
+   (define ws (find-workspace id))
+   (cond
+     [(not account) (error-response 401 "account required" "account-required")]
+     [(not ws) (error-response 404 "no such workspace" "not-found")]
+     [(not (workspace-member-role account ws))
+      (error-response 403 "not a member" "not-a-member")]
+     [else
+      (session-set-workspace! token id)
+      (hasheq 'ok #t 'current id 'workspace (workspace-value ws account))])]
+
+  ;; List a workspace's members: owner/admin only.
+  [(POST "api/workspaces/members" #:returns GValue)
+   (workspaces-members [id GString])
+   (define req (current-http-request))
+   (define account (request-account req))
+   (define ws (and account (find-workspace id)))
+   (cond
+     [(not account) (error-response 401 "account required" "account-required")]
+     [(not ws) (error-response 404 "no such workspace" "not-found")]
+     [(not (workspace-admin? account ws))
+      (error-response 403 "仅工作区所有者或管理员可查看成员" "forbidden")]
+     [else (hasheq 'ok #t 'members (map member-value (workspace-members ws)))])]
+
+  ;; Add or update a member. The account must exist; role is member or
+  ;; admin; the owner role cannot be assigned here.
+  [(POST "api/workspaces/members/add" #:returns GValue)
+   (workspaces-members-add [id GString] [account GString] [role GString])
+   (define req (current-http-request))
+   (define actor (request-account req))
+   (define ws (and actor (find-workspace id)))
+   (define target (resolve-account account))
+   (cond
+     [(not actor) (error-response 401 "account required" "account-required")]
+     [(not ws) (error-response 404 "no such workspace" "not-found")]
+     [(not (workspace-admin? actor ws))
+      (error-response 403 "仅工作区所有者或管理员可管理成员" "forbidden")]
+     [(not target) (error-response 404 "账户不存在" "not-found")]
+     [else
+      (define rec (workspace-add-member! id target role))
+      (hasheq 'ok #t 'members (map member-value (workspace-members rec)))])]
+
+  ;; Remove a member. The last owner cannot be removed.
+  [(POST "api/workspaces/members/remove" #:returns GValue)
+   (workspaces-members-remove [id GString] [account GString])
+   (define req (current-http-request))
+   (define actor (request-account req))
+   (define ws (and actor (find-workspace id)))
+   (define target (resolve-account account))
+   (cond
+     [(not actor) (error-response 401 "account required" "account-required")]
+     [(not ws) (error-response 404 "no such workspace" "not-found")]
+     [(not (workspace-admin? actor ws))
+      (error-response 403 "仅工作区所有者或管理员可管理成员" "forbidden")]
+     [(not target) (error-response 404 "账户不存在" "not-found")]
+     [else
+      (define rec (workspace-remove-member! id target))
+      (if rec
+          (hasheq 'ok #t 'members (map member-value (workspace-members rec)))
+          (error-response 400 "不能移除唯一的所有者" "last-owner"))])])
 
 ;; The admin's id when the request is signed in as the admin, else #f.
 (define (request-admin req)
@@ -340,20 +523,30 @@
         ;; for a session whose account has expired.
         "api/license/redeem" "api/license/renew"))
 
+;; Account-level and workspace routes stay reachable even when the session's
+;; current workspace is gone; the workspace routes enforce their own role
+;; checks, and the switcher is how a session recovers into another workspace.
+(define exempt-prefixes
+  (list "api/account" "api/accounts" "api/workspaces" "api/license"))
+
 (define (route-path r)
   (string-join (map (lambda (s) (if (param? s) ":param" s)) (route-segments r)) "/"))
 
-;; Rebuilds every route so its handler runs under the request's account.
-;; `extra` holds route tables from neighbouring modules (the license
-;; routes), appended the same way account-routes are.
+(define (exempt-path? p)
+  (or (member p open-paths)
+      (ormap (lambda (pre) (string-prefix? p pre)) exempt-prefixes)))
+
+;; Rebuilds every route so its handler runs under the request's account
+;; and workspace. `extra` holds route tables from neighbouring modules
+;; (the license routes), appended the same way account-routes are.
 (define (wrap-routes-for-accounts routes [extra '()])
   (define make-route
     (struct-type-make-constructor (let-values ([(t _) (struct-info (first (append routes account-routes extra)))]) t)))
   (define (wrap r)
     (define h (route-handler r))
-    (define open? (member (route-path r) open-paths))
+    (define open? (exempt-path? (route-path r)))
     (define (wrap-streaming result snapshot)
-      (if (response? result)
+      (if (and (response? result) snapshot)
           (struct-copy response result
                        [output (lambda (out)
                                   (restore-snapshot snapshot
@@ -363,15 +556,24 @@
                 (lambda (req . captured)
                   (parameterize ([current-http-request req])
                     (define id (request-account req))
+                    (define ws (request-workspace req))
                     (if (or id open?)
                         (let* ([aid (or id default-account)]
+                               [ws-rec (find-workspace ws)]
+                               ;; Before the first claim there are no
+                               ;; accounts and no workspaces: the owner's
+                               ;; shell runs as the default account.
+                               [member? (or (null? (accounts-load))
+                                            (and ws-rec (workspace-member-role aid ws-rec)))]
                                [snapshot-box (box #f)]
                                [result
-                                (with-account aid
-                                  (lambda ()
-                                    (define r (apply h req captured))
-                                    (set-box! snapshot-box (account-snapshot aid))
-                                    r))])
+                                (if (and (not open?) (not member?))
+                                    (error-response 403 "当前工作区已不可用" "not-a-member")
+                                    (with-workspace aid ws
+                                      (lambda ()
+                                        (define r (apply h req captured))
+                                        (set-box! snapshot-box (account-snapshot aid ws))
+                                        r)))])
                           (wrap-streaming result (unbox snapshot-box)))
                         (error-response 401 "account required" "account-required"))))
                 (route-permission r) (route-resource r) (route-schema r) (route-named-types r)))

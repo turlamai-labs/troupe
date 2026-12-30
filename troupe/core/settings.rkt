@@ -17,24 +17,24 @@
 (define current-settings-file
   (make-parameter (build-path (find-system-path 'pref-dir) "Troupe" "settings.json")))
 
-(define store (box #f))
+(define stores (make-hash))
 
 (define (settings)
-  (unless (unbox store)
-    (define file (current-settings-file))
-    (set-box! store
-              (with-handlers ([exn:fail? (lambda (_) (hasheq))])
-                (define j (and (file-exists? file) (string->jsexpr (file->string file))))
-                (if (hash? j) (for/hasheq ([(k v) (in-hash j)]) (values k v)) (hasheq)))))
-  (unbox store))
+  (define file (current-settings-file))
+  (unless (hash-has-key? stores file)
+    (hash-set! stores file
+               (with-handlers ([exn:fail? (lambda (_) (hasheq))])
+                 (define j (and (file-exists? file) (string->jsexpr (file->string file))))
+                 (if (hash? j) (for/hasheq ([(k v) (in-hash j)]) (values k v)) (hasheq)))))
+  (hash-ref stores file))
 
 (define (setting-ref key [default #f])
   (hash-ref (settings) (string->symbol key)
             (lambda () (hash-ref (settings) key default))))
 
 (define (setting-set! key value)
-  (set-box! store (hash-set (settings) (string->symbol key) value))
   (define file (current-settings-file))
+  (hash-set! stores file (hash-set (settings) (string->symbol key) value))
   (make-directory* (path-only file))
   (define tmp (path-add-extension file ".tmp"))
   (with-output-to-file tmp #:exists 'replace

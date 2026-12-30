@@ -33,7 +33,7 @@
     (check-not-false (member "settings.json" moved))
     (check-false (member "agents.json" moved))
     (check-false (file-exists? (build-path legacy "settings.json")))
-    (check-equal? (file->string (build-path legacy "accounts" "default" "agents.json")) "{\"kept\":true}"))
+    (check-equal? (file->string (build-path legacy "accounts" "default" "workspaces" "default" "agents.json")) "{\"kept\":true}"))
   (delete-directory/files legacy))
 
 (define port 8793)
@@ -182,12 +182,11 @@
       (for/or ([s (in-list (hash-ref db3b 'sessions))])
         (and (string-prefix? (hash-ref s 'device "") "Troupe node") s)))
     (check-equal? (hash-ref node-session 'device) "Troupe node on Windows")
-    ;; The admin cannot end Alice's session.
+    ;; An admin may end another account's session; a member may not.
     (define-values (d4 db4 ignore-d4) (request "POST" "/api/account/sessions/close" (hash 'id sid) admin-session #t))
-    (check-equal? d4 "404")
+    (check-equal? d4 "200")
     (define-values (d5 db5 ignore-d5) (request "POST" "/api/account/sessions/close" (hash 'id sid) alice-second))
-    (check-equal? d5 "200")
-    (check-equal? (length (hash-ref db5 'sessions)) 2)
+    (check-equal? d5 "404")
     (define-values (d6 db6 ignore-d6) (request "POST" "/api/account/me" (hash) token))
     (check-equal? (hash-ref db6 'error) "account-required")
     (define-values (d7 ignore-d7 ignore2-d7) (request "POST" "/api/account/sessions" (hash)))
@@ -197,12 +196,12 @@
     ;; other account's; the owner's is the default directory.
     (with-account "alice"
       (lambda ()
-        (check-equal? (agents:current-agents-file) (build-path root "accounts" "alice" "agents.json"))
-        (check-equal? (current-history-dir) (build-path root "accounts" "alice" "work"))
-        (check-equal? (current-settings-file) (build-path root "accounts" "alice" "settings.json"))))
+        (check-equal? (agents:current-agents-file) (build-path root "accounts" "alice" "workspaces" "default" "agents.json"))
+        (check-equal? (current-history-dir) (build-path root "accounts" "alice" "workspaces" "default" "work"))
+        (check-equal? (current-settings-file) (build-path root "accounts" "alice" "workspaces" "default" "settings.json"))))
     (with-account default-account
       (lambda ()
-        (check-equal? (agents:current-agents-file) (build-path root "accounts" "default" "agents.json"))))
+        (check-equal? (agents:current-agents-file) (build-path root "accounts" "default" "workspaces" "default" "agents.json"))))
 
     ;; A member changes their own password: the old one is required, the
     ;; sessions end, and the response carries a fresh cookie.
