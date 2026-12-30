@@ -2043,10 +2043,20 @@ $('langToggle').addEventListener('click', function () { lang = lang === 'zh' ? '
 // 401 account-required, the sign-in sheet comes up over the page.
 var me = null; // the signed-in account: { id, name, role }
 var rawFetch = window.fetch.bind(window);
+var localShell = false; // true once the backend says this page runs in the desktop window
+var localShellKnown = rawFetch('api/app/meta', { method: 'POST' }).then(function (r) { return r.json(); })
+  .then(function (j) { localShell = !!j.local; }).catch(function () {});
+// The desktop window is the owner of its computer and never signs in:
+// a 401 there is a bug to show, not a login to ask for.
 window.fetch = function (url, opts) {
   return rawFetch(url, opts).then(function (r) {
     if (r.status !== 401) return r;
-    return r.clone().json().catch(function () { return {}; }).then(function (j) { if (j && j.code === 'account-required') requireLogin(); return r; });
+    return r.clone().json().catch(function () { return {}; }).then(function (j) {
+      return localShellKnown.then(function () {
+        if (j && j.code === 'account-required' && !localShell) requireLogin();
+        return r;
+      });
+    });
   });
 };
 function accountError(j) {

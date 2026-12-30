@@ -29,7 +29,8 @@
          "../../troupe/core/ops.rkt"
          "../../troupe/core/accounts.rkt"
          "../../troupe/core/account-id.rkt"
-         (only-in "../../troupe/core/account-http.rkt" wrap-routes-for-accounts)
+         (only-in "../../troupe/core/account-http.rkt" wrap-routes-for-accounts
+                                               native-request? current-http-request)
          "../../troupe/core/delivery.rkt"
          glaze/browser
          "updater.rkt")
@@ -243,7 +244,10 @@
 
   [(POST "api/app/meta" #:returns GValue)
    (app-meta)
-   (hasheq 'name "Troupe" 'version app-version)]
+   ;; local: the page runs in the desktop window, which is the owner
+   ;; of this computer and never signs in.
+   (hasheq 'name "Troupe" 'version app-version
+           'local (and (native-request? (current-http-request)) #t))]
 
   [(POST "api/agents" #:returns GValue)
    (agents)
