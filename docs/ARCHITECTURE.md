@@ -153,6 +153,13 @@ Doubao 还给这个 MCP 服务器一个空环境（没有 PATH、APPDATA、Syste
 - 两者都丢掉这篇对话的引擎会话（`chat-forget!`）。下一轮开新会话时，Core 把剩下的记录整理成一段转述（所有者说了什么、引擎答了什么、之前给过的职责说明）放在提示前面，所以新会话知道前因，又不再记得被回退掉的部分。应用重启后会话丢失时也是同一条路径，不再静默丢上下文。
 - 一轮进行中两者都拒绝（`api/conversations/rewind` 返回 `ok: false, reason: "running"`）。
 
+## 对话导入（本机 → 服务器）
+
+- `troupe/core/import.rkt` 的 `import-conversations!` 把另一台安装发来的对话接进当前账号。账号里已有该 id 的对话整条跳过（记录为空但文件还在也算已有）；其余按顺序追加事件，恢复标题和归档状态；事件上的本地智能体 id 按名字映射到服务器上同名的智能体，名字对不上就丢掉 `agent` 字段。
+- 路由 `POST api/import/conversations` 走账号会话：一批超过 2000 条事件答 400 `too-large`，整批拒收，不会落半截；客户端按每批不超过 500 条事件分批发。
+- `troupe/core/import-client.rkt` 的 `import-local!` 只读本机历史，把事件上的智能体换成名字后分批 POST 到服务器，不写本机文件；返回导入条数和跳过的 id 列表。
+- 桌面壳路由 `POST api/import/local` 读安装根目录的 `client.json`（服务器、设备、会话令牌）后跑导入；没有保存的连接答 409 `not-connected`。
+
 ## 手机原生应用（Rivet 伴随端，设计，未实现）
 
 手机是客户端，上面不跑 Racket。iPhone 和 iPad 的界面用 SwiftUI，Android 的界面用 Kotlin；手机调用的操作由 Rivet 从同一份操作表生成类型化客户端，手机能调哪些操作由服务端的白名单决定，不是「连得上就什么都能调」。Rivet 把 Racket 嵌进手机的那条线还在实验阶段（只到 iOS 模拟器，Android 没有生成路径），Troupe 不依赖它。

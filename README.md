@@ -130,6 +130,10 @@ What works today, end to end with Claude Code, Codex, Doubao CLI and ZCode:
   the turn). Under any message of yours: rewind to before it, or fork a
   second conversation from that point; the engine's new session is told
   the record that remains.
+- **Conversations import.** A desktop app signed in to a server copies its
+  local conversations over in batches; the server keeps conversations it
+  already has, matches agents by name, and drops an agent with no name match.
+  The local history is read-only during the import.
 - **Delegation.** Verified between two Doubao sessions: one agent calls the
   other through `troupe_chat` and gets its reply.
 - **Connectors.** MCP servers are passed to engines that accept them.
