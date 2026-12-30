@@ -32,11 +32,12 @@
 ;; service switches the window between the local page and a server's.
 (define troupe-window (box #f))
 (define troupe-window-url (box #f))
-(current-client-navigate
- (lambda (server)
-   (when (unbox troupe-window)
-     (webview-navigate (unbox troupe-window)
-                       (if server (string-append server "/") (unbox troupe-window-url))))))
+(void
+ (current-client-navigate
+  (lambda (server)
+    (when (unbox troupe-window)
+      (webview-navigate (unbox troupe-window)
+                        (if server (string-append server "/") (unbox troupe-window-url)))))))
 
 ;; A saved cloud connection starts this computer's node with the app.
 (void (when (and (client-connected?) (not (token-valid? (hash-ref (client-config) 'server "") (hash-ref (client-config) 'token ""))))
