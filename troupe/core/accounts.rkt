@@ -740,15 +740,16 @@
       (define adir (build-path accounts-dir entry))
       (when (directory-exists? adir)
         (define ws-dir (build-path adir "workspaces" id:default-workspace-id))
-        (unless (directory-exists? ws-dir)
-          (make-directory* ws-dir)
-          (for ([item (in-list legacy-account-items)])
-            (define from (build-path adir item))
-            (define to (build-path ws-dir item))
-            (when (path-exists? from)
-              (rename-file-or-directory from to #t)
-              (eprintf "troupe: migrated accounts/~a/~a -> workspaces/~a/~a~n"
-                       entry item id:default-workspace-id item)))))))
+        ;; The workspace directory may already exist (a startup path
+        ;; creates it before the migration runs); only the items decide.
+        (for ([item (in-list legacy-account-items)])
+          (define from (build-path adir item))
+          (define to (build-path ws-dir item))
+          (when (and (path-exists? from) (not (path-exists? to)))
+            (make-directory* ws-dir)
+            (rename-file-or-directory from to #t)
+            (eprintf "troupe: migrated accounts/~a/~a -> workspaces/~a/~a~n"
+                     entry item id:default-workspace-id item))))))
   ;; The registry keeps its own workspaces.json; a fresh one carries the
   ;; default workspace owned by the admin account.
   (ensure-default-workspace!)

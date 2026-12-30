@@ -31,6 +31,10 @@
 (call-with-output-file (build-path root "nodes.json")
   (lambda (o) (display "{\"n_x\":{\"nodeId\":\"n_x\",\"account\":\"default\",\"name\":\"DESKTOP-9\"}}" o)))
 
+;; A startup path may create the workspace directory before the migration
+;; runs (seen on the first production start); the items must still move.
+(make-directory* (build-path root "accounts" "default" "workspaces" "default"))
+
 (parameterize ([troupe-root root])
   (migrate-legacy-layout!))
 

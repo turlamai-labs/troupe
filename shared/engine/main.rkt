@@ -144,6 +144,9 @@
                         (apps:application-change! a prompt)
                         (chat-turn! (agent-engine-id agent) conversation prompt void #f #f (agent-instructions agent) agent)))))
 
+;; The installation's files live per account (accounts/<id>/); a layout from before accounts is moved into the default account first, before anything reads a file.
+(void (migrate-legacy-layout!))
+
 ;; One runner and one list per account and workspace, started the first
 ;; time the account's schedules are read or saved; the runner's thread
 ;; keeps that account's file set.
@@ -159,9 +162,6 @@
 ;; ---------- Lark channel ------------------------------------------------
 ;; One long connection for the whole app, brought up from the stored
 ;; settings at start and restarted whenever the Channels page saves.
-;; The installation's files live per account (accounts/<id>/); a layout from before accounts is moved into the default account first, before anything reads a file.
-(void (migrate-legacy-layout!))
-
 ;; The module body's bare calls are wrapped in void: `raco exe` prints
 ;; every non-void top-level result, and a packaged GUI app that prints
 ;; opens a console window (see main.rkt).
