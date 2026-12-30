@@ -1157,12 +1157,20 @@ $('mTalk').addEventListener('click', function () {
 // Each change is one operation on the Core side (agents.update); the
 // page never sends the whole roster. The edit form only exists inside
 // the shell.
+// Engines the edit form offers: what this Troupe reports (its own engines
+// and, on a server, those of connected nodes), else the built-in list.
+function engineChoices() {
+  if (!liveEngines) return engines;
+  var ids = Object.keys(liveEngines);
+  return ids.length ? ids.map(function (id) { return { id: id, name: liveEngines[id].name || engineName(id) }; }) : engines;
+}
 // The engine a new member gets, and the one the edit form falls back
 // to: the first engine installed on this computer, else the first one
 // listed. Claude Code is listed first.
 function defaultEngine() {
-  var installed = engines.filter(function (e) { return liveEngines && liveEngines[e.id] && liveEngines[e.id].installed; });
-  return (installed[0] || engines[0]).id;
+  var all = engineChoices();
+  var installed = all.filter(function (e) { return liveEngines && liveEngines[e.id] && liveEngines[e.id].installed; });
+  return (installed[0] || all[0]).id;
 }
 var editing = false;
 function openEdit(open) {
@@ -1170,7 +1178,7 @@ function openEdit(open) {
   editing = open; $('mEditForm').hidden = !open;
   if (!open) return;
   var a = agentById(selectedAgent), sel = $('eEngine'); sel.textContent = '';
-  engines.forEach(function (e) { var o = document.createElement('option'); o.value = e.id; o.textContent = e.name; sel.appendChild(o); });
+  engineChoices().forEach(function (e) { var o = document.createElement('option'); o.value = e.id; o.textContent = e.name; sel.appendChild(o); });
   $('eName').value = S(a.name); $('eRole').value = S(a.description); $('eInstructions').value = S(a.instructions);
   $('eModel').value = a.model === '—' ? '' : a.model;
   sel.value = a.engineId || engines.map(function (e) { return e.id; }).filter(function (id) { return engineName(id) === a.engine; })[0] || defaultEngine();
