@@ -23,7 +23,7 @@
          "../../troupe/core/schedules.rkt"
          (prefix-in settings: "../../troupe/core/settings.rkt")
          (prefix-in sys: glaze/sys/main)
-         (only-in "../../troupe/core/history.rkt" history-append! history-entries history-summary history-load history-rename! history-delete! history-rewind! history-fork!)
+         (only-in "../../troupe/core/history.rkt" history-append! history-entries history-summary history-load history-rename! history-delete! history-rewind! history-fork! history-archive! conversation-id?)
          (only-in "../../troupe/engines/status.rkt" engine-statuses)
          (only-in "../../troupe/core/lark.rkt" lark-status lark-configure! lark-unbind! lark-reload!)
          "../../troupe/core/ops.rkt"
@@ -365,11 +365,25 @@
   ;; The owner names or removes a conversation.
   [(POST "api/conversations/rename" #:returns GValue)
    (conversations-rename [conversation GString] [title GString])
-   (hasheq 'ok #t 'title (history-rename! conversation title))]
+   (if (not (conversation-id? conversation))
+       (error-response 400 "bad conversation id" "invalid-args")
+       (hasheq 'ok #t 'title (history-rename! conversation title)))]
 
+  ;; Deleting is for good: the record and the engine's working files go
+  ;; with it. The page asks first.
   [(POST "api/conversations/delete" #:returns GValue)
    (conversations-delete [conversation GString])
-   (hasheq 'ok #t 'deleted (history-delete! conversation))]
+   (if (not (conversation-id? conversation))
+       (error-response 400 "bad conversation id" "invalid-args")
+       (hasheq 'ok #t 'deleted (history-delete! conversation)))]
+
+  ;; Archive takes a conversation out of the lists and keeps it; restore
+  ;; brings it back. Nothing moves on disk but a marker.
+  [(POST "api/conversations/archive" #:returns GValue)
+   (conversations-archive [conversation GString] [archived GBool])
+   (if (not (conversation-id? conversation))
+       (error-response 400 "bad conversation id" "invalid-args")
+       (hasheq 'ok #t 'archived (history-archive! conversation archived)))]
 
   ;; Conversation control. Rewind takes the conversation back to its
   ;; first `keep` events: the engine's session is dropped, and the next
