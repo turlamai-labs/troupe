@@ -137,7 +137,18 @@
   (define s (client-server-root server))
   (define token (node-login! s name password))
   (define dev (if (non-empty-string? (string-trim device)) (string-trim device) (client-device-name)))
-  (save-client! (hasheq 'server s 'name name 'device dev 'token token))
+  ;; Re-connecting to the same server as the same account keeps the node
+  ;; id the desktop was given, so the node record (and its name) survives.
+  (define before (client-config))
+  (define node-id
+    (and before
+         (equal? (hash-ref before 'server #f) s)
+         (equal? (hash-ref before 'name #f) name)
+         (hash-ref before 'nodeId #f)))
+  (save-client! (make-hasheq
+                 (filter values
+                  (list (cons 'server s) (cons 'name name) (cons 'device dev) (cons 'token token)
+                        (and node-id (cons 'nodeId node-id))))))
   (client-start-node!)
   (define nav (current-client-navigate))
   (when nav (nav s))
