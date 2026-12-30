@@ -115,8 +115,6 @@ var liveAgents = null;
 var archivedAgents = [];
 // A node engine id (node:<nodeId>:<engineId> or node:auto:<engineId>)
 // names the engine after its second colon; the node is shown apart.
-ode:auto:<engineId>)
-// names the engine after its second colon; the node is shown apart.
 function engineName(id) {
   var base = typeof id === 'string' && id.indexOf('node:') === 0 ? id.slice(id.indexOf(':', 5) + 1) : id;
   var e = engines.filter(function (x) { return x.id === base; })[0] || liveEngines[base];
