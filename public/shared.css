@@ -355,8 +355,6 @@ button.destructive:hover { filter: brightness(1.08); }
 .confirm-card h2 { margin: 0; font-size: 17px; }
 .confirm-card p.sub { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .confirm-row { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-2); }
-button.destructive { color: var(--error); }
-button.destructive:hover { background: var(--error-soft); }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
 button.sm { height: 28px; padding: 0 10px; font-size: 13px; }
 button.sm svg { width: 14px; height: 14px; }
