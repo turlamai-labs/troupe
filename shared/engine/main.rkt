@@ -11,6 +11,7 @@
          keel/error
          keel/operation
          racket/string
+         (only-in racket/async-channel make-async-channel async-channel-put async-channel-get)
          (prefix-in core: "../../troupe/core/version.rkt")
          (prefix-in agents: "../../troupe/core/agents.rkt")
          (only-in "../../troupe/core/chat.rkt" chat-turn! chat-cancel! chat-answer! chat-running? chat-forget!)
@@ -164,6 +165,12 @@
 ;; server over the node routes; the chat layer claims their engine ids
 ;; through the hooks installed here.
 (void (install-node-hooks!))
+
+;; The custodian turns run under. A page's connection owns only the
+;; relay of events, so a page that goes away mid-turn (a phone browser
+;; on a slow network, a long silence from the engine) does not take the
+;; turn down: it finishes and the reply lands in the conversation.
+(define turn-custodian (current-custodian))
 
 ;; ---------- application pages -------------------------------------------
 ;; One loopback server for the whole app: every application's page is
@@ -354,27 +361,44 @@
   ;; arrives, "done" ends the turn, "error" ends it without a reply.
   [(POST "api/chat" #:returns GValue)
    (chat [agent GString] [conversation GString] [text GString])
+   (define events (make-async-channel))
+   (define snapshot (account-snapshot (current-account)))
+   ;; The turn runs under the server's custodian and reports through the
+   ;; channel; the connection only relays. When the page goes away the
+   ;; relay ends and the turn still finishes and is recorded.
+   (parameterize ([current-custodian turn-custodian])
+     (thread
+      (lambda ()
+        (restore-snapshot snapshot
+          (lambda ()
+            (define (emit name data) (async-channel-put events (cons name data)))
+            (with-handlers ([exn:fail? (lambda (e) (emit 'error (hasheq 'message (exn-message e))))])
+              (define (plain)
+                (chat-turn! (agent-engine-id agent) conversation text
+                            (lambda (piece) (emit 'chunk (hasheq 'text piece)))
+                            (lambda (question) (notify-owner! agent (hash-ref question 'title "")) (emit 'question question))
+                            (lambda (tool) (emit 'tool tool)) (agent-instructions agent) agent))
+              ;; A delivery member turns a message into a delivery draft. A message
+              ;; that is not a delivery (a question, a remark) is answered as an
+              ;; ordinary turn instead of failing.
+              (define (delivery)
+                (with-handlers ([exn:fail?
+                                 (lambda (e)
+                                   (if (regexp-match? #rx"缺少任务或验收标准" (exn-message e))
+                                       (plain)
+                                       (raise e)))])
+                  (owner-delivery! conversation text
+                                   (lambda (name data) (emit name data)))))
+              (define result
+                (if (delivery-member? agent) (delivery) (plain)))
+              (emit 'done (hasheq 'stopReason (hash-ref result 'stopReason "end_turn")))))))))
    (event-stream-response
     (lambda (send)
-      (with-handlers ([exn:fail? (lambda (e) (send 'error (hasheq 'message (exn-message e))))])
-        (define (plain)
-          (chat-turn! (agent-engine-id agent) conversation text
-                      (lambda (piece) (send 'chunk (hasheq 'text piece)))
-                      (lambda (question) (notify-owner! agent (hash-ref question 'title "")) (send 'question question))
-                      (lambda (tool) (send 'tool tool)) (agent-instructions agent) agent))
-        ;; A delivery member turns a message into a delivery draft. A message
-        ;; that is not a delivery (a question, a remark) is answered as an
-        ;; ordinary turn instead of failing.
-        (define (delivery)
-          (with-handlers ([exn:fail?
-                           (lambda (e)
-                             (if (regexp-match? #rx"缺少任务或验收标准" (exn-message e))
-                                 (plain)
-                                 (raise e)))])
-            (owner-delivery! conversation text send)))
-        (define result
-          (if (delivery-member? agent) (delivery) (plain)))
-        (send 'done (hasheq 'stopReason (hash-ref result 'stopReason "end_turn"))))))]
+      (let relay ()
+        (define e (async-channel-get events))
+        ;; A page that already left: stop relaying, the turn goes on.
+        (with-handlers ([exn:fail? void]) (send (car e) (cdr e)))
+        (unless (member (car e) '(done error)) (relay)))))]
 
   [(POST "api/chat/cancel" #:returns GValue)
    (chat-cancel [conversation GString])
