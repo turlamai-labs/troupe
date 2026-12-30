@@ -345,7 +345,7 @@ function renderArchivedConvs() {
     restore.addEventListener('click', function () { archiveConversation(c, false); });
     row.appendChild(restore);
     var del = h('button', 'quiet sm', L('删除', 'Delete')); del.style.color = 'var(--danger)';
-    del.addEventListener('click', function () { deleteConversation(c); });
+    del.addEventListener('click', function () { deleteConversation(c, del); });
     row.appendChild(del);
     box.appendChild(row);
   });
@@ -393,7 +393,7 @@ function openChatMenu(conv, anchor) {
   } else {
     item(L('归档', 'Archive'), function () { closeChatMenu(); archiveConversation(c, true); });
   }
-  item(L('删除对话…', 'Delete conversation…'), function () { closeChatMenu(); deleteConversation(c); }, true);
+  item(L('删除对话…', 'Delete conversation…'), function () { closeChatMenu(); deleteConversation(c, anchor); }, true);
   // Arrow keys move between the items, Escape closes, as in a native menu.
   chatMenu.addEventListener('keydown', function (e) {
     var items = Array.prototype.slice.call(chatMenu.querySelectorAll('[role=menuitem]'));
@@ -409,8 +409,9 @@ function openChatMenu(conv, anchor) {
 }
 // Deleting is for good: the owner is asked first, with the way out
 // named (archive instead).
-function deleteConversation(c) {
+function deleteConversation(c, back) {
   confirmDialog({
+      back: back,
       title: L('删除这篇对话？', 'Delete this conversation?'),
       body: L('「' + S(c.title || '空白对话') + '」的记录和产出文件会被删除，无法恢复。只是想收起来的话，用「归档」。', 'The record and files of "' + S(c.title || 'Empty conversation') + '" will be deleted for good. To just put it away, use "Archive".'),
       ok: L('删除', 'Delete'), danger: true
@@ -447,7 +448,7 @@ function confirmDialog(opts) {
     if (opts.body) card.appendChild(h('p', 'sub', opts.body));
     var row = h('div', 'confirm-row');
     var cancel = h('button', 'quiet', L('取消', 'Cancel')); var ok = h('button', opts.danger ? 'destructive' : 'primary', opts.ok || L('确定', 'OK'));
-    function done(v) { o.remove(); document.removeEventListener('keydown', key, true); resolve(v); }
+    function done(v) { o.remove(); document.removeEventListener('keydown', key, true); if (opts.back && opts.back.focus) opts.back.focus(); resolve(v); }
     function key(e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); } }
     cancel.addEventListener('click', function () { done(false); });
     ok.addEventListener('click', function () { done(true); });
@@ -474,7 +475,7 @@ function renameChat(c) {
   input.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); done(true); } else if (e.key === 'Escape') { e.preventDefault(); done(false); } });
   input.addEventListener('blur', function () { done(false); });
 }
-$('chatMore').addEventListener('click', function (e) { e.stopPropagation(); if (chatMenu) closeChatMenu(); else openChatMenu(convById(current.chat) || convs[0], null); });
+$('chatMore').addEventListener('click', function (e) { e.stopPropagation(); if (chatMenu) closeChatMenu(); else openChatMenu(convById(current.chat) || convs[0], $('chatMore')); });
 document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && chatMenu) closeChatMenu(); });
 function stateLabel(s) {
   return { working: L('工作中', 'Working'), needs: L('等你回答', 'Waiting for you'), failed: L('上一轮失败', 'Last turn failed'), idle: L('空闲', 'Idle') }[s];
