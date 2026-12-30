@@ -113,7 +113,15 @@ var liveAgents = null;
 // Agents the owner archived: out of every list, kept with their
 // conversations until restored or deleted.
 var archivedAgents = [];
-function engineName(id) { var e = engines.filter(function (x) { return x.id === id; })[0]; return e ? e.name : id; }
+// A node engine id (
+ode:<nodeId>:<engineId> or 
+ode:auto:<engineId>)
+// names the engine after its second colon; the node is shown apart.
+function engineName(id) {
+  var base = typeof id === 'string' && id.indexOf('node:') === 0 ? id.slice(id.indexOf(':', 5) + 1) : id;
+  var e = engines.filter(function (x) { return x.id === base; })[0] || liveEngines[base];
+  return e ? e.name : base;
+}
 function applyLiveAgents(list, archived) {
   liveAgents = list;
   archivedAgents = archived || [];
