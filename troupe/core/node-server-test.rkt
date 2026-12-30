@@ -93,14 +93,13 @@
 (define node-session (or (resp-header node-login-text "X-Troupe-Session")
                          (cadr (regexp-match #px"troupe_session=([a-f0-9]+)" node-login-text))))
 (check-true (non-empty-string? node-session))
-(define node-headers (session-headers node-session))
 
 ;; ---------- register the node ----------------------------------------------------
 
 (define engines (list (hasheq 'id "claude-code" 'name "Claude Code" 'installed #t)))
 (define register
   (post "/api/node/register" (hash 'name "MacBook Pro" 'platform "macos" 'engines engines)
-        node-headers))
+        (session-headers node-session)))
 (check-true (hash-ref register 'ok #f) (format "~s" register))
 (define node-id (hash-ref register 'nodeId))
 (check-equal? (hash-ref register 'interval) 25)
@@ -108,8 +107,27 @@
 ;; Re-registering on the same session returns the same nodeId.
 (define again
   (post "/api/node/register" (hash 'name "MacBook Pro" 'platform "macos" 'engines engines)
-        node-headers))
+        (session-headers node-session)))
 (check-equal? (hash-ref again 'nodeId) node-id)
+
+;; A restarted desktop signs in again and registers the same device:
+;; it takes the node over under the same nodeId, so engines agents point
+;; at keep working, and the earlier session is refused.
+(define restart-login-text (request "POST" "/api/account/login"
+                                    (hash 'name "主人" 'password "owner-pass-123")
+                                    (list (cons "Cookie" glaze-cookie))))
+(define restart-session (or (resp-header restart-login-text "X-Troupe-Session")
+                            (cadr (regexp-match #px"troupe_session=([a-f0-9]+)" restart-login-text))))
+(define takeover
+  (post "/api/node/register" (hash 'name "MacBook Pro" 'platform "macos" 'engines engines)
+        (session-headers restart-session)))
+(check-equal? (hash-ref takeover 'nodeId) node-id)
+(define stale-poll (request "POST" "/api/node/poll"
+                           (hash 'nodeId node-id 'engines engines)
+                           (session-headers node-session)))
+(check-equal? (resp-status stale-poll) "401")
+;; From here on the restarted desktop owns the node.
+(define node-headers (session-headers restart-session))
 
 (define nodes (post "/api/nodes" #f (session-headers session)))
 (check-true (hash-ref nodes 'ok #f))

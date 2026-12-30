@@ -103,25 +103,22 @@
 (define (session-alive? rec account)
   (equal? (session-account (hash-ref rec 'token #f)) account))
 
-;; Returns the record, #f when no such node belongs to the account, or
-;; 'session-dead when the node's session has been closed.
-(define (authed-node account node-id)
-  (define rec (lookup-node account node-id))
-  (cond [(not rec) #f]
-        [(session-alive? rec account) rec]
-        [else 'session-dead]))
-
 (define (node-register! account token name platform engines)
   (call-with-semaphore nodes-lock
     (lambda ()
-      ;; Re-registering on the same session keeps the nodeId; a new session
-      ;; (a sign-in after a restart) takes a fresh one.
+      ;; The same session re-registers under its nodeId. A new session
+      ;; from the same device (same account and name) takes that node
+      ;; over, so a restarted desktop keeps the engine ids agents use;
+      ;; its earlier session is refused from here on.
       (define existing
         (for/or ([rec (in-list (hash-values (load-nodes)))])
           (and (equal? (hash-ref rec 'account) account)
-               (equal? (hash-ref rec 'token #f) token) rec)))
+               (or (equal? (hash-ref rec 'token #f) token)
+                   (equal? (hash-ref rec 'name) name))
+               rec)))
       (define node-id (or (and existing (hash-ref existing 'nodeId)) (fresh-id "n_")))
       (define rec (or existing (make-hash (list (cons 'poll-ch (make-async-channel))))))
+      (define previous (and existing (hash-ref existing 'token #f)))
       (hash-set! rec 'nodeId node-id)
       (hash-set! rec 'account account)
       (hash-set! rec 'name name)
@@ -131,6 +128,14 @@
       (hash-set! rec 'token token)
       (hash-set! (load-nodes) node-id rec)
       (save-nodes!)
+      ;; A take-over ends the earlier session and its waiting jobs.
+      (when (and previous (not (equal? previous token)))
+        (session-close! previous)
+        (for ([job (in-list (hash-values jobs))]
+              #:when (and (equal? (hash-ref job 'nodeId) node-id)
+                          (member (unbox (hash-ref job 'status)) '(pending))))
+          (finish-job! job (hasheq 'status 'error 'message "设备重新连接了，请重发"
+                                   'reply (unbox (hash-ref job 'reply))))))
       node-id)))
 
 (define (nodes-value account)
@@ -410,11 +415,16 @@
          (nodes-value account))))
 
 ;; Shared auth check for the node-facing routes: #f is "no such node",
-;; 'session-dead is a closed session, otherwise the record itself.
+;; 'session-dead is a closed or superseded session, otherwise the record.
+;; The session must be the one that registered the node: a device that
+;; signed in again takes the node over, and its earlier session loses it.
 (define (node-auth-response account node-id)
-  (define rec (authed-node account node-id))
+  (define rec (lookup-node account node-id))
+  (define token (request-session-token (current-http-request)))
   (cond [(not rec) (node-error-response 404 "no-such-node" "no such node")]
-        [(eq? rec 'session-dead) (node-error-response 401 "session-expired" "session closed; sign in again")]
+        [(not (and token (session-alive? rec account)
+                   (equal? (hash-ref rec 'token #f) token)))
+         (node-error-response 401 "session-expired" "session closed; sign in again")]
         [else rec]))
 
 (define (node-event-route body)
