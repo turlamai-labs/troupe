@@ -29,6 +29,7 @@
   --focus: light-dark(#3a52c4, #93a5ff);
   --success: light-dark(#2a7a3a, #6cc47a);
   --warning: light-dark(#8f6414, #d6a43a);
+  --danger: light-dark(#b42318, #f97066);
   --error: light-dark(#b3342c, #f0706a);
   --error-soft: light-dark(#fbeae8, #3a1e1c);
   --user-bubble: light-dark(#e8e6f9, #2b2d4a);
@@ -120,6 +121,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   color: var(--text);
   font-size: 14px;
   text-align: left;
+  justify-content: flex-start;
   width: 100%;
   cursor: default;
 }
@@ -216,7 +218,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .archived-row { display: flex; align-items: center; gap: var(--space-2); padding: 6px 0; }
 .archived-row .avatar { opacity: 0.6; }
 .archived-row .t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.archived-row .name { font-size: 14px; }
+.archived-row .name { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .archived-row .l2 { font-size: 12px; color: var(--muted); }
 
 .recent .conv {
@@ -241,6 +243,24 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .recent .conv .note { flex: none; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .recent .conv .note.needs { color: var(--warning); }
 .recent .conv .time { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* The row's "more" (rename, archive, delete) shows on hover, on the
+   current row, or when the row has focus; a touch screen keeps it
+   visible since there is no hover. */
+.recent .conv .more { flex: none; width: 20px; height: 20px; margin-left: 2px; display: inline-flex; align-items: center; justify-content: center; border-radius: 6px; color: var(--muted); opacity: 0; transition: opacity 0.12s; }
+.recent .conv .more svg { width: 14px; height: 14px; }
+.recent .conv:hover .more, .recent .conv[aria-current="true"] .more, .recent .conv:focus-visible .more { opacity: 1; }
+.recent .conv .more:hover { background: var(--surface-2); color: var(--text); }
+@media (hover: none) { .recent .conv .more { opacity: 1; } }
+/* Archived conversations under the recent list, the same rows as
+   archived agents. */
+.archived-convs { margin-top: var(--space-2); padding-top: var(--space-2); border-top: 1px dashed var(--border); }
+.archived-convs .section-label { padding-left: 0; }
+/* A context menu: compact items, the hovered or focused one lit. */
+.menu { position: absolute; z-index: 30; min-width: 168px; padding: 4px; display: flex; flex-direction: column; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow-lg, 0 8px 24px rgba(0, 0, 0, 0.08)); }
+.menu-item { display: block; width: 100%; height: 32px; padding: 0 10px; border: none; border-radius: 6px; background: transparent; color: var(--text); font-size: 13px; text-align: left; white-space: nowrap; }
+.menu-item:hover, .menu-item:focus-visible { background: var(--surface-2); outline: none; color: var(--text); }
+.menu-item.danger { color: var(--danger); }
+.menu-item.danger:hover, .menu-item.danger:focus-visible { background: var(--danger); color: #fff; }
 
 .sidebar-foot {
   margin-top: auto;
@@ -327,6 +347,14 @@ button.primary { background: var(--accent); color: var(--accent-foreground); bor
 button.primary:hover { filter: brightness(1.08); }
 button.quiet { background: transparent; border-color: transparent; color: var(--muted); }
 button.quiet:hover { background: var(--surface-2); color: var(--text); }
+button.danger { background: var(--danger); color: #fff; border-color: transparent; font-weight: 500; }
+button.danger:hover { filter: brightness(1.08); }
+/* A question before something that cannot be undone. */
+.confirm { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.35); padding: var(--space-4); }
+.confirm-card { width: 100%; max-width: 400px; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg, 0 8px 24px rgba(0, 0, 0, 0.08)); padding: var(--space-5); display: flex; flex-direction: column; gap: var(--space-3); }
+.confirm-card h2 { margin: 0; font-size: 17px; }
+.confirm-card p.sub { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.confirm-row { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-2); }
 button.destructive { color: var(--error); }
 button.destructive:hover { background: var(--error-soft); }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -703,6 +731,7 @@ table.data th {
   border-bottom: 1px solid var(--border); white-space: nowrap;
 }
 table.data td { padding: 0 var(--space-3); height: 44px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+table.data td.empty-row { color: var(--muted); font-size: 13px; }
 table.data td.wrap { white-space: normal; padding-top: var(--space-2); padding-bottom: var(--space-2); line-height: 1.45; }
 table.data tbody tr:hover { background: var(--surface-1); }
 table.data td.mono, table.data th.mono { font-family: var(--mono); font-size: 12.5px; }

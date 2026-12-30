@@ -85,6 +85,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/conversations/archive"
+    },
+    {
+      "method": "POST",
       "path": "/api/conversations/rewind"
     },
     {
@@ -209,6 +213,14 @@
     },
     {
       "method": "POST",
+      "path": "/api/account/sessions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/account/sessions/close"
+    },
+    {
+      "method": "POST",
       "path": "/api/accounts"
     }
   ],
@@ -293,6 +305,32 @@
           },
           {
             "name": "newPassword",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "accountSessions",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "accountSessionsClose",
+        "parameters": [
+          {
+            "name": "id",
             "type": {
               "kind": "scalar",
               "name": "String"
@@ -958,6 +996,30 @@
         "errors": [],
         "name": "conversations",
         "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "conversationsArchive",
+        "parameters": [
+          {
+            "name": "conversation",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "archived",
+            "type": {
+              "kind": "scalar",
+              "name": "Bool"
+            }
+          }
+        ],
         "result": {
           "kind": "scalar",
           "name": "Value"

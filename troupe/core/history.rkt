@@ -13,8 +13,11 @@
          history-conversations
          history-entries
          history-summary
+         conversation-id?
          history-rename!
          history-title
+         history-archived?
+         history-archive!
          history-delete!
          history-rewind!
          history-fork!)
@@ -135,6 +138,7 @@
   (build-path (current-history-dir) conversation "title.txt"))
 
 (define (history-rename! conversation title)
+  (check-conversation-id! 'history-rename! conversation)
   (define file (history-title-file conversation))
   (define t (string-trim title))
   (if (string=? t "")
@@ -146,17 +150,43 @@
   (define file (history-title-file conversation))
   (and (file-exists? file) (string-trim (file->string file))))
 
-;; Removes a conversation from the list without destroying anything: the
-;; directory moves under trash/ with a time suffix, so two deletions of
-;; the same id never collide. Answers #f when there was nothing to move.
+;; A conversation id is one path segment made of letters, digits, "-" and
+;; "_": every operation below joins it to the history directory, so
+;; anything with a separator or ".." in it is refused before it reaches
+;; the filesystem.
+(define (conversation-id? v)
+  (and (string? v) (positive? (string-length v)) (string-length v) <= 200
+       (regexp-match? #rx"^[A-Za-z0-9_-]+$" v)))
+
+(define (check-conversation-id! who v)
+  (unless (conversation-id? v)
+    (raise-argument-error who "conversation id" v)))
+
+;; Archive keeps a conversation and takes it out of the lists until it
+;; is restored: a marker file beside the history, nothing moved. The
+;; record stays, so the owner finds it again under "Archived".
+(define (history-archive-file conversation)
+  (build-path (current-history-dir) conversation "archived"))
+
+(define (history-archived? conversation)
+  (file-exists? (history-archive-file conversation)))
+
+(define (history-archive! conversation [archived #t])
+  (check-conversation-id! 'history-archive! conversation)
+  (define file (history-archive-file conversation))
+  (if archived
+      (unless (file-exists? file) (with-output-to-file file (lambda () (void))))
+      (when (file-exists? file) (delete-file file)))
+  archived)
+
+;; Removes a conversation for good: the directory with its history, title
+;; and the engine's working files. There is no undo; the page asks first.
+;; Answers #f when there was nothing to remove.
 (define (history-delete! conversation)
+  (check-conversation-id! 'history-delete! conversation)
   (define from (build-path (current-history-dir) conversation))
   (and (directory-exists? from)
-       (let ([to (build-path (current-history-dir) "trash"
-                             (format "~a-~a" conversation (current-inexact-milliseconds)))])
-         (make-directory* (path-only to))
-         (rename-file-or-directory from to #t)
-         #t)))
+       (begin (delete-directory/files from) #t)))
 
 ;; What the sidebar shows for a conversation: its id, a title cut from
 ;; the first thing the owner wrote, the engine that answered, the agent
@@ -175,6 +205,7 @@
         'title short
         'engine (if first-user (hash-ref first-user 'engine "") "")
         'agent (and first-user (hash-ref first-user 'agent #f))
+        'archived (history-archived? conversation)
         'state (cond [(null? events) "idle"]
                      [(equal? (hash-ref (last events) 'type #f) "question") "needs"]
                      [(equal? (hash-ref (last events) 'type #f) "error") "failed"]

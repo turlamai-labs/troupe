@@ -302,7 +302,9 @@ function renderRecent() {
   });
   var list = $('sideConvs'); list.textContent = '';
   var openId = current.view === 'chat' ? current.chat : null;
-  convs.forEach(function (c) {
+  // Archived conversations are listed under "Archived" below, with the
+  // agents' archived ones.
+  convs.filter(function (c) { return !c.archived; }).forEach(function (c) {
     var a = agentById(c.agent), draft = /^new-/.test(c.id);
     var b = h('button', 'conv'); b.setAttribute('role', 'listitem');
     b.setAttribute('aria-current', c.id === openId ? 'true' : 'false');
@@ -314,8 +316,38 @@ function renderRecent() {
     var note = c.state === 'needs' ? L('等你回答', 'Waiting for you') : convState[c.id] === 'working' ? L('工作中', 'Working') : c.state === 'failed' ? L('上一轮失败', 'Last turn failed') : '';
     if (note) { var n = h('span', 'note' + (c.state === 'needs' ? ' needs' : ''), note); b.appendChild(n); }
     b.appendChild(h('span', 'time', c.at ? dayLabel(new Date(c.at * 1000)) : ''));
+    // The row's "more" shows on hover; a right-click opens the same menu.
+    var more = h('span', 'more'); more.title = L('重命名、归档或删除', 'Rename, archive or delete'); more.appendChild(icon('more'));
+    more.addEventListener('click', function (e) { e.stopPropagation(); openChatMenu(c, more); });
+    b.appendChild(more);
     b.addEventListener('click', function () { show('chat', { chat: c.id }); });
+    b.addEventListener('contextmenu', function (e) { e.preventDefault(); openChatMenu(c, b); });
     list.appendChild(b);
+  });
+  renderArchivedConvs();
+}
+// Archived conversations under the recent list: restore puts one back
+// in the list; delete asks first and is for good.
+function renderArchivedConvs() {
+  var box = $('archivedConvs'); box.textContent = '';
+  var archived = convs.filter(function (c) { return c.archived; });
+  box.hidden = !archived.length;
+  if (!archived.length) return;
+  box.appendChild(h('div', 'section-label', L('已归档的对话', 'Archived conversations')));
+  archived.forEach(function (c) {
+    var row = h('div', 'archived-row');
+    var a = agentById(c.agent);
+    row.appendChild(h('span', 'avatar', a ? a.initial : '?'));
+    var t = h('span', 't'); t.appendChild(h('span', 'name', S(c.title || '空白对话')));
+    t.appendChild(h('span', 'l2', c.at ? L('归档于 ', 'Archived ') + dayLabel(new Date(c.at * 1000)) : ''));
+    row.appendChild(t);
+    var restore = h('button', 'quiet sm', L('恢复', 'Restore'));
+    restore.addEventListener('click', function () { archiveConversation(c, false); });
+    row.appendChild(restore);
+    var del = h('button', 'quiet sm', L('删除', 'Delete')); del.style.color = 'var(--danger)';
+    del.addEventListener('click', function () { deleteConversation(c); });
+    row.appendChild(del);
+    box.appendChild(row);
   });
 }
 // The time for today, "yesterday" for the day before, the date before that.
@@ -334,24 +366,96 @@ function openAgent(id) {
 // Conversation menu (inside the shell): rename and delete, both stored by
 // the Core. Rename edits the title in place; delete moves the directory to
 // trash on the Core side and drops it from the list.
+// Conversation menu: rename, archive, delete. It opens from the chat
+// header's "more" button, from the "more" that appears on a sidebar
+// row, and from a right-click on that row. Keyboard: Escape closes,
+// items are buttons in order.
 var chatMenu = null;
 function closeChatMenu() { if (chatMenu) { chatMenu.remove(); chatMenu = null; } }
-function openChatMenu() {
+function openChatMenu(conv, anchor) {
   closeChatMenu();
-  var c = convById(current.chat);
-  chatMenu = h('div', 'card'); chatMenu.id = 'chatMenu';
-  chatMenu.style.cssText = 'position:absolute;right:24px;top:56px;z-index:30;padding:6px;min-width:160px;display:flex;flex-direction:column';
-  function item(label, fn) { var b = h('button', 'row-item', label); b.style.padding = '8px 10px'; b.addEventListener('click', fn); chatMenu.appendChild(b); }
-  item(L('重命名', 'Rename'), function () { closeChatMenu(); renameChat(c); });
-  item(L('删除对话', 'Delete conversation'), function () {
-    closeChatMenu();
-    fetch('/api/conversations/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversation: c.id }) })
-      .then(function (r) { return r.json(); })
-      .then(function () { convs = convs.filter(function (x) { return x.id !== c.id; }); delete threads[c.id]; newChat(c.agent); setStatus(L('已删除对话', 'Conversation deleted')); })
-      .catch(function (e) { setStatus(L('删除失败：' + e.message, 'Could not delete: ' + e.message)); });
+  var c = conv;
+  chatMenu = h('div', 'menu'); chatMenu.id = 'chatMenu'; chatMenu.setAttribute('role', 'menu');
+  chatMenu.style.cssText = 'right:24px;top:56px';
+  if (anchor) {
+    var r = anchor.getBoundingClientRect();
+    chatMenu.style.right = 'auto';
+    chatMenu.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 184)) + 'px';
+    chatMenu.style.top = Math.min(r.bottom + 4, window.innerHeight - 150) + 'px';
+  }
+  function item(label, fn, danger) {
+    var b = h('button', 'menu-item' + (danger ? ' danger' : ''), label); b.setAttribute('role', 'menuitem'); b.tabIndex = -1;
+    b.addEventListener('click', fn); chatMenu.appendChild(b);
+  }
+  item(L('重命名', 'Rename'), function () { closeChatMenu(); show('chat', { chat: c.id }); renameChat(c); });
+  if (c.archived) {
+    item(L('恢复到对话列表', 'Restore to conversations'), function () { closeChatMenu(); archiveConversation(c, false); });
+  } else {
+    item(L('归档', 'Archive'), function () { closeChatMenu(); archiveConversation(c, true); });
+  }
+  item(L('删除对话…', 'Delete conversation…'), function () { closeChatMenu(); deleteConversation(c); }, true);
+  // Arrow keys move between the items, Escape closes, as in a native menu.
+  chatMenu.addEventListener('keydown', function (e) {
+    var items = Array.prototype.slice.call(chatMenu.querySelectorAll('[role=menuitem]'));
+    var i = items.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus(); }
+    else if (e.key === 'Home') { e.preventDefault(); items[0].focus(); }
+    else if (e.key === 'End') { e.preventDefault(); items[items.length - 1].focus(); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeChatMenu(); var back = anchor && anchor.closest ? anchor.closest('button') : null; if (back) back.focus(); }
   });
   document.body.appendChild(chatMenu);
+  var first = chatMenu.querySelector('button'); if (first) first.focus();
   setTimeout(function () { document.addEventListener('click', closeChatMenu, { once: true }); }, 0);
+}
+// Deleting is for good: the owner is asked first, with the way out
+// named (archive instead).
+function deleteConversation(c) {
+  confirmDialog({
+      title: L('删除这篇对话？', 'Delete this conversation?'),
+      body: L('「' + S(c.title || '空白对话') + '」的记录和产出文件会被删除，无法恢复。只是想收起来的话，用「归档」。', 'The record and files of "' + S(c.title || 'Empty conversation') + '" will be deleted for good. To just put it away, use "Archive".'),
+      ok: L('删除', 'Delete'), danger: true
+    }).then(function (yes) {
+      if (!yes) return;
+      fetch('/api/conversations/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversation: c.id }) })
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          if (j.ok === false) throw new Error(j.error || 'failed');
+          convs = convs.filter(function (x) { return x.id !== c.id; }); delete threads[c.id];
+          if (current.view === 'chat' && current.chat === c.id) newChat(c.agent); else renderRecent();
+          setStatus(L('已删除对话', 'Conversation deleted'));
+        })
+        .catch(function (e) { setStatus(L('删除失败：' + e.message, 'Could not delete: ' + e.message)); });
+    });
+}
+function archiveConversation(c, archived) {
+  fetch('/api/conversations/archive', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversation: c.id, archived: archived }) })
+    .then(function (r) { return r.json(); })
+    .then(function (j) {
+      c.archived = !!j.archived;
+      if (archived && current.view === 'chat' && current.chat === c.id) newChat(c.agent); else renderRecent();
+      setStatus(archived ? L('已归档「' + S(c.title || '空白对话') + '」，在侧栏「已归档的对话」里可以恢复', 'Archived "' + S(c.title || 'Empty conversation') + '"; restore it under "Archived" in the sidebar') : L('已恢复「' + S(c.title || '空白对话') + '」', 'Restored "' + S(c.title || 'Empty conversation') + '"'));
+    })
+    .catch(function (e) { setStatus(L('归档失败：' + e.message, 'Could not archive: ' + e.message)); });
+}
+// A question the page asks before something that cannot be undone:
+// a dialog with one destructive button. Answers a promise.
+function confirmDialog(opts) {
+  return new Promise(function (resolve) {
+    var o = h('div', 'confirm'); o.id = 'confirm';
+    var card = h('div', 'confirm-card'); card.setAttribute('role', 'dialog'); card.setAttribute('aria-modal', 'true'); card.setAttribute('aria-labelledby', 'confirmTitle');
+    card.appendChild(h('h2', null, opts.title)).id = 'confirmTitle';
+    if (opts.body) card.appendChild(h('p', 'sub', opts.body));
+    var row = h('div', 'confirm-row');
+    var cancel = h('button', 'quiet', L('取消', 'Cancel')); var ok = h('button', opts.danger ? 'danger' : 'primary', opts.ok || L('确定', 'OK'));
+    function done(v) { o.remove(); document.removeEventListener('keydown', key, true); resolve(v); }
+    function key(e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); } }
+    cancel.addEventListener('click', function () { done(false); });
+    ok.addEventListener('click', function () { done(true); });
+    row.appendChild(cancel); row.appendChild(ok); card.appendChild(row); o.appendChild(card);
+    document.addEventListener('keydown', key, true);
+    document.body.appendChild(o);
+    cancel.focus();
+  });
 }
 function renameChat(c) {
   var holder = $('chatName'), input = document.createElement('input');
@@ -370,7 +474,8 @@ function renameChat(c) {
   input.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); done(true); } else if (e.key === 'Escape') { e.preventDefault(); done(false); } });
   input.addEventListener('blur', function () { done(false); });
 }
-$('chatMore').addEventListener('click', function (e) { e.stopPropagation(); if (chatMenu) closeChatMenu(); else openChatMenu(); });
+$('chatMore').addEventListener('click', function (e) { e.stopPropagation(); if (chatMenu) closeChatMenu(); else openChatMenu(convById(current.chat) || convs[0], null); });
+document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && chatMenu) closeChatMenu(); });
 function stateLabel(s) {
   return { working: L('工作中', 'Working'), needs: L('等你回答', 'Waiting for you'), failed: L('上一轮失败', 'Last turn failed'), idle: L('空闲', 'Idle') }[s];
 }
@@ -685,9 +790,14 @@ function loadHistory(id) {
   });
 }
 function newChat(agentId) {
+  var agent = typeof agentId === 'string' ? agentId : (liveAgents && liveAgents.length ? liveAgents[0].id : 'assistant');
+  // An empty draft for the same agent is the new conversation; opening
+  // "new" again does not pile up blank rows.
+  var open = convs.filter(function (c) { return /^new-/.test(c.id) && c.agent === agent && !(threads[c.id] && threads[c.id].length); })[0];
+  if (open) { show('chat', { chat: open.id }); return; }
   var id = 'new-' + Date.now();
   // A draft has no title until its first message names it.
-  convs.unshift({ id: id, agent: typeof agentId === 'string' ? agentId : (liveAgents && liveAgents.length ? liveAgents[0].id : 'assistant'), title: '', at: Date.now() / 1000, state: 'idle' });
+  convs.unshift({ id: id, agent: agent, title: '', at: Date.now() / 1000, state: 'idle' });
   threads[id] = [];
   show('chat', { chat: id });
 }
@@ -987,7 +1097,7 @@ function renderArchived() {
     });
     row.appendChild(restore);
     if (!hasConvs && m.id !== 'assistant') {
-      var del = h('button', 'quiet sm', L('删除', 'Delete')); del.style.color = 'var(--danger, #b42318)';
+      var del = h('button', 'quiet sm', L('删除', 'Delete')); del.style.color = 'var(--danger)';
       del.addEventListener('click', function () { agentAction('/api/agents/delete', { id: m.id }, L('已删除 ' + S(m.name), 'Deleted ' + S(m.name)), false); });
       row.appendChild(del);
     }
@@ -1071,14 +1181,14 @@ $('addAgent').addEventListener('click', function () { $('addMember').click(); })
 if (live) {
   // Archive keeps the conversations; delete, offered only for an agent
   // without any, removes it with its memory and skills.
-  var rm = h('button', 'quiet sm', L('归档智能体', 'Archive')); rm.style.color = 'var(--danger, #b42318)';
+  var rm = h('button', 'quiet sm', L('归档智能体', 'Archive')); rm.style.color = 'var(--danger)';
   rm.addEventListener('click', function () {
     var a = agentById(selectedAgent);
     if ((liveAgents || []).length < 2) { setStatus(L('至少保留一个智能体', 'Keep at least one agent')); return; }
     agentAction('/api/agents/archive', { id: a.id }, L('已归档 ' + S(a.name) + '，对话记录保留', 'Archived ' + S(a.name) + '; its conversations stay'), false);
     selectedAgent = 'assistant';
   });
-  var del = h('button', 'quiet sm', L('删除智能体', 'Delete')); del.style.color = 'var(--danger, #b42318)';
+  var del = h('button', 'quiet sm', L('删除智能体', 'Delete')); del.style.color = 'var(--danger)';
   del.addEventListener('click', function () {
     var a = agentById(selectedAgent);
     if ((liveAgents || []).length < 2) { setStatus(L('至少保留一个智能体', 'Keep at least one agent')); return; }
@@ -1114,6 +1224,7 @@ function renderSchedules() {
     tr.appendChild(tdB(L('状态', 'State'), pill(t.state === 'working' ? 'working' : 'idle', t.state === 'working' ? L('进行中 · ', 'Running · ') + S(t.note) : L('已完成', 'Done'))));
     bb.appendChild(tr);
   });
+  if (!bgTasks.length) { var tr1 = document.createElement('tr'); var td1 = h('td', 'empty-row', L('没有后台任务。', 'No background tasks.')); td1.colSpan = 4; tr1.appendChild(td1); bb.appendChild(tr1); }
 }
 $('addSchedule').addEventListener('click', function () {
   if (live) { scheduleFormOpen = !scheduleFormOpen; if (liveArtifacts === null) loadApps(renderSchedules); else renderSchedules(); if (scheduleFormOpen) $('schPrompt').focus(); return; }
@@ -1155,9 +1266,9 @@ function renderLiveSchedules(sb) {
     tr.appendChild(tdl('', rm));
     sb.appendChild(tr);
   });
-  if (!(liveSchedules || []).length) { var tr0 = document.createElement('tr'); tr0.appendChild(h('td', null, L('还没有日程。', 'No schedules yet.'))); sb.appendChild(tr0); }
-  var formRow = document.createElement('tr'); var td = document.createElement('td'); td.colSpan = 5; formRow.appendChild(td); sb.appendChild(formRow);
+  if (!(liveSchedules || []).length) { var tr0 = document.createElement('tr'); var td0 = h('td', 'empty-row', L('还没有日程。', 'No schedules yet.')); td0.colSpan = 5; tr0.appendChild(td0); sb.appendChild(tr0); }
   if (!scheduleFormOpen) return;
+  var formRow = document.createElement('tr'); var td = document.createElement('td'); td.colSpan = 5; formRow.appendChild(td); sb.appendChild(formRow);
   var form = h('div', 'card'); form.style.cssText = 'padding:12px;display:flex;flex-direction:column;gap:8px';
   function labelled(text, node) { var w = h('label', null, text); w.style.cssText = 'display:flex;flex-direction:column;gap:4px;font-size:12.5px'; w.appendChild(node); return w; }
   var sel = document.createElement('select'); sel.id = 'schMember'; sel.style.width = '100%';
