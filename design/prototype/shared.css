@@ -893,21 +893,28 @@ td.files { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
 .skel { height: 12px; border-radius: 6px; background: var(--surface-3); animation: pulse 1.6s ease-in-out infinite; }
 .app-fail { margin: var(--space-6); }
 
-/* Status line (极客: what just happened, in place). */
-.status {
-  font-family: var(--mono);
-  font-size: 12px;
-  color: var(--muted);
-  padding: var(--space-1) var(--space-4);
-  border-top: 1px solid var(--border);
-  background: var(--bg-alt);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  flex: none;
-  height: 28px;
-  line-height: 20px;
+/* Feedback: a toast at the bottom centre. Done: four seconds, gone on
+   its own. With an action: six seconds. An error: stays until the owner
+   dismisses it, and says what to do next. */
+.toast-host {
+  position: fixed; left: 0; right: 0; bottom: var(--space-6);
+  display: flex; justify-content: center; align-items: flex-end;
+  pointer-events: none; z-index: 95; padding: 0 var(--space-4);
 }
+.toast {
+  pointer-events: auto;
+  display: flex; align-items: center; gap: var(--space-2);
+  max-width: 32rem;
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface-1); color: var(--text);
+  border: 1px solid var(--border); border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  font-size: 13px; line-height: 1.5;
+}
+.toast .msg { flex: 1; min-width: 0; user-select: text; -webkit-user-select: text; }
+.toast button { height: 28px; padding: 0 var(--space-2); font-size: 13px; }
+.toast.error { border-color: var(--error); }
+.toast.error .msg { color: var(--error); }
 
 /* ---- motion ------------------------------------------------------------ */
 @media (prefers-reduced-motion: reduce) {

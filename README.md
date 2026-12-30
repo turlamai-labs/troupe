@@ -264,7 +264,8 @@ and mcp-stdio. No Node, no browser runtime beyond the system webview.
 - [docs/PRODUCT.md](docs/PRODUCT.md): who it is for, what it ships as, and
   the trust boundary (Chinese)
 - [design/DESIGN.md](design/DESIGN.md): the review parameters of the
-  interface prototype (theme, language, screens, states, phone width)
+  interface prototype (theme, language, screens, states, phone width), the
+  spacing system and the feedback rules (toast, inline hint, confirm)
 - [CHANGELOG.md](CHANGELOG.md): what changed
 
 ## Install a release
