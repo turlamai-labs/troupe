@@ -167,8 +167,11 @@
 ;; Each account reads its own file the first time it asks, so a server
 ;; restart keeps every account's agents instead of the fresh-install set.
 (define rosters (make-hash))
+;; Cache keyed by account and workspace: an account's roster in one
+;; workspace never shows through into another.
+(define (roster-key) (cons (id:current-account) (id:current-workspace-id)))
 (define (roster-box)
-  (define key (id:current-account))
+  (define key (roster-key))
   (or (hash-ref rosters key #f)
       (let ([b (box (or (load-agents) (default-agents)))])
         (hash-set! rosters key b)

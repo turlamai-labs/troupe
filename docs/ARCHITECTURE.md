@@ -33,8 +33,10 @@
 
 一台安装有多个账号：认领它的主人（管理员）和主人邀请的成员。数据目录按账号分开，浏览器的每个请求都落到登录的那个账号里；桌面壳和本机命令行不用登录，永远是主人。
 
-- 目录：安装根目录 `troupe-root`（默认是平台配置目录下的 `Troupe/`）。根目录只放三样共享的东西：账号注册表 `accounts.json`（id、名字、角色 admin / member、密码的 scrypt 哈希）、会话表 `sessions.json`（令牌的 SHA-256，30 天过期）、引擎与环境（`engines.json`、`environment.json`，因为它们属于这台机器）。其余全部在 `accounts/<账号 id>/` 下：名册、成员、对话工作目录、技能目录、应用、日程、设置、连接、审计和交付。Core 里十几个「当前文件」参数由 `with-account` 一次性切到账号目录（`troupe/core/accounts.rkt`），操作表本身不知道账号存在，所以隔离是在参数层做的，不用逐个改用例。
-- 迁移：启动时 `migrate-legacy-layout!` 把根目录里旧版的散文件搬进 `accounts/default/`；目标已经存在就不搬，账号目录里已有的文件永远优先。
+- 目录：安装根目录 `troupe-root`（默认是平台配置目录下的 `Troupe/`）。根目录放共享的东西：账号注册表 `accounts.json`（id、名字、角色 admin / member、密码的 scrypt 哈希）、会话表 `sessions.json`（令牌的 SHA-256，30 天过期；每条会话记当前所在工作区）、工作区表 `workspaces.json`、引擎与环境（`engines.json`、`environment.json`，因为它们属于这台机器）。其余全部在 `accounts/<账号 id>/workspaces/<工作区 id>/` 下：名册、成员、对话工作目录、技能目录、应用、日程、设置、连接、审计和交付。Core 里十几个「当前文件」参数由 `with-workspace` 一次性切到账号 + 工作区目录（`troupe/core/accounts.rkt`，`with-account` 仍是只按账号取默认工作区的旧签名），操作表本身不知道账号和工作区存在，隔离是在参数层做的，不用逐个改用例。
+- 工作区：一个账号可以属于多个工作区；会话记录自己当前所在的工作区，该会话的每个请求都落在这个工作区里，直到切换。默认工作区 id 为 `default`，名字「默认工作区」，由管理员账号 `default` 拥有；新邀请的账号作为成员加入它。工作区记录：`{id, name, createdAt, owner, members:[{account, role: owner|admin|member}]}`。成员名册、对话、智能体、应用、日程这些本来就按账号分，再按工作区一层隔开，互不串读。
+- 迁移：启动时 `migrate-legacy-layout!`（先于任何读取）把根目录里旧版的散文件搬进 `accounts/default/`，再把每个账号目录下的旧版条目（`agents.json, work, agents, apps.json, apps, schedules.json, settings.json, connectors.json, audit.jsonl, delivery.json, members.json`）移动到 `accounts/<id>/workspaces/default/`；`workspaces/default` 已存在就跳过，账号目录里已有的文件永远优先。移动而非复制，不另备备份；搬了什么写进日志。随后补出默认工作区（归管理员账号所有）。重复启动跑第二遍是空操作。
+- 路由门禁：每条包过 `wrap-routes-for-accounts` 的路由，先按会话解析账号和当前工作区，在 `with-workspace` 下跑处理器；会话账号不是当前工作区成员时，受保护路由答 403 `{code:"not-a-member"}`。账号级路由（me、登录、登出、改密码、会话、`workspaces/*`）和健康检查、应用元信息等开放路由免门禁；`workspaces/*` 各自再判角色。
 - 第一个账号：没人认领时，设置页显示「设为管理员」；认领的账号 id 固定为 `default`，这样桌面壳里已有的数据就归主人。之后管理员在设置页邀请成员（名字 + 初始密码），成员登录后自己改密码。密码用 scrypt（libcrypto，N=16384）存哈希。
 - 开通码（托管版）：账号只属于云服务。管理员生成开通码（有效期天数、备注），访客在桌面客户端的连接页或手机浏览器凭码开通账号；码用掉即绑定账号，账号注册表带 `expires`（epoch 秒）有效期。登录时账号已到期答 403 `license-expired`；到期账号的会话在受保护路由上视为未登录，续期路由仍可达，凭新码延长有效期。码注册表 `licenses.json` 在安装根目录。支付以后接在「生成开通码」这一步，码就是支付要插入的缝。
 - 登录：`POST api/account/login` 校验后发 `Set-Cookie: troupe_session=…; HttpOnly; SameSite=Strict`，浏览器之后靠 cookie；CLI 或别的客户端可以用 `X-Troupe-Session` 头。改密码、登出、被移除都会让该账号的会话全部失效。
@@ -121,9 +123,14 @@ Doubao 还给这个 MCP 服务器一个空环境（没有 PATH、APPDATA、Syste
 
 一台服务器可以接多台桌面节点：节点用账号会话登录，把本机引擎上报给服务器，之后长轮询领任务，把回复块、工具调用、提问回流到服务器，再取回提问的回答和取消标记。服务器从不主动连节点，节点只主动出网。协议细节见 [NODE-PROTOCOL.md](NODE-PROTOCOL.md)。
 
-- 注册表与任务表：`troupe/core/node-server.rkt`。节点记录持久化到 `$TROUPE_ROOT/nodes.json`（nodeId、账号、名字、平台、引擎列表、lastSeen），会话 token 只留内存；任务只在回合期间存在，内存里一张表，每个任务一个完成通道、一个回答通道。每节点一个长轮询线程（25 秒），没有按事件起线程。
+- 注册表与任务表：`troupe/core/node-server.rkt`。节点记录持久化到 `$TROUPE_ROOT/nodes.json`（nodeId、账号、名字、平台、引擎列表、所属工作区 `workspace`、是否共享 `shared`、lastSeen），会话 token 只留内存；任务只在回合期间存在，内存里一张表，每个任务一个完成通道、一个回答通道。每节点一个长轮询线程（25 秒），没有按事件起线程。
+- 工作区可见性：`/api/nodes` 列出当前工作区里的全部节点（成员都能看）；引擎选择和认领只放行「本人节点 + 当前工作区里被所有者共享出来的节点」。共享是节点所有者主动开启的（`shared`，默认 `false`，`api/nodes/share` 只有节点本人能改）。节点改名/下线：节点本人，或该工作区的所有者/管理员。认领时对不可见的固定节点拒绝：`节点「<名字>」只供它的所有者使用`。
 - 回合怎么接进对话：`chat.rkt` 留了五个挂钩（认领、开始、等待、取消、回答）。引擎 id 形如 `node:<nodeId>:<engineId>` 时，认领挂钩认出是远端回合；其余历史、运行表、汇入回调的记账和本地回合走同一条路径，只是不开本机 ACP 会话，而是把任务入队等节点回流。节点离线或超时无回应，按协议文案把错误写进历史并抛给页面流。
 - 页面侧：`/api/engines` 把节点引擎混在本机引擎列表里（`protocol: "node"`，带 `device`、`nodeId`、`installed`）；设置页「设备」里的「引擎节点」一节列出在线状态、引擎和上次在线时间，可以把节点下线（关掉它的会话、移除记录、挂起中的任务以错误结束）。
+
+### 中枢不兼作节点
+
+中枢（`troupe-server`）只存数据、提供网页和路由，自己不跑任何引擎，也不把自己登记成一个节点。它保持小巧：内存有上限、和这台机器上的其他服务共享资源；引擎一律跑在成员的电脑上，或者单独一台 Linux 机器上作为节点接入。需要更强的算力时，扩的是节点，不是中枢。
 
 ## 智能体的记忆与技能
 
