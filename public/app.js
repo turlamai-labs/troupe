@@ -276,7 +276,7 @@ function show(view, opts) {
     if (on) manageTab = true;
     if (on) n.setAttribute('aria-current', 'page'); else n.removeAttribute('aria-current');
   });
-  var account = document.querySelector('.sidebar-foot .nav-item[data-view="settings"]');
+  var account = document.getElementById('workspaceBtn');
   if (account) { if (view === 'settings' && !manageTab) account.setAttribute('aria-current', 'page'); else account.removeAttribute('aria-current'); }
   renderRecent();
   syncLayout();
@@ -306,6 +306,7 @@ document.querySelectorAll('.nav-item[data-view]').forEach(function (b) {
 document.querySelectorAll('.nav-item[data-manage]').forEach(function (b) {
   b.addEventListener('click', function () { settingsTab = b.getAttribute('data-manage'); current.open = true; show('settings'); });
 });
+$('workspaceBtn').addEventListener('click', openWorkspaceSwitcher);
 $('backBtn').addEventListener('click', function () { current.open = false; syncLayout(); });
 // Phone back buttons on the other pages.
 [['viewAgents', 'mName'], ['viewSchedules', 'h1'], ['viewApps', 'h1'], ['viewSettings', 'h1']].forEach(function (p) {
@@ -1283,7 +1284,10 @@ function populateNodeSelect(sel) {
   if (hasLocalEngines()) { var lo = document.createElement('option'); lo.value = 'local'; lo.textContent = L('本机', 'This machine'); sel.appendChild(lo); }
   liveNodes.forEach(function (n) {
     var o = document.createElement('option'); o.value = n.nodeId;
-    o.textContent = (n.name || n.nodeId) + (n.online ? '' : '（' + L('离线', 'offline') + '）');
+    var label = n.name || n.nodeId;
+    if (n.shared && !n.mine) label += L('（共享）', ' (shared)');
+    if (!n.online) label += '（' + L('离线', 'offline') + '）';
+    o.textContent = label;
     sel.appendChild(o);
   });
 }
@@ -1892,7 +1896,15 @@ if (live) fetch('/api/engines', { method: 'POST' }).then(function (r) { return r
 // or a nodeId.
 var liveNodes = [];
 var nodeDefault = 'auto';
+// Offline prototype fixtures: own node, a member-shared node, an offline node.
+var fallbackNodes = [
+  { nodeId: 'n-local', name: '我的 Windows', platform: 'windows', online: true, mine: true, shared: false,
+    running: [ { title: '整理昨天的 PR 日报' } ] },
+  { nodeId: 'n-review', name: '评审机', platform: 'linux', online: true, mine: false, owner: '王必师', shared: true },
+  { nodeId: 'n-old-mac', name: '旧 Mac', platform: 'macos', online: false, mine: true, shared: false }
+];
 function loadNodes(after) {
+  if (!live) { liveNodes = fallbackNodes.map(function (n) { return Object.assign({}, n); }); nodeDefault = 'auto'; if (after) after(); return; }
   fetch('/api/nodes', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
     liveNodes = (j && j.ok) ? (j.nodes || []) : [];
     nodeDefault = (j && (j.default || j.default === 0)) ? j.default : 'auto';
@@ -1900,7 +1912,8 @@ function loadNodes(after) {
   }).catch(function () { liveNodes = []; if (after) after(); });
 }
 if (live) loadNodes(function () { if (current.view === 'settings' && settingsTab === 'devices') renderSettings(); });
-// Rename a node: bottom sheet with a 1–40 char input.
+// Rename a node: bottom sheet with a 1–40 char input. Only the node's own
+// member can rename it; shared nodes from other members keep their hostname.
 function renameNode(node) {
   var input = document.createElement('input');
   input.type = 'text'; input.maxLength = 40; input.value = node.name || '';
@@ -2073,7 +2086,7 @@ function renderLark(box) {
   s.appendChild(card);
 }
 function renderSettings() {
-  var TAB_TITLES = { engines: L('引擎', 'Engines'), connectors: L('连接', 'Connectors'), channels: L('渠道', 'Channels'), notify: L('通知', 'Notifications'), access: L('访问', 'Access'), devices: L('设备', 'Devices'), account: L('账户与外观', 'Account and appearance') };
+  var TAB_TITLES = { engines: L('引擎', 'Engines'), connectors: L('连接', 'Connectors'), channels: L('渠道', 'Channels'), notify: L('通知', 'Notifications'), access: L('访问', 'Access'), devices: L('设备', 'Devices'), account: L('工作区与外观', 'Workspace and appearance') };
   $('settingsTitle').textContent = TAB_TITLES[settingsTab] || '';
   // Manage tabs are chosen in the sidebar; the inner tabs only cover account-side pages.
   var manage = /^(engines|connectors|channels)$/.test(settingsTab);
@@ -2153,7 +2166,7 @@ function renderSettings() {
     // Nodes: the computers that run engines. Remote operation controls a
     // node; every signed-in device sees the same data, there is no
     // "switch device".
-    var sd = section(L('节点', 'Nodes'), L('这些设备登录的是同一份数据；节点是运行引擎的电脑，远程操作就是在控制节点。', 'These devices sign in to the same data; a node is the computer running the engines, and remote operation controls that node.'));
+    var sd = section(L('节点', 'Nodes'), L('能运行引擎的电脑', 'A computer that runs engines'));
     var nodesCard = h('div', 'card'); nodesCard.style.padding = '0 16px';
     var nodesList = h('div', 'node-list'); nodesList.style.padding = 'var(--space-2) 0';
     var nodesLoading = h('div', 'setting', L('读取中…', 'Loading…'));
@@ -2182,6 +2195,11 @@ function renderSettings() {
       top.appendChild(h('span', 'grow'));
       top.appendChild(h('span', node.online ? 'pill idle' : 'pill offline', node.online ? L('在线', 'Online') : L('离线', 'Offline')));
       card.appendChild(top);
+      // A node owned by another workspace member shows who owns it; own
+      // nodes can be shared with the rest of the workspace.
+      if (node.owner && !node.mine) {
+        card.appendChild(h('div', 'node-owner', L('所有者：', 'Owner: ') + node.owner));
+      }
       var running = node.running || [];
       if (running.length) {
         var run = h('div', 'node-run');
@@ -2190,12 +2208,28 @@ function renderSettings() {
         card.appendChild(run);
       }
       var acts = h('div', 'node-actions');
-      var rename = h('button', 'sm', L('改名', 'Rename'));
-      rename.addEventListener('click', function () { renameNode(node); });
-      var off = h('button', 'sm', L('下线', 'Sign out')); off.style.color = 'var(--danger)';
+      if (node.mine) {
+        var rename = h('button', 'sm', L('改名', 'Rename'));
+        rename.addEventListener('click', function () { renameNode(node); });
+        acts.appendChild(rename);
+      }
+      var off = h('button', 'sm', L('下线', 'Offline')); off.style.color = 'var(--danger)';
       off.addEventListener('click', function () { closeNode(node); });
-      acts.appendChild(rename); acts.appendChild(off);
+      acts.appendChild(off);
       card.appendChild(acts);
+      if (node.mine) {
+        var shareRow = h('div', 'node-share');
+        shareRow.appendChild(h('span', null, L('给工作区其他成员使用', 'Share with other workspace members')));
+        shareRow.appendChild(toggle(!!node.shared, function (v) {
+          fetch('/api/nodes/share', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nodeId: node.nodeId, shared: v }) })
+            .then(function (r) { return r.json(); }).then(function (j) {
+              if (!j.ok) { setStatus(L('分享失败：' + (j.error || ''), 'Could not share: ' + (j.error || ''))); renderSettings(); return; }
+              node.shared = v;
+            })
+            .catch(function (e) { setStatus(L('分享失败：' + errorReason(e.message), 'Could not share: ' + errorReason(e.message))); renderSettings(); });
+        }));
+        card.appendChild(shareRow);
+      }
       return card;
     }
     function fillNodes() {
@@ -2237,15 +2271,18 @@ function renderSettings() {
     sbody.appendChild(h('p', 'section-intro', L('仅用于安全：手机丢了就在这里下线。', 'Security only: sign a lost phone out here.')));
     var sessList = h('div'); sbody.appendChild(sessList);
     fold.appendChild(sbody); body.appendChild(fold);
-    fetch('/api/account/sessions', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
+    var sessionsDone = function (rows) {
       if (current.view !== 'settings' || settingsTab !== 'devices') return;
-      var rows = (j && j.ok) ? (j.sessions || []) : [];
       badge.textContent = String(rows.length);
       if (!rows.length) { sessList.appendChild(settingRow(L('没有其他设备', 'No other devices'), null, null)); return; }
       rows.sort(function (a, b) { return (b.last || 0) - (a.last || 0); });
       rows.forEach(function (row) {
         var right;
+        // A session belonging to another account carries an `account` block;
+        // only an admin may sign that one out. Members see their own sessions.
+        var otherAccount = !!row.account && (!me || me.role !== 'admin');
         if (row.current) right = h('span', 'pill idle', L('当前设备', 'This device'));
+        else if (otherAccount) right = h('span', 'pill offline', L('无权限', 'No access'));
         else {
           right = h('button', 'sm', L('下线', 'Sign out'));
           right.addEventListener('click', function () {
@@ -2257,14 +2294,25 @@ function renderSettings() {
               .catch(function (e) { setStatus(L('下线失败：' + errorReason(e.message), 'Could not sign out: ' + errorReason(e.message))); });
           });
         }
-        var name = row.device || L('未知设备', 'Unknown device');
+        var name = row.account ? (row.account.name + ' · ' + (row.device || '')) : (row.device || L('未知设备', 'Unknown device'));
         var desc = row.last ? L('最近使用 ', 'Last used ') + relWhen(row.last) : L('最近使用时间未知', 'Last use unknown');
         var rowEl = h('div', 'session-row');
         var txt = h('span', 'txt'); txt.appendChild(h('div', 'l1', name)); txt.appendChild(h('div', 'l2', desc));
         rowEl.appendChild(txt); rowEl.appendChild(right);
         sessList.appendChild(rowEl);
       });
-    }).catch(function (e) { setStatus(L('读取设备失败：' + errorReason(e.message), 'Could not read devices: ' + errorReason(e.message))); });
+    };
+    if (!live) {
+      var now = Math.floor(Date.now() / 1000);
+      sessionsDone([
+        { id: 's1', device: 'Safari on iPhone', last: now - 3600, current: true, account: { id: 'ji', name: '吉人' } },
+        { id: 's2', device: 'Edge on Windows', last: now - 86400, account: { id: 'wang', name: '王必师' } }
+      ]);
+    } else {
+      fetch('/api/account/sessions', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
+        sessionsDone((j && j.ok) ? (j.sessions || []) : []);
+      }).catch(function (e) { setStatus(L('读取设备失败：' + errorReason(e.message), 'Could not read devices: ' + errorReason(e.message))); });
+    }
   } else if (settingsTab === 'channels') {
     var s7 = section(L('渠道', 'Channels'), L('你已有的聊天工具和别的客户端，可以直接找到你的智能体。', 'The chat tools you already use, and other clients, can reach your agents.'));
     if (live) { renderLark(s7); }
@@ -2280,9 +2328,22 @@ function renderSettings() {
     s7.appendChild(c7);
     body.appendChild(s7);
   } else {
-    var s6 = section(L('账户', 'Account'));
-    var c6 = h('div', 'card'); c6.style.padding = '0 16px'; renderAccounts(c6);
+    var s6 = section(L('工作区', 'Workspace'));
+    var c6 = h('div', 'card'); c6.style.padding = '0 16px';
+    if (workspace) {
+      var nameCtl = canManageWorkspace() ? h('button', 'sm', L('改名', 'Rename')) : null;
+      if (nameCtl) nameCtl.addEventListener('click', renameWorkspace);
+      c6.appendChild(settingRow(L('工作区名称', 'Workspace name'), workspace.name, nameCtl));
+    }
+    renderWorkspaceMembers(c6);
     s6.appendChild(c6);
+    var hintCard = h('div', 'card'); hintCard.style.padding = '0 16px';
+    hintCard.appendChild(h('p', 'section-intro', L('节点用你自己的电脑，或另找一台 Linux 机器安装节点（见文档）；中枢服务器只存数据、不跑引擎。', 'Nodes run on your own computer, or another Linux machine with the node installed (see the docs); the hub server stores data only and runs no engines.')));
+    s6.appendChild(hintCard);
+    body.appendChild(s6);
+    var sAcc = section(L('账户', 'Account'));
+    var cAcc = h('div', 'card'); cAcc.style.padding = '0 16px'; renderAccounts(cAcc);
+    sAcc.appendChild(cAcc); body.appendChild(sAcc);
     var s7 = section(L('外观', 'Appearance'));
     var c7 = h('div', 'card'); c7.style.padding = '0 16px';
     var seg = h('div', 'seg'); [['system', L('跟随系统', 'System')], ['light', L('浅色', 'Light')], ['dark', L('深色', 'Dark')]].forEach(function (o) {
@@ -2297,7 +2358,7 @@ function renderSettings() {
       segL.appendChild(b);
     });
     c7.appendChild(setting(L('语言', 'Language'), null, segL));
-    s7.appendChild(c7); body.appendChild(s6); body.appendChild(s7);
+    s7.appendChild(c7); body.appendChild(s7);
   }
     // About: the version this shell runs and the signed update feed. The
     // check reports; the release page opens in the system browser. Shown
@@ -2332,10 +2393,208 @@ $('langToggle').addEventListener('click', function () { lang = lang === 'zh' ? '
 
 // ---- accounts -------------------------------------------------------------------------
 // An installation has accounts: the owner who claimed it (admin) and the
-// members the owner invites. A browser signs in with a session cookie; the
+// members added to workspaces. A browser signs in with a session cookie; the
 // desktop shell is the owner and never signs in. When a route answers
 // 401 account-required, the sign-in sheet comes up over the page.
 var me = null; // the signed-in account: { id, name, role }
+
+// ---- workspaces -----------------------------------------------------------------------
+// The account reaches one workspace at a time. The sidebar button names it
+// and opens the switcher; switching reloads the page so agents,
+// conversations, nodes and settings all come back for the new workspace.
+// Routes: POST /api/account/me ({account, workspace, workspaces}),
+// POST /api/workspaces ({ok, workspaces:[{id,name,role,memberCount,members?}]}),
+// POST /api/workspaces/switch {id}, POST /api/workspaces/create {name},
+// POST /api/workspaces/update {id,name},
+// POST /api/workspaces/members {id}, /members/add {id,name,role},
+// /members/remove {id,account}.
+var workspace = null; // current workspace detail
+var workspaces = [];  // every workspace the account can reach
+// Offline prototype fixtures; the shell replaces these from the routes.
+var fallbackMe = { id: 'ji', name: '吉人', role: 'admin' };
+var fallbackWorkspaces = [
+  { id: 'ws-main', name: '我的工作区', role: 'owner', memberCount: 3,
+    members: [
+      { account: 'ji', name: '吉人', role: 'owner' },
+      { account: 'wang', name: '王必师', role: 'admin' },
+      { account: 'li', name: '小李', role: 'member' }
+    ] },
+  { id: 'ws-private', name: '个人项目', role: 'member', memberCount: 1,
+    members: [ { account: 'ji', name: '吉人', role: 'member' } ] }
+];
+function wsRoleLabel(role) {
+  return { owner: L('所有者', 'owner'), admin: L('管理员', 'admin'), member: L('成员', 'member') }[role] || role;
+}
+// Owner/admin of the current workspace can rename it and manage members;
+// the installation admin counts as a workspace manager too.
+function canManageWorkspace() {
+  if (me && me.role === 'admin') return true;
+  return !!(workspace && (workspace.role === 'owner' || workspace.role === 'admin'));
+}
+function applyWorkspaceData(acc, list, currentId) {
+  if (acc) me = acc;
+  if (Array.isArray(list) && list.length) workspaces = list;
+  workspace = workspaces.filter(function (w) { return w.id === currentId; })[0] || workspaces[0] || null;
+  renderWorkspaceButton();
+}
+function refreshWorkspace(after) {
+  if (!live) { applyWorkspaceData(fallbackMe, fallbackWorkspaces, fallbackWorkspaces[0].id); if (after) after(); return; }
+  apiPost('/api/account/me').then(function (j) {
+    var acc = j && j.account, list = j && j.workspaces, cur = j && j.workspace;
+    return apiPost('/api/workspaces').then(function (w) {
+      if (w && w.ok !== false && Array.isArray(w.workspaces) && w.workspaces.length) list = w.workspaces;
+      applyWorkspaceData(acc, list, cur);
+    }).catch(function () { applyWorkspaceData(acc, list, cur); });
+  }).catch(function () {}).then(function () { if (after) after(); });
+}
+// Sidebar bottom button: current workspace name (fallback: account name)
+// with a chevron; tapping opens the switcher.
+function renderWorkspaceButton() {
+  var name = (workspace && workspace.name) || (me && me.name) || L('工作区', 'Workspace');
+  $('workspaceName').textContent = name;
+  $('workspaceAvatar').textContent = (name || '?').slice(0, 1);
+}
+function wsMenuItem(button, item) {
+  if (item.checked) {
+    var c = icon('check'); c.style.marginRight = '8px'; c.style.flex = 'none';
+    button.appendChild(c);
+  }
+  button.appendChild(document.createTextNode(item.label));
+}
+function openWorkspaceSwitcher() {
+  var oldSheet = $('sheet'); if (oldSheet) oldSheet.remove();
+  var items = workspaces.map(function (ws) {
+    return { label: ws.name || ws.id, checked: !!(workspace && ws.id === workspace.id),
+      fn: function () { switchWorkspace(ws.id); } };
+  });
+  if (canManageWorkspace()) items.push({ label: L('新建工作区', 'New workspace'), fn: openCreateWorkspace });
+  items.push({ label: L('工作区设置', 'Workspace settings'), fn: function () { settingsTab = 'account'; current.open = true; show('settings'); } });
+  // Phones: a bottom sheet; wide screens: a dropdown menu by the button.
+  if (window.matchMedia('(min-width: 760px)').matches) openWorkspaceMenu(items);
+  else openWorkspaceSheet(items);
+}
+function closeWorkspaceSheet() { var s = document.getElementById('sheet'); if (s) s.remove(); }
+function openWorkspaceSheet(items) {
+  var body = h('div', 'sheet-menu');
+  items.forEach(function (m) {
+    var b = h('button', 'sheet-menu-item');
+    wsMenuItem(b, m);
+    b.addEventListener('click', function () { closeWorkspaceSheet(); m.fn(); });
+    body.appendChild(b);
+  });
+  openSheet({ title: L('工作区', 'Workspace'), body: body });
+}
+function openWorkspaceMenu(items) {
+  var btn = $('workspaceBtn');
+  var menu = h('div', 'menu');
+  items.forEach(function (m) {
+    var b = h('button', 'menu-item');
+    wsMenuItem(b, m);
+    b.addEventListener('click', function () { close(); m.fn(); });
+    menu.appendChild(b);
+  });
+  document.body.appendChild(menu);
+  var r = btn.getBoundingClientRect();
+  menu.style.position = 'fixed';
+  menu.style.left = Math.max(8, Math.min(r.left, window.innerWidth - menu.offsetWidth - 8)) + 'px';
+  // The button sits in the sidebar footer: open upward so the menu stays on screen.
+  menu.style.bottom = (window.innerHeight - r.top + 8) + 'px';
+  function close() { menu.remove(); document.removeEventListener('click', onDoc, true); document.removeEventListener('keydown', onKey); }
+  function onDoc(e) { if (!menu.contains(e.target)) close(); }
+  function onKey(e) { if (e.key === 'Escape') close(); }
+  setTimeout(function () { document.addEventListener('click', onDoc, true); }, 0);
+  document.addEventListener('keydown', onKey);
+}
+function switchWorkspace(id) {
+  if (workspace && workspace.id === id) return;
+  post('workspaces/switch', { id: id }, function (j) {
+    if (j && j.ok) location.reload();
+    else setStatus(L('切换工作区失败：', 'Could not switch workspace: ') + accountError(j), 'error');
+  });
+}
+function openCreateWorkspace() {
+  var input = document.createElement('input');
+  input.type = 'text'; input.maxLength = 40;
+  input.setAttribute('aria-label', L('工作区名字', 'Workspace name'));
+  openSheet({ title: L('新建工作区', 'New workspace'), body: input, actions: [
+    { label: L('取消', 'Cancel'), fn: function () {} },
+    { label: L('创建', 'Create'), primary: true, fn: function () { createWorkspace(input.value.trim()); } }
+  ]});
+}
+function createWorkspace(name) {
+  if (!name) { setStatus(L('名字不能空', 'Name cannot be empty')); return; }
+  post('workspaces/create', { name: name }, function (j) {
+    if (j && j.ok) location.reload();
+    else setStatus(L('创建失败：', 'Could not create: ') + accountError(j), 'error');
+  });
+}
+function renameWorkspace() {
+  if (!workspace) return;
+  var input = document.createElement('input');
+  input.type = 'text'; input.maxLength = 40; input.value = workspace.name || '';
+  input.setAttribute('aria-label', L('工作区名字', 'Workspace name'));
+  openSheet({ title: L('重命名工作区', 'Rename workspace'), body: input, actions: [
+    { label: L('取消', 'Cancel'), fn: function () {} },
+    { label: L('保存', 'Save'), primary: true, fn: function () { saveWorkspaceName(input.value.trim()); } }
+  ]});
+}
+function saveWorkspaceName(name) {
+  if (!name) { setStatus(L('名字不能空', 'Name cannot be empty')); return; }
+  post('workspaces/update', { id: workspace.id, name: name }, function (j) {
+    if (j && j.ok) { workspace.name = name; renderWorkspaceButton(); renderSettings(); setStatus(L('工作区已改名', 'Workspace renamed')); }
+    else setStatus(L('改名失败：', 'Could not rename: ') + accountError(j), 'error');
+  });
+}
+function renderWorkspaceMembers(card) {
+  if (!workspace) return;
+  var members = workspace.members || [];
+  if (!canManageWorkspace()) {
+    var count = workspace ? (workspace.memberCount || members.length) : members.length;
+    card.appendChild(settingRow(L('成员', 'Members'), L('成员 ' + count + ' 人', count + (count === 1 ? ' member' : ' members')), null));
+    return;
+  }
+  members.forEach(function (m) {
+    var ctl = h('span'); ctl.style.cssText = 'display:inline-flex;gap:8px;align-items:center';
+    ctl.appendChild(h('span', 'role', wsRoleLabel(m.role)));
+    var isSelf = me && m.account === me.id;
+    if (!isSelf && m.role !== 'owner') {
+      var rm = h('button', 'sm', L('移除', 'Remove')); rm.style.color = 'var(--danger)';
+      rm.addEventListener('click', function () { removeMember(m); });
+      ctl.appendChild(rm);
+    }
+    card.appendChild(settingRow(m.name, m.account, ctl));
+  });
+  var fName = textField(L('账户名', 'Account name'), 'wsMemberName');
+  var fRole = document.createElement('select');
+  fRole.style.minWidth = '120px';
+  [['member', L('成员', 'member')], ['admin', L('管理员', 'admin')]].forEach(function (o) {
+    var op = document.createElement('option'); op.value = o[0]; op.textContent = o[1]; fRole.appendChild(op);
+  });
+  card.appendChild(formRow([fName, fRole], L('添加成员', 'Add member'),
+    L('按已有账户的名字添加；成员只能看到这个工作区的内容。', 'Add an existing account by name; members see only this workspace.'),
+    function (done, btn) {
+      var name = fName.querySelector('input').value.trim();
+      if (!name) { done(L('先填账户名', 'Fill in the account name first')); return; }
+      btn.disabled = true;
+      post('workspaces/members/add', { id: workspace.id, name: name, role: fRole.value }, function (j) {
+        btn.disabled = false;
+        if (!j.ok) { done(accountError(j)); return; }
+        setStatus(L('已添加 ' + name, 'Added ' + name));
+        refreshWorkspace(renderSettings);
+      });
+    }));
+}
+function removeMember(m) {
+  confirmDialog({ title: L('移除 ' + m.name + '？', 'Remove ' + m.name + '?'),
+    body: L('他将不能再访问这个工作区。', 'They lose access to this workspace.'),
+    ok: L('移除', 'Remove'), danger: true }).then(function (yes) {
+    if (!yes) return;
+    post('workspaces/members/remove', { id: workspace.id, account: m.account }, function (j) {
+      if (!j.ok) setStatus(accountError(j));
+      else { setStatus(L('已移除 ' + m.name, 'Removed ' + m.name)); refreshWorkspace(renderSettings); }
+    });
+  });
+}
 var rawFetch = window.fetch.bind(window);
 var localShell = false; // true once the backend says this page runs in the desktop window
 var localShellKnown = rawFetch('api/app/meta', { method: 'POST' }).then(function (r) { return r.json(); })
@@ -2459,11 +2718,9 @@ function renderLicenseCodes(card) {
   }).catch(function (e) { setStatus(L('读取开通码失败：' + errorReason(e.message), 'Could not read codes: ' + errorReason(e.message))); });
 }
 function renderAccounts(card) {
-  var loading = h('div', 'setting', L('读取中…', 'Loading…')); card.appendChild(loading);
-  apiPost('/api/account/me').then(function (j) {
-    loading.remove();
-    if (!j.ok) { requireLogin(j.expired ? 'renew' : 'login'); return; }
-    me = j.account; var claimed = !!j.claimed;
+  var fill = function (acc, claimed) {
+    me = acc || me;
+    if (me) renderWorkspaceButton();
     var who = h('span'); who.style.cssText = 'display:inline-flex;align-items:center;gap:8px';
     who.appendChild(h('span', 'pill idle', me.role === 'admin' ? L('管理员', 'admin') : L('成员', 'member')));
     who.appendChild(h('span', 'mono', me.id));
@@ -2502,37 +2759,14 @@ function renderAccounts(card) {
       card.appendChild(settingRow(L('这台设备', 'This device'), L('退出后要重新登录。', 'You sign in again to come back.'), out));
     }
     if (me.role !== 'admin') return;
-    renderLicenseCodes(card);
-    apiPost('/api/accounts').then(function (j) {
-      if (!j.ok) return;
-      j.accounts.filter(function (a) { return a.id !== me.id; }).forEach(function (a) {
-        var ctl = h('span'); ctl.style.cssText = 'display:inline-flex;gap:8px';
-        var reset = h('button', 'sm', L('重置密码', 'Reset password'));
-        reset.addEventListener('click', function () {
-          var p = window.prompt(L('给 ' + a.name + ' 设一个新密码（至少 8 个字符）', 'A new password for ' + a.name + ' (8 characters at least)'));
-          if (!p) return;
-          post('accounts/password', { id: a.id, password: p }, function (r) { setStatus(r.ok ? L('密码已重置，' + a.name + ' 需要重新登录', 'Password reset; ' + a.name + ' signs in again') : accountError(r)); });
-        });
-        var del = h('button', 'sm', L('移除', 'Remove'));
-        del.addEventListener('click', function () {
-          if (!window.confirm(L('移除 ' + a.name + '？', 'Remove ' + a.name + '?'))) return;
-          post('accounts/remove', { id: a.id }, function (r) { if (!r.ok) setStatus(accountError(r)); renderSettings(); });
-        });
-        ctl.appendChild(reset); ctl.appendChild(del);
-        card.appendChild(settingRow(a.name, L('成员', 'member'), ctl));
-      });
-      var n = textField(L('名字', 'Name'), 'inviteName');
-      var pw = passwordField(L('初始密码', 'First password'), 'invitePw');
-      card.appendChild(formRow([n, pw], L('邀请', 'Invite'), L('新成员用名字和初始密码登录，之后可以自己改密码。', 'A new member signs in with the name and first password, then changes it.'), function (done, btn) {
-        if (pw.querySelector('input').value.length < 8) { done(L('密码至少 8 个字符', 'The password needs 8 characters at least')); return; }
-        btn.disabled = true;
-        post('accounts/create', { name: n.querySelector('input').value, password: pw.querySelector('input').value }, function (j) {
-          btn.disabled = false;
-          if (!j.ok) { done(accountError(j)); return; }
-          setStatus(L('已邀请 ' + j.account.name, 'Invited ' + j.account.name)); renderSettings();
-        });
-      }));
-    });
+    if (live) renderLicenseCodes(card);
+  };
+  if (!live) { fill(fallbackMe, true); return; }
+  var loading = h('div', 'setting', L('读取中…', 'Loading…')); card.appendChild(loading);
+  apiPost('/api/account/me').then(function (j) {
+    loading.remove();
+    if (!j.ok) { requireLogin(j.expired ? 'renew' : 'login'); return; }
+    fill(j.account, !!j.claimed);
   }).catch(function (e) { loading.remove(); setStatus(L('账户信息读不到：', 'Could not read the account: ') + (e && errorReason(e.message) ? errorReason(e.message) : e)); });
 }
 // The sign-in sheet: shown over the page until the session is back.
@@ -2647,6 +2881,9 @@ document.addEventListener('contextmenu', function (e) {
   // The roster comes from the Core before anything is edited: the
   // fixture agents never stand in for the owner's own.
   if (live) refreshAgents(function () { if (current.view === 'chat') renderThread(); });
+  // Workspace list and current workspace for the sidebar switcher and the
+  // workspace settings tab; fixtures stand in when the Core is offline.
+  refreshWorkspace(function () { if (current.view === 'settings') renderSettings(); });
   // An expired session still reaches /api/account/me: say so and offer a
   // renewal code instead of a generic sign-in prompt.
   apiPost('/api/account/me').then(function (j) {
