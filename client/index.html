@@ -28,11 +28,10 @@
 <body>
   <form class="card" id="form">
     <h1>连接服务器</h1>
-    <p class="lead">登录后，这台电脑的引擎会提供给服务器使用；对话和数据都留在服务器上。</p>
+    <p class="lead">登录后，这台电脑的引擎会提供给服务器使用，节点以电脑名命名，之后可在节点页改名；对话和数据都留在服务器上。</p>
     <label><span>服务器地址</span><input id="server" type="url" placeholder="https://" required autocomplete="url"></label>
     <label><span>账户名</span><input id="name" type="text" required autocomplete="username"></label>
     <label><span>密码</span><input id="password" type="password" required autocomplete="current-password"></label>
-    <label><span>这台电脑在设备页显示为</span><input id="device" type="text" placeholder="工作电脑"></label>
     <div class="row"><button type="submit" class="primary" id="connect">连接</button></div>
     <div class="status" id="status"></div>
   </form>
@@ -41,7 +40,6 @@
     function say(text, error) { status.textContent = text || ''; status.className = 'status' + (error ? ' error' : ''); }
     fetch('api/client/status', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
       if (j.server) { document.getElementById('server').value = j.server; document.getElementById('name').value = j.account || ''; }
-      if (j.device) document.getElementById('device').value = j.device;
       if (j.message) say(j.message, j.error);
     }).catch(function () {});
     document.getElementById('form').addEventListener('submit', function (e) {
@@ -49,7 +47,7 @@
       var btn = document.getElementById('connect'); btn.disabled = true; say('正在连接…');
       fetch('api/client/connect', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ server: document.getElementById('server').value.trim(), name: document.getElementById('name').value.trim(),
-          password: document.getElementById('password').value, device: document.getElementById('device').value.trim() }) })
+          password: document.getElementById('password').value }) })
         .then(function (r) { return r.json(); }).then(function (j) {
           if (!j.ok) { btn.disabled = false; say(j.message || '连接失败', true); return; }
           say('已连接，正在打开…');
