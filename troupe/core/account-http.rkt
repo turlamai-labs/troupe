@@ -22,6 +22,7 @@
 
 (provide wrap-routes-for-accounts
          account-routes
+         native-request?
          request-account
          request-session-token
          current-http-request)
@@ -134,6 +135,17 @@
           (string->bytes/utf-8
            (format "~a=; Path=/; HttpOnly; SameSite=Strict~a; Max-Age=0" session-cookie-name (cookie-flags)))))
 
+;; The desktop window on the Devices page: the owner's own computer,
+;; which never signs in.
+(define local-device-id "local")
+
+(define (local-device-row)
+  (hasheq 'id local-device-id
+          'device (format "Troupe on ~a" (case (system-type 'os) [(macosx) "macOS"] [(windows) "Windows"] [else "Linux"]))
+          'last (current-seconds)
+          'current #t
+          'local #t))
+
 (define (account->value a)
   (hasheq 'id (hash-ref a 'id) 'name (hash-ref a 'name) 'role (hash-ref a 'role "member")
           'created (hash-ref a 'created 0)))
@@ -239,9 +251,12 @@
    (define req (current-http-request))
    (define token (request-session-token req))
    (define id (and token (session-account token)))
-   (if id
-       (hasheq 'ok #t 'sessions (sessions-of-account id token))
-       (error-response 401 "account required" "account-required"))]
+   (cond
+     [id (hasheq 'ok #t 'sessions (sessions-of-account id token))]
+     ;; The desktop window is the owner without a session: it is listed
+     ;; as this device and never asked to sign in.
+     [(native-request? req) (hasheq 'ok #t 'sessions (list (local-device-row)))]
+     [else (error-response 401 "account required" "account-required")])]
 
   ;; Ends one session by the id the list shows. Ending the asking
   ;; session is allowed: the page then sees account-required and asks
@@ -252,6 +267,9 @@
    (define token (request-session-token req))
    (define account (and token (session-account token)))
    (cond
+     ;; The desktop window's own row is not a session; closing it is a no-op.
+     [(and (not account) (native-request? req) (string=? id local-device-id))
+      (hasheq 'ok #t 'sessions (list (local-device-row)))]
      [(not account) (error-response 401 "account required" "account-required")]
      [(not (session-close-by-id! account id)) (error-response 404 "no such session" "not-found")]
      [else (hasheq 'ok #t 'sessions (sessions-of-account account token))])]
