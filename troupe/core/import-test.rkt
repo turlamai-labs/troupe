@@ -13,6 +13,7 @@
          rackunit
          "accounts.rkt"
          "history.rkt"
+         "import-client.rkt"
          "../../server.rkt")
 
 (define port 8796)
@@ -147,6 +148,38 @@
   (request "POST" "/api/import/local" (hasheq) session))
 (check-equal? s4 "409")
 (check-equal? (hash-ref b4 'code #f) "not-connected")
+
+;; ---------- the client's request reaches the wire -----------------------------------------
+
+;; A stand-in server records the body the client sends: valid JSON whose
+;; batch lists the local conversations.
+(define received-body #f)
+(define fake-port
+  (let ([l (tcp-listen 0 4 #t "127.0.0.1")])
+    (define-values (_host p _ip _zero) (tcp-addresses l #t))
+    (thread
+     (lambda ()
+       (define-values (in out) (tcp-accept l))
+       (define clen 0)
+       (let loop ()
+         (define line (read-line in 'any))
+         (unless (equal? line "")
+           (define m (regexp-match #px"Content-Length: (\\d+)" line))
+           (when m (set! clen (string->number (cadr m))))
+           (loop)))
+       (set! received-body (bytes->jsexpr (read-bytes clen in)))
+       (define resp "{\"ok\":true,\"imported\":1,\"skipped\":[]}")
+       (fprintf out "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ~a\r\nConnection: close\r\n\r\n~a"
+               (bytes-length (string->bytes/utf-8 resp)) resp)
+       (close-output-port out)
+       (tcp-close l)))
+    p))
+(define fake-result
+  (parameterize ([troupe-root root])
+    (import-local! #:server (format "http://127.0.0.1:~a" fake-port) #:token "t" #:batch-size 500)))
+(check-equal? (hash-ref fake-result 'imported) 1)
+(define batch (hash-ref received-body 'conversations #f))
+(check-true (and (list? batch) (> (length batch) 0)) "the batch is a JSON list of the local conversations")
 
 (shutdown)
 (delete-directory/files root)
