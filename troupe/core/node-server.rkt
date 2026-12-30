@@ -23,16 +23,18 @@
          racket/string
          (only-in web-server/http/response-structs response/full response?)
          (only-in "account-id.rkt" current-account)
-         (only-in "accounts.rkt" troupe-root session-account session-close! session-prefix)
-         (only-in "account-http.rkt" request-session-token current-http-request)
+         (only-in "accounts.rkt" troupe-root session-account session-close! session-prefix
+                  account-default-node account-set-default-node!)
+         (only-in "account-http.rkt" request-session-token request-admin current-http-request)
          (only-in "chat.rkt" current-question-timeout
                   current-remote-claim current-remote-start current-remote-wait
                   current-remote-cancel current-remote-answer)
-         (only-in "history.rkt" history-append!))
+         (only-in "history.rkt" history-append! history-summary))
 
 (provide node-routes
          node-engine-values
-         install-node-hooks!)
+         install-node-hooks!
+         nodes-reload!)
 
 ;; ---------- constants ----------------------------------------------------------
 
@@ -53,10 +55,17 @@
       (with-handlers ([exn:fail? (lambda (_) (void))])
         (define j (string->jsexpr (file->string (nodes-file))))
         (for ([r (in-list (if (hash? j) (hash-ref j 'nodes '()) '()))])
+          ;; A record from disk is made mutable again: the routes update it.
           (hash-set! h (hash-ref r 'nodeId "")
-                     (hash-set r 'poll-ch (make-async-channel))))))
+                     (make-hash (hash->list (hash-set r 'poll-ch (make-async-channel))))))))
     (set-box! nodes-box h))
   (unbox nodes-box))
+
+;; Drops the in-memory registry so the next access reads nodes.json
+;; again, the way a restart does.
+(define (nodes-reload!)
+  (call-with-semaphore nodes-lock
+    (lambda () (set-box! nodes-box #f) (void))))
 
 (define (save-nodes!)
   (make-directory* (troupe-root))
@@ -103,25 +112,34 @@
 (define (session-alive? rec account)
   (equal? (session-account (hash-ref rec 'token #f)) account))
 
-(define (node-register! account token name platform engines)
+(define (node-register! account token name platform engines [hint #f])
   (call-with-semaphore nodes-lock
     (lambda ()
-      ;; The same session re-registers under its nodeId. A new session
-      ;; from the same device (same account and name) takes that node
-      ;; over, so a restarted desktop keeps the engine ids agents use;
-      ;; its earlier session is refused from here on.
+      ;; A saved nodeId hint names the record to reuse: the desktop sends
+      ;; it again after a restart, so the record (and its user-given name)
+      ;; survives. Without a hint the same session re-registers under its
+      ;; nodeId; a new session from the same device (same account and
+      ;; name) takes that node over, so a restarted desktop keeps the
+      ;; engine ids agents use; its earlier session is refused from here on.
+      (define hint-rec
+        (and (non-empty-string? (or hint ""))
+             (let ([rec (hash-ref (load-nodes) hint #f)])
+               (and rec (equal? (hash-ref rec 'account) account) rec))))
       (define existing
-        (for/or ([rec (in-list (hash-values (load-nodes)))])
-          (and (equal? (hash-ref rec 'account) account)
-               (or (equal? (hash-ref rec 'token #f) token)
-                   (equal? (hash-ref rec 'name) name))
-               rec)))
+        (or hint-rec
+            (for/or ([rec (in-list (hash-values (load-nodes)))])
+              (and (equal? (hash-ref rec 'account) account)
+                   (or (equal? (hash-ref rec 'token #f) token)
+                       (equal? (hash-ref rec 'name) name))
+                   rec))))
       (define node-id (or (and existing (hash-ref existing 'nodeId)) (fresh-id "n_")))
       (define rec (or existing (make-hash (list (cons 'poll-ch (make-async-channel))))))
       (define previous (and existing (hash-ref existing 'token #f)))
       (hash-set! rec 'nodeId node-id)
       (hash-set! rec 'account account)
-      (hash-set! rec 'name name)
+      ;; A hint-reused record keeps its user-given name; the same-name
+      ;; takeover without a hint still adopts the reported name.
+      (unless hint-rec (hash-set! rec 'name name))
       (hash-set! rec 'platform platform)
       (hash-set! rec 'engines engines)
       (hash-set! rec 'lastSeen (current-seconds))
@@ -138,18 +156,35 @@
                                    'reply (unbox (hash-ref job 'reply))))))
       node-id)))
 
+;; Conversations with a pending or running job on a node, titles resolved
+;; from the conversation history.
+(define (node-running-list node-id)
+  (call-with-semaphore jobs-lock
+    (lambda ()
+      (for/list ([job (in-list (hash-values jobs))]
+                 #:when (and (equal? (hash-ref job 'nodeId) node-id)
+                             (member (unbox (hash-ref job 'status)) '(pending running))))
+        (define conversation (hash-ref job 'conversation))
+        (define summary (history-summary conversation))
+        (hasheq 'conversation conversation
+                'title (or (hash-ref summary 'title #f) ""))))))
+
+(define (node-record-value rec)
+  (hasheq 'nodeId (hash-ref rec 'nodeId)
+          'name (hash-ref rec 'name)
+          'platform (hash-ref rec 'platform)
+          'engines (hash-ref rec 'engines)
+          'online (node-online? rec)
+          'lastSeen (hash-ref rec 'lastSeen 0)
+          'running (node-running-list (hash-ref rec 'nodeId))
+          'sessionId (session-prefix (hash-ref rec 'token #f))))
+
 (define (nodes-value account)
   (call-with-semaphore nodes-lock
     (lambda ()
       (for/list ([rec (in-list (hash-values (load-nodes)))]
                  #:when (equal? (hash-ref rec 'account) account))
-        (hasheq 'nodeId (hash-ref rec 'nodeId)
-                'name (hash-ref rec 'name)
-                'platform (hash-ref rec 'platform)
-                'engines (hash-ref rec 'engines)
-                'online (node-online? rec)
-                'lastSeen (hash-ref rec 'lastSeen 0)
-                'sessionId (session-prefix (hash-ref rec 'token #f)))))))
+        (node-record-value rec)))))
 
 ;; Engines the node reports, in the engines-list shape the page shows.
 (define (node-engine-values account)
@@ -272,20 +307,43 @@
                 #:when (equal? (hash-ref e 'id "") local))
          (hash-ref e 'name ""))))
 
-;; Maps a `node:<nodeId>:<engine>` engine id to its descriptor, or raises
-;; when the node is offline or gone. Local engine ids fall through to #f.
+(define (engine-label rec local)
+  (or (engine-report-name rec local) local))
+
+;; Online nodes of the account, most recently seen first.
+(define (online-nodes account)
+  (sort (for/list ([rec (in-list (hash-values (load-nodes)))]
+                   #:when (and (equal? (hash-ref rec 'account) account) (node-online? rec)))
+          rec)
+        > #:key (lambda (r) (hash-ref r 'lastSeen 0))))
+
+;; Maps a `node:<nodeId>:<engine>` or `node:auto:<engine>` engine id to
+;; its descriptor hash (`id`, `name`, `engine`), or raises when no online
+;; node can run it. Local engine ids fall through to #f.
 (define (node-claim engine-id)
   (define m (regexp-match #rx"^node:([^:]+):(.+)$" engine-id))
   (and m
-       (let* ([node-id (cadr m)] [local (caddr m)]
-              [rec (lookup-node (current-account) node-id)])
-         (unless (and rec (node-online? rec))
-           (define name (or (engine-report-name rec local) local))
+       (let* ([node-key (cadr m)] [local (caddr m)] [account (current-account)]
+              [auto? (equal? node-key "auto")]
+              [fixed (and (not auto?) (lookup-node account node-key))]
+              [rec
+               (if auto?
+                   (for/or ([candidate (in-list (online-nodes account))])
+                     (and (member local (map (lambda (e) (hash-ref e 'id ""))
+                                             (hash-ref candidate 'engines '())))
+                          candidate))
+                   (and fixed (node-online? fixed) fixed))])
+         (unless rec
            (raise (exn:fail
-                   (format "引擎 ~a 在设备 ~a 上，这台设备现在离线。请在那台电脑上打开 Troupe 桌面端并登录。"
-                           name (or (and rec (hash-ref rec 'name "")) "?"))
+                   (if auto?
+                       (format "没有在线的节点能运行 ~a；请在设备页确认节点已连接" (engine-label #f local))
+                       (format "节点「~a」现在离线，~a 无法运行"
+                               (or (and fixed (hash-ref fixed 'name "")) node-key)
+                               (engine-label fixed local)))
                    (current-continuation-marks))))
-         (list node-id local))))
+         (hasheq 'id (hash-ref rec 'nodeId)
+                 'name (hash-ref rec 'name)
+                 'engine local))))
 
 (define (install-node-hooks!)
   (current-remote-claim node-claim)
@@ -449,14 +507,25 @@
             (node-error-response 404 "no-such-job" "no such job")
             job))))
 
+(define node-name-max 40)
+
+(define (node-rename! account node-id name)
+  (define rec (lookup-node account node-id))
+  (and rec
+       (begin
+         (call-with-semaphore nodes-lock (lambda () (hash-set! rec 'name name)))
+         (save-nodes!)
+         (node-record-value rec))))
+
 (define-api-routes node-routes
   [(POST "api/node/register" #:returns GValue)
-   (node-register [name GString] [platform GString] [engines GValue])
+   (node-register [name GString] [platform GString] [engines GValue] [nodeId GString ""])
    (define token (request-session-token (current-http-request)))
    (if (not token)
        (node-error-response 401 "account-required" "sign in first")
        (let ([node-id (node-register! (current-account) token name platform
-                                       (normalize-engines (symbolize engines)))])
+                                       (normalize-engines (symbolize engines))
+                                       (if (string=? nodeId "") #f nodeId))])
          (node-json (hasheq 'ok #t 'nodeId node-id 'interval poll-interval))))]
 
   [(POST "api/node/poll" #:returns GValue)
@@ -481,7 +550,39 @@
 
   [(POST "api/nodes" #:returns GValue)
    (nodes)
-   (node-json (hasheq 'ok #t 'nodes (nodes-value (current-account))))]
+   (node-json (hasheq 'ok #t 'nodes (nodes-value (current-account))
+                       'default (account-default-node (current-account))))]
+
+  [(POST "api/nodes/rename" #:returns GValue)
+   (nodes-rename [nodeId GString] [name GString])
+   (define account (current-account))
+   (define trimmed (string-trim name))
+   (cond
+     [(not (request-admin (current-http-request)))
+      (node-error-response 403 "admin-only" "only the admin can rename a node")]
+     [(or (string=? trimmed "") (> (string-length trimmed) node-name-max))
+      (node-error-response 400 "bad-name" "name must be 1-40 characters")]
+     [else
+      (define result (node-rename! account nodeId trimmed))
+      (if result
+          (node-json (hasheq 'ok #t 'node result))
+          (node-error-response 404 "no-such-node" "no such node"))])]
+
+  [(GET "api/nodes/default" #:returns GValue)
+   (nodes-default-get)
+   (node-json (hasheq 'ok #t 'default (account-default-node (current-account))))]
+
+  [(POST "api/nodes/default" #:returns GValue)
+   (nodes-default-set [default GString])
+   (define account (current-account))
+   (cond
+     [(not (request-admin (current-http-request)))
+      (node-error-response 403 "admin-only" "only the admin can set the default node")]
+     [(not (or (string=? default "auto") (lookup-node account default)))
+      (node-error-response 400 "bad-node" "unknown node")]
+     [else
+      (account-set-default-node! account default)
+      (node-json (hasheq 'ok #t 'default default))])]
 
   [(POST "api/nodes/close" #:returns GValue)
    (nodes-close [nodeId GString])

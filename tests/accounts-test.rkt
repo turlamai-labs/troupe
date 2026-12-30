@@ -14,6 +14,7 @@
          "../troupe/core/accounts.rkt"
          (only-in "../troupe/core/account-id.rkt" shell-token)
          (prefix-in agents: "../troupe/core/agents.rkt")
+         (only-in "../troupe/core/ops.rkt" agents-now)
          (only-in "../troupe/core/history.rkt" current-history-dir)
          (only-in "../troupe/core/settings.rkt" current-settings-file)
          "../server.rkt")
@@ -40,15 +41,15 @@
 ;; One raw HTTP request. `session` is the Troupe session token, sent both
 ;; as the cookie a browser would have and as the header a client without
 ;; a cookie jar sends; either alone is accepted by the server.
-(define (request method path body [session #f] [header? #f])
+(define (request method path body [session #f] [header? #f] [ua "Mozilla/5.0 (iPhone) Safari/605"])
   (define payload (if body (string->bytes/utf-8 (jsexpr->string body)) #""))
   (define-values (in out) (tcp-connect "127.0.0.1" port))
   (define cookie (string-append "glaze_token=" glaze-token (if (and session (not header?)) (string-append "; troupe_session=" session) "")))
   (define extra (if (and session header?) (format "X-Troupe-Session: ~a\r\n" session) ""))
   (write-bytes
    (string->bytes/utf-8
-    (format "~a ~a HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nUser-Agent: Mozilla/5.0 (iPhone) Safari/605\r\nContent-Type: application/json; charset=utf-8\r\nCookie: ~a\r\n~aContent-Length: ~a\r\n\r\n"
-            method path cookie extra (bytes-length payload)))
+    (format "~a ~a HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nUser-Agent: ~a\r\nContent-Type: application/json; charset=utf-8\r\nCookie: ~a\r\n~aContent-Length: ~a\r\n\r\n"
+            method path ua cookie extra (bytes-length payload)))
    out)
   (write-bytes payload out)
   (close-output-port out)
@@ -163,10 +164,24 @@
     ;; the later checks still sign in with.
     (define sid (hash-ref (for/first ([x (in-list listed)] #:unless (hash-ref x 'current #f)) x) 'id))
     (check-false (string-contains? (jsexpr->string db1) alice-session))
+    ;; A second sign-in from the same device reuses that session instead of
+    ;; adding a new one; the token comes back unchanged.
     (define-values (d2 db2 dc2) (request "POST" "/api/account/login" (hash 'name "Alice" 'password "alice-password-1")))
     (define alice-second (cadr (regexp-match #px"troupe_session=([0-9a-f]+)" dc2)))
+    (check-equal? alice-second alice-session)
     (define-values (d3 db3 ignore-d3) (request "POST" "/api/account/sessions" (hash) alice-second))
-    (check-equal? (length (hash-ref db3 'sessions)) 3)
+    (check-equal? (length (hash-ref db3 'sessions)) 2)
+    ;; A node UA is a separate device: its sign-in keeps its own session.
+    (define-values (d2b _db2b dc2b) (request "POST" "/api/account/login" (hash 'name "Alice" 'password "alice-password-1")
+                                            #f #f "troupe-node/Windows"))
+    (define alice-node (cadr (regexp-match #px"troupe_session=([0-9a-f]+)" dc2b)))
+    (check-not-equal? alice-node alice-session)
+    (define-values (d3b db3b ignore-d3b) (request "POST" "/api/account/sessions" (hash) alice-node))
+    (check-equal? (length (hash-ref db3b 'sessions)) 3)
+    (define node-session
+      (for/or ([s (in-list (hash-ref db3b 'sessions))])
+        (and (string-prefix? (hash-ref s 'device "") "Troupe node") s)))
+    (check-equal? (hash-ref node-session 'device) "Troupe node on Windows")
     ;; The admin cannot end Alice's session.
     (define-values (d4 db4 ignore-d4) (request "POST" "/api/account/sessions/close" (hash 'id sid) admin-session #t))
     (check-equal? d4 "404")
@@ -221,5 +236,16 @@
     (define-values (s20 ignore-s20 ignore2-s20) (request "POST" "/api/agents" (hash) alice-session-2 #t))
     (check-equal? s20 "401")
 
-    (shutdown))
+    ;; Each account's roster comes from its own file: an agent stored for one
+;; account is seen by that account only, and the default account's file
+;; does not leak into it.
+(with-account "carol"
+  (lambda ()
+    (agents:save-agents! (list (agents:agent "carol-agent" "Carol" "claude-code" "default" 'idle "" "" #f)))
+    (check-true (for/or ([m (in-list (agents-now))]) (string=? (agents:agent-id m) "carol-agent")))))
+(with-account default-account
+  (lambda ()
+    (check-false (for/or ([m (in-list (agents-now))]) (string=? (agents:agent-id m) "carol-agent")))))
+
+(shutdown))
   (delete-directory/files root))

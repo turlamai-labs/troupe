@@ -77,7 +77,9 @@
 (define head-end #"\r\n\r\n")
 
 ;; Reads one request head (up to the blank line); the bytes after it
-;; are returned separately because a TCP port cannot be unread.
+;; are returned separately because a TCP port cannot be unread. The head
+;; may arrive in several reads, so a partial head keeps accumulating
+;; instead of failing on a missing blank line.
 (define (read-head in)
   (define buf (make-bytes 8192))
   (let loop ([acc '()])
@@ -85,9 +87,9 @@
     (if (eof-object? n)
         (values (apply bytes-append (reverse acc)) #"")
         (let* ([so-far (apply bytes-append (append (reverse acc) (list (subbytes buf 0 n))))]
-               [end (car (regexp-match-positions head-end so-far))])
-          (if end
-              (values (subbytes so-far 0 (cdr end)) (subbytes so-far (cdr end)))
+               [m (regexp-match-positions head-end so-far)])
+          (if m
+              (values (subbytes so-far 0 (cdar m)) (subbytes so-far (cdar m)))
               (loop (cons (subbytes buf 0 n) acc)))))))
 
 ;; The loopback server is addressed as 127.0.0.1 and treats any other
@@ -145,7 +147,11 @@
       (write-bytes (rewrite-head head target-port (token-thunk)) tout)
       (write-bytes rest tout)
       (flush-output tout)
-      (define up (thread (lambda () (with-handlers ([exn:fail? void]) (pump in tin)))))
+      ;; The request body follows the head: the up thread copies the
+      ;; client's remaining bytes to the upstream's output port. Writing
+      ;; to the input port here would lose the body and leave the upstream
+      ;; waiting for it until its timeout.
+      (define up (thread (lambda () (with-handlers ([exn:fail? void]) (pump in tout)))))
       (with-handlers ([exn:fail? void]) (pump tin out))
       (kill-thread up))
     (close-input-port tin) (close-output-port tout))

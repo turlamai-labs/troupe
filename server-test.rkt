@@ -149,6 +149,45 @@
 (check-equal? (hash-ref no-session 'code) "account-required")
 (define with-session (public-json (via-public "POST" "/api/agents" #f (list (cons "X-Troupe-Session" session)))))
 (check-true (hash-ref with-session 'ok #f))
+
+;; Regression: a POST whose body arrives in several writes after the head
+;; must be relayed to the upstream output port. Before the fix the up-pump
+;; wrote to the upstream input port, the body never arrived, and the
+;; request hung to the body timeout. Send a body larger than one read,
+;; split with a delay between chunks, and require a fast answer.
+(define big-payload
+  (string->bytes/utf-8
+   (jsexpr->string
+    (hash 'name "主人" 'password "x"
+          'padding (make-string 12000 #\a)))))
+(define (post-split path payload headers)
+  (define-values (in out) (tcp-connect "127.0.0.1" public-port))
+  (define head
+    (string->bytes/utf-8
+     (format "POST ~a HTTP/1.1\r\nHost: troupe.example\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: ~a\r\n~a\r\n"
+             path (bytes-length payload)
+             (apply string-append (map (lambda (h) (format "~a: ~a\r\n" (car h) (cdr h))) headers)))))
+  (write-bytes head out)
+  (flush-output out)
+  ;; First chunk in one write, a gap, then the rest in small pieces.
+  (write-bytes (subbytes payload 0 1024) out)
+  (flush-output out)
+  (sleep 0.3)
+  (let loop ([start 1024])
+    (when (< start (bytes-length payload))
+      (define end (min (+ start 1500) (bytes-length payload)))
+      (write-bytes (subbytes payload start end) out)
+      (flush-output out)
+      (loop end)))
+  (close-output-port out)
+  (define text (port->string in))
+  (close-input-port in)
+  text)
+(define t0 (current-inexact-monotonic-milliseconds))
+(define split-text (post-split "/api/account/login" big-payload '()))
+(define split-ms (- (current-inexact-monotonic-milliseconds) t0))
+(check-true (< split-ms 5000) (format "split-body request took ~a ms" (round split-ms)))
+(check-equal? (public-status split-text) "401")
 (stop-public)
 
 (delete-directory/files root)

@@ -19,7 +19,8 @@
          current-remote-start
          current-remote-wait
          current-remote-cancel
-         current-remote-answer)
+         current-remote-answer
+         current-node-announce)
 
 (require racket/async-channel
          racket/file
@@ -116,6 +117,11 @@
 (define current-remote-wait (make-parameter #f))
 (define current-remote-cancel (make-parameter #f))
 (define current-remote-answer (make-parameter #f))
+
+;; Hook called once a turn's remote node is resolved, with the descriptor
+;; hash (`id`, `name`, `engine`) before any chunk flows. The HTTP layer
+;; uses it to emit the first SSE `node` event; local turns call nothing.
+(define current-node-announce (make-parameter #f))
 
 (define sessions (make-hash))       ; (cons engine-id conversation) -> (list conn session-id)
 (define running (make-hash))        ; conversation -> (list conn session-id)
@@ -342,8 +348,10 @@
    (transcript conversation)))
 
 (define (turn-remote! engine-id remote conversation text on-chunk on-question on-tool instructions agent-id)
-  (define node-id (car remote))
-  (define local-engine (cadr remote))
+  (define node-id (hash-ref remote 'id))
+  (define local-engine (hash-ref remote 'engine))
+  (define announce (current-node-announce))
+  (when announce (announce remote))
   (define rules
     (string-trim
      (if agent-id

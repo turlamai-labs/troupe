@@ -49,10 +49,25 @@
   (define cfg (client-config))
   (and cfg (non-empty-string? (hash-ref cfg 'token "")) #t))
 
-;; The label the Devices page shows for this computer: the computer's
-;; name when it has one, else a plain word.
+(define (platform-title)
+  (case (system-type 'os)
+    [(windows) "Windows"]
+    [(macos) "macOS"]
+    [else "Linux"]))
+
+;; The label the Devices page shows for this computer:
+;; "<Platform> · <hostname>", the domain stripped, else a plain word.
+(define (env-first names)
+  (for/or ([n (in-list names)])
+    (define v (string-trim (or (getenv n) "")))
+    (and (non-empty-string? v) v)))
+
 (define (client-device-name)
-  (or (getenv "COMPUTERNAME") (getenv "HOSTNAME") "Troupe node"))
+  (define host (or (env-first '("COMPUTERNAME" "HOSTNAME")) ""))
+  (define host-no-domain (if (string=? host "") "" (car (string-split host "."))))
+  (if (non-empty-string? host-no-domain)
+      (format "~a · ~a" (platform-title) host-no-domain)
+      "Troupe node"))
 
 (define (client-server-root server)
   (string-trim server #rx"/*"))
@@ -93,6 +108,7 @@
   (define cfg (client-config))
   (define server (and cfg (hash-ref cfg 'server #f)))
   (define token (and cfg (hash-ref cfg 'token #f)))
+  (define hint (and cfg (hash-ref cfg 'nodeId #f)))
   (and server (non-empty-string? (or token ""))
        (begin
          (stop-node!)
@@ -100,6 +116,12 @@
           (start-node! #:server server
                        #:token token
                        #:name (hash-ref cfg 'device (client-device-name))
+                       #:node-id hint
+                       #:on-register
+                       (lambda (node-id)
+                         (when (non-empty-string? (or node-id ""))
+                           (define current (client-config))
+                           (when current (save-client! (hash-set current 'nodeId node-id)))))
                        #:on-status
                        (lambda (state _detail)
                          (when (eq? state 'unauthorized)
@@ -115,7 +137,18 @@
   (define s (client-server-root server))
   (define token (node-login! s name password))
   (define dev (if (non-empty-string? (string-trim device)) (string-trim device) (client-device-name)))
-  (save-client! (hasheq 'server s 'name name 'device dev 'token token))
+  ;; Re-connecting to the same server as the same account keeps the node
+  ;; id the desktop was given, so the node record (and its name) survives.
+  (define before (client-config))
+  (define node-id
+    (and before
+         (equal? (hash-ref before 'server #f) s)
+         (equal? (hash-ref before 'name #f) name)
+         (hash-ref before 'nodeId #f)))
+  (save-client! (make-hasheq
+                 (filter values
+                  (list (cons 'server s) (cons 'name name) (cons 'device dev) (cons 'token token)
+                        (and node-id (cons 'nodeId node-id))))))
   (client-start-node!)
   (define nav (current-client-navigate))
   (when nav (nav s))

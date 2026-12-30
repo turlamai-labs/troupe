@@ -15,6 +15,7 @@
          racket/string
          racket/tcp
          "accounts.rkt"
+         (only-in "node-server.rkt" nodes-reload!)
          "../../server.rkt")
 
 (define port 8831)
@@ -28,11 +29,11 @@
 
 ;; ---------- HTTP helpers --------------------------------------------------------
 
-(define (request method path [body #f] [headers '()])
+(define (request method path [body #f] [headers '()] [ua "Mozilla/5.0 (iPhone) Safari/605"])
   (define payload (if body (string->bytes/utf-8 (jsexpr->string body)) #""))
   (define-values (in out) (tcp-connect "127.0.0.1" port))
-  (fprintf out "~a ~a HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ~a\r\n~a\r\n\r\n"
-           method path (bytes-length payload)
+  (fprintf out "~a ~a HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nUser-Agent: ~a\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ~a\r\n~a\r\n\r\n"
+           method path ua (bytes-length payload)
            (string-join (map (lambda (h) (format "~a: ~a" (car h) (cdr h))) headers) "\r\n"))
   (write-bytes payload out)
   (close-output-port out)
@@ -88,7 +89,8 @@
 ;; the node's session then leaves the page's own session signed in.
 (define node-login-text (request "POST" "/api/account/login"
                                  (hash 'name "主人" 'password "owner-pass-123")
-                                 (list (cons "Cookie" glaze-cookie))))
+                                 (list (cons "Cookie" glaze-cookie))
+                                 "troupe-node/Windows"))
 (check-equal? (resp-status node-login-text) "200")
 (define node-session (or (resp-header node-login-text "X-Troupe-Session")
                          (cadr (regexp-match #px"troupe_session=([a-f0-9]+)" node-login-text))))
@@ -115,7 +117,8 @@
 ;; at keep working, and the earlier session is refused.
 (define restart-login-text (request "POST" "/api/account/login"
                                     (hash 'name "主人" 'password "owner-pass-123")
-                                    (list (cons "Cookie" glaze-cookie))))
+                                    (list (cons "Cookie" glaze-cookie))
+                                    "troupe-node/macOS"))
 (define restart-session (or (resp-header restart-login-text "X-Troupe-Session")
                             (cadr (regexp-match #px"troupe_session=([a-f0-9]+)" restart-login-text))))
 (define takeover
@@ -126,6 +129,13 @@
                            (hash 'nodeId node-id 'engines engines)
                            (session-headers node-session)))
 (check-equal? (resp-status stale-poll) "401")
+;; After a server restart the records come back from nodes.json and
+;; stay updatable: the same desktop registers again under its nodeId.
+(nodes-reload!)
+(define after-restart
+  (post "/api/node/register" (hash 'name "MacBook Pro" 'platform "macos" 'engines engines)
+        (session-headers restart-session)))
+(check-equal? (hash-ref after-restart 'nodeId) node-id)
 ;; From here on the restarted desktop owns the node.
 (define node-headers (session-headers restart-session))
 
@@ -152,6 +162,43 @@
 (check-true (hash-ref listed 'installed #f))
 (check-equal? (hash-ref listed 'name) "Claude Code · MacBook Pro")
 
+;; Rename: 1-40 chars, persisted to the record. An empty or too-long name
+;; is refused.
+(define rename-bad (post "/api/nodes/rename" (hash 'nodeId node-id 'name "") (session-headers session)))
+(check-false (hash-ref rename-bad 'ok #f))
+(define rename-long (post "/api/nodes/rename" (hash 'nodeId node-id 'name (make-string 41 #\A))
+                          (session-headers session)))
+(check-false (hash-ref rename-long 'ok #f))
+(define renamed (post "/api/nodes/rename" (hash 'nodeId node-id 'name "我的 Mac")
+                      (session-headers session)))
+(check-true (hash-ref renamed 'ok #f) (format "~s" renamed))
+(check-equal? (hash-ref (hash-ref renamed 'node) 'name) "我的 Mac")
+(define nodes-after-rename (post "/api/nodes" #f (session-headers session)))
+(check-equal? (hash-ref (first (hash-ref nodes-after-rename 'nodes)) 'name) "我的 Mac")
+
+;; Default node: unset answers "auto"; the admin pins a node, then back to
+;; auto; an unknown node is refused.
+(define default-start (resp-json (request "GET" "/api/nodes/default" #f (session-headers session))))
+(check-equal? (hash-ref default-start 'default) "auto")
+(define default-set (post "/api/nodes/default" (hash 'default node-id) (session-headers session)))
+(check-true (hash-ref default-set 'ok #f))
+(define default-pinned (resp-json (request "GET" "/api/nodes/default" #f (session-headers session))))
+(check-equal? (hash-ref default-pinned 'default) node-id)
+(define default-bad (post "/api/nodes/default" (hash 'default "n_ghost") (session-headers session)))
+(check-false (hash-ref default-bad 'ok #f))
+(define default-auto (post "/api/nodes/default" (hash 'default "auto") (session-headers session)))
+(check-true (hash-ref default-auto 'ok #f))
+
+;; Hint reuse: the desktop sends its saved nodeId again; the same record is
+;; reused, its renamed name kept, and no duplicate record appears.
+(define hint-register
+  (post "/api/node/register" (hash 'name "MacBook Pro" 'platform "macos" 'engines engines 'nodeId node-id)
+        (session-headers restart-session)))
+(check-equal? (hash-ref hint-register 'nodeId) node-id)
+(define nodes-hint (post "/api/nodes" #f (session-headers session)))
+(check-equal? (length (hash-ref nodes-hint 'nodes)) 1)
+(check-equal? (hash-ref (first (hash-ref nodes-hint 'nodes)) 'name) "我的 Mac")
+
 ;; An agent bound to the node engine.
 (define created
   (post "/api/agents/create" (hash 'fields (hash 'name "节点代理" 'engine node-engine-id))
@@ -161,7 +208,7 @@
 
 ;; ---------- one remote turn: chunk, tool, question, answer, done -----------------
 
-(define (open-chat conversation text)
+(define (open-chat agent-id conversation text)
   (define-values (in out) (tcp-connect "127.0.0.1" port))
   (define payload (string->bytes/utf-8 (jsexpr->string (hash 'agent agent-id
                                                               'conversation conversation
@@ -178,11 +225,11 @@
     (unless (or (eof-object? l) (string=? l "")) (skip-headers)))
   in)
 
-(define (chat-thread conversation text)
+(define (chat-thread agent-id conversation text)
   (define frames (make-async-channel))
   (define thr
     (thread (lambda ()
-              (define in (open-chat conversation text))
+              (define in (open-chat agent-id conversation text))
               (define (emit ev dt)
                 (when (non-empty-string? dt)
                   (async-channel-put frames (cons ev (string->jsexpr dt)))))
@@ -198,7 +245,7 @@
   (values thr frames))
 
 (define conv "node-c1")
-(define-values (chat-t1 frames1) (chat-thread conv "你好"))
+(define-values (chat-t1 frames1) (chat-thread agent-id conv "你好"))
 
 ;; The node polls and picks up the job.
 (define poll (post "/api/node/poll" (hash 'nodeId node-id 'engines engines)
@@ -210,6 +257,16 @@
 (check-equal? (hash-ref job 'conversation) conv)
 (check-equal? (hash-ref job 'engine) "claude-code")
 (check-true (non-empty-string? (hash-ref job 'text "")))
+
+;; While the job runs it shows up in the node's running list with its
+;; conversation (title resolved from the history).
+(define running-list
+  (for/or ([n (in-list (hash-ref (post "/api/nodes" #f (session-headers session)) 'nodes))])
+    (and (equal? (hash-ref n 'nodeId) node-id) n)))
+(define running-conv (for/or ([r (in-list (hash-ref running-list 'running '()))])
+                       (and (equal? (hash-ref r 'conversation) conv) r)))
+(check-not-false running-conv)
+(check-true (non-empty-string? (hash-ref running-conv 'title "")))
 (check-equal? (hash-ref job 'agentId) agent-id)
 
 (define (node-event payload)
@@ -261,6 +318,12 @@
 (define chunk-text (string-join (map (lambda (f) (hash-ref (cdr f) 'text ""))
                                      (filter (lambda (f) (equal? (car f) "chunk")) collected)) ""))
 (check-equal? chunk-text "你好")
+;; The first SSE event names the node the turn runs on, before any chunk.
+(define node-frame (car collected))
+(check-equal? (car node-frame) "node")
+(check-equal? (hash-ref (cdr node-frame) 'id) node-id)
+(check-equal? (hash-ref (cdr node-frame) 'name) "我的 Mac")
+(check-equal? (hash-ref (cdr node-frame) 'engine) "claude-code")
 (check-true (ormap (lambda (f) (equal? (car f) "tool")) collected))
 (check-equal? (hash-ref (cdr (last collected)) 'stopReason) "end_turn")
 
@@ -295,13 +358,46 @@
            (hash 'agent dead-agent 'conversation "node-offline" 'text "hi")
            (session-headers session)))
 (define offline-body (or (cadr (regexp-match #px"\r\n\r\n(.*)$" offline-text)) ""))
-(check-not-false (regexp-match #rx"引擎 .* 在设备 .* 上，这台设备现在离线。请在那台电脑上打开 Troupe 桌面端并登录。"
+(check-not-false (regexp-match #rx"节点「n_dead」现在离线，.* 无法运行"
                                 offline-body))
+
+;; An auto engine with no online node running that engine says so without
+;; naming a device.
+(define auto-created
+  (post "/api/agents/create" (hash 'fields (hash 'name "自动代理" 'engine "node:auto:doubao"))
+        (session-headers session)))
+(define auto-agent (hash-ref (hash-ref auto-created 'agent) 'id))
+(define auto-text
+  (request "POST" "/api/chat"
+           (hash 'agent auto-agent 'conversation "node-auto-offline" 'text "hi")
+           (session-headers session)))
+(define auto-body (or (cadr (regexp-match #px"\r\n\r\n(.*)$" auto-text)) ""))
+(check-not-false (regexp-match #rx"没有在线的节点能运行 .*；请在设备页确认节点已连接"
+                                auto-body))
+
+;; An auto engine resolves to the online node that runs the engine.
+(define on-created
+  (post "/api/agents/create" (hash 'fields (hash 'name "自动在线" 'engine "node:auto:claude-code"))
+        (session-headers session)))
+(define on-agent (hash-ref (hash-ref on-created 'agent) 'id))
+(define conv3 "node-c3")
+(define-values (chat-t3 frames3) (chat-thread on-agent conv3 "hi"))
+(define poll3 (post "/api/node/poll" (hash 'nodeId node-id 'engines engines) node-headers))
+(define job3 (hash-ref poll3 'job))
+(check-not-false job3)
+(check-equal? (hash-ref job3 'conversation) conv3)
+(define nf3 (wait-frame frames3 "node"))
+(check-equal? (hash-ref (cdr nf3) 'id) node-id)
+(check-equal? (hash-ref (cdr nf3) 'engine) "claude-code")
+(void (post "/api/node/event"
+      (hash 'nodeId node-id 'jobId (hash-ref job3 'jobId) 'type "done" 'stopReason "end_turn")
+      node-headers))
+(void (thread-wait chat-t3))
 
 ;; ---------- cancel: the remote turn ends immediately ----------------------------
 
 (define conv2 "node-c2")
-(define-values (chat-t2 frames2) (chat-thread conv2 "再来一轮"))
+(define-values (chat-t2 frames2) (chat-thread agent-id conv2 "再来一轮"))
 (define poll2 (post "/api/node/poll" (hash 'nodeId node-id 'engines engines)
                     node-headers))
 (define job2 (hash-ref poll2 'job))

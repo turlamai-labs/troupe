@@ -60,6 +60,13 @@
     [(macos) "macos"]
     [else "linux"]))
 
+;; Title-case form the HTTP UA and the session device name use.
+(define (platform-title)
+  (case (system-type 'os)
+    [(windows) "Windows"]
+    [(macos) "macOS"]
+    [else "Linux"]))
+
 ;; ---------- HTTP ----------------------------------------------------------------------------
 
 (define (split-server server)
@@ -123,7 +130,7 @@
   (define body (jsexpr->bytes payload))
   (define base-headers
     (list (cons "Content-Type" "application/json; charset=utf-8")
-          (cons "User-Agent" (string-append "troupe-node/" (platform-name)))
+          (cons "User-Agent" (string-append "troupe-node/" (platform-title)))
           (cons "Connection" "close")))
   (define headers
     (if (non-empty-string? token)
@@ -212,7 +219,7 @@
 
 ;; ---------- node handle ----------------------------------------------------------------------
 
-(struct node-handle (thread custodian status-box stop-ch on-status) #:mutable)
+(struct node-handle (thread custodian status-box stop-ch on-status node-id on-register) #:mutable)
 
 ;; Engines as the server lists them: local id, display name, and
 ;; installed as a plain boolean.
@@ -350,10 +357,18 @@
   (define (register-loop backoff [after-refusal? #f])
     (unless (check-stop!)
       (report-state 'connecting "registering with the server")
+      (define hint (node-handle-node-id handle))
+      (define payload
+        (if (non-empty-string? (or hint ""))
+            (hasheq 'name name
+                    'platform (platform-name)
+                    'engines (engines-payload)
+                    'nodeId hint)
+            (hasheq 'name name
+                    'platform (platform-name)
+                    'engines (engines-payload))))
       (define res (post-json server token "/api/node/register"
-                            (hasheq 'name name
-                                    'platform (platform-name)
-                                    'engines (engines-payload))
+                            payload
                             register-timeout))
       (define kind (classify res))
       (cond
@@ -362,7 +377,11 @@
         [(and (pair? kind) (eq? (car kind) 'ok))
          (define node-id (hash-ref (cadr kind) 'nodeId #f))
          (if node-id
-             (poll-loop node-id backoff-start after-refusal?)
+             (begin
+               (set-node-handle-node-id! handle node-id)
+               (let ([cb (node-handle-on-register handle)])
+                 (when cb (cb node-id)))
+               (poll-loop node-id backoff-start after-refusal?))
              (begin
                (report-state 'backoff "register answered without a node id")
                (sleep-stop backoff)
@@ -378,13 +397,18 @@
 
 ;; Starts the node loop in its own thread. The handle reads back the
 ;; latest status and stops the loop on demand.
-(define (start-node! #:server server #:token token #:name name #:on-status on-status)
+(define (start-node! #:server server #:token token #:name name #:on-status on-status
+                     #:node-id [hint #f] #:on-register [on-register #f])
   (unless (string? server) (raise-argument-error 'start-node! "server string" server))
   (unless (string? token) (raise-argument-error 'start-node! "token string" token))
   (unless (string? name) (raise-argument-error 'start-node! "name string" name))
   (unless (procedure? on-status) (raise-argument-error 'start-node! "status procedure" on-status))
+  (when hint (unless (string? hint) (raise-argument-error 'start-node! "node-id string or #f" hint)))
+  (when on-register (unless (procedure? on-register)
+                      (raise-argument-error 'start-node! "on-register procedure" on-register)))
   (define cust (make-custodian))
-  (define handle (node-handle #f cust (box (cons 'connecting "")) (make-async-channel) on-status))
+  (define handle (node-handle #f cust (box (cons 'connecting "")) (make-async-channel)
+                              on-status hint on-register))
   (define th
     (parameterize ([current-custodian cust])
       (thread (lambda () (run-node handle server token name)))))
