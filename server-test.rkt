@@ -193,18 +193,21 @@
 (delete-directory/files root)
 (shutdown)
 
-;; Check the real authenticated chat route with isolated history and the
-;; stand-in headless engine. No access to the owner's credentials or engines.
-(require racket/file racket/runtime-path "troupe/core/agents.rkt" "troupe/core/history.rkt" "troupe/core/chat.rkt"
+;; Check the real authenticated chat route with an isolated installation
+;; and the stand-in headless engine. The turn runs on the server's thread
+;; under the owner's account snapshot, so the history is read back under
+;; the same account. No access to the owner's credentials or engines.
+(require racket/file racket/runtime-path "troupe/core/accounts.rkt" "troupe/core/agents.rkt" "troupe/core/history.rkt" "troupe/core/chat.rkt"
          (only-in "troupe/core/ops.rkt" current-agents))
 (define-runtime-path fake-headless "troupe/engines/headless-fake-agent.rkt")
 (define racket-exe (path->string (find-system-path 'exec-file)))
 (define scratch (make-temporary-file "troupe-chat~a" 'directory))
-(parameterize ([current-history-dir scratch]
-               [current-workspace scratch]
+(parameterize ([troupe-root scratch]
                [current-agents (list (agent "p" "p" "zcode" "chosen" 'idle "" "" #f))]
                [current-launcher (lambda (id) (and (equal? id "zcode") (list racket-exe (path->string fake-headless))))]
                [current-troupe-mcp #f])
+  (with-account default-account
+    (lambda ()
   (define-values (address stop) (troupe-serve! #:port (add1 port)))
   (define key (cadr (regexp-match #px"glaze-token=([a-z0-9]+)" address)))
   (define-values (in out) (tcp-connect "127.0.0.1" (add1 port)))
@@ -218,5 +221,8 @@
   (stop)
   (check-true (string-prefix? response "HTTP/1.1 200"))
   (check-true (string-contains? response "fresh"))
-  (check-equal? (length (history-load "chat-route")) 2))
+  (define entries (history-load "chat-route"))
+  (check-equal? (length (filter (lambda (e) (equal? (hash-ref e 'type #f) "user")) entries)) 1)
+  (check-true (for/or ([e (in-list entries)])
+                (and (equal? (hash-ref e 'type #f) "agent") (equal? (hash-ref e 'text "") "fresh")))))))
 (delete-directory/files scratch)
