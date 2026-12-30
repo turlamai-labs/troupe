@@ -1971,6 +1971,44 @@ function renderSettings() {
           cd.appendChild(setting(name, desc, right));
         });
       }).catch(function (e) { setStatus(L('读取设备失败：' + errorReason(e.message), 'Could not read devices: ' + errorReason(e.message))); });
+
+    // Engine nodes: desktop clients on other machines that register their
+    // local engines with this server. The page lists them and can drop a
+    // node's session from here.
+    var sn = section(L('引擎节点', 'Engine nodes'), L('在其他电脑上运行的 Troupe 桌面端，把本机引擎接进来。节点离线时，上面的智能体会提示回到那台电脑登录。', 'Desktop Troupe running on other machines, contributing their local engines. When a node goes offline, its agents ask you to sign in on that machine.'));
+    var cn = h('div', 'card'); cn.style.padding = '0 16px';
+    var loadingN = h('div', 'setting', L('读取中…', 'Loading…')); cn.appendChild(loadingN);
+    sn.appendChild(cn); body.appendChild(sn);
+    function nodePlatform(p) {
+      if (p === 'macos') return 'macOS';
+      if (p === 'windows') return 'Windows';
+      if (p === 'linux') return 'Linux';
+      return p || '';
+    }
+    fetch('/api/nodes', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
+      if (current.view !== 'settings' || settingsTab !== 'devices') return;
+      loadingN.remove();
+      var nodes = (j && j.ok) ? (j.nodes || []) : [];
+      if (!nodes.length) { cn.appendChild(setting(L('还没有接入节点', 'No connected nodes yet'), L('在另一台电脑上登录同一个账号，那边的桌面端会出现在这里。', 'Sign in to the same account on another machine; its desktop client shows up here.'), null)); return; }
+      nodes.forEach(function (node) {
+        var engineNames = (node.engines || []).map(function (e) { return e.name || e.id; }).filter(Boolean).join('、');
+        var parts = [];
+        if (engineNames) parts.push(engineNames);
+        var plat = nodePlatform(node.platform);
+        if (plat) parts.push(plat);
+        if (node.lastSeen) parts.push(L('上次在线 ', 'Last seen ') + relWhen(node.lastSeen));
+        var pillNode = h('span', node.online ? 'pill idle' : 'pill offline', node.online ? L('在线', 'Online') : L('离线', 'Offline'));
+        var drop = h('button', 'sm', L('下线', 'Sign out'));
+        drop.addEventListener('click', function () {
+          fetch('/api/nodes/close', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nodeId: node.nodeId }) })
+            .then(function (r) { return r.json(); }).then(function (j2) { if (!j2.ok) setStatus(L('下线失败：' + (j2.error || ''), 'Could not sign out: ' + (j2.error || ''))); renderSettings(); })
+            .catch(function (e) { setStatus(L('下线失败：' + errorReason(e.message), 'Could not sign out: ' + errorReason(e.message))); });
+        });
+        var right = h('span'); right.style.cssText = 'display:inline-flex;align-items:center;gap:8px';
+        right.appendChild(pillNode); right.appendChild(drop);
+        cn.appendChild(setting(node.name || node.nodeId, parts.join(' · '), right));
+      });
+    }).catch(function (e) { setStatus(L('读取节点失败：' + errorReason(e.message), 'Could not read nodes: ' + errorReason(e.message))); });
   } else if (settingsTab === 'channels') {
     var s7 = section(L('渠道', 'Channels'), L('你已有的聊天工具和别的客户端，可以直接找到你的智能体。', 'The chat tools you already use, and other clients, can reach your agents.'));
     if (live) { renderLark(s7); }

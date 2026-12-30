@@ -14,11 +14,12 @@
          (only-in racket/string string-join string-split string-trim)
          (only-in web-server/http/bindings request-headers)
          (only-in web-server/http/request-structs header)
-         (only-in web-server/http/response-structs response/full)
+         (only-in web-server/http/response-structs response response/full response? response-output)
          json
          "account-id.rkt"
          "accounts.rkt")
-(require (only-in "accounts.rkt" session-account sessions-of-account session-close-by-id!))
+(require (only-in "accounts.rkt" session-account sessions-of-account session-close-by-id!
+                  account-snapshot restore-snapshot))
 
 (provide wrap-routes-for-accounts
          account-routes
@@ -185,7 +186,9 @@
    (define token (session-open! name password (request-device-name (current-http-request))))
    (if token
        (let ([a (account-record (session-account token))])
-         (json-response/status 200 (hasheq 'ok #t 'account (account->value a)) (list (session-cookie token))))
+         (json-response/status 200 (hasheq 'ok #t 'account (account->value a))
+                               (list (session-cookie token)
+                                     (header #"X-Troupe-Session" (string->bytes/utf-8 token)))))
        (error-response 401 "wrong name or password" "bad-credentials"))]
 
   [(POST "api/account/logout" #:returns GValue)
@@ -308,12 +311,27 @@
   (define (wrap r)
     (define h (route-handler r))
     (define open? (member (route-path r) open-paths))
+    (define (wrap-streaming result snapshot)
+      (if (response? result)
+          (struct-copy response result
+                       [output (lambda (out)
+                                  (restore-snapshot snapshot
+                                                    (lambda () ((response-output result) out))))])
+          result))
     (make-route (route-method r) (route-segments r)
                 (lambda (req . captured)
                   (parameterize ([current-http-request req])
                     (define id (request-account req))
                     (if (or id open?)
-                        (with-account (or id default-account) (lambda () (apply h req captured)))
+                        (let* ([aid (or id default-account)]
+                               [snapshot-box (box #f)]
+                               [result
+                                (with-account aid
+                                  (lambda ()
+                                    (define r (apply h req captured))
+                                    (set-box! snapshot-box (account-snapshot aid))
+                                    r))])
+                          (wrap-streaming result (unbox snapshot-box)))
                         (error-response 401 "account required" "account-required"))))
                 (route-permission r) (route-resource r) (route-schema r) (route-named-types r)))
   (append (map wrap routes) (map wrap account-routes)))

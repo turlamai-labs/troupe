@@ -1,0 +1,466 @@
+#lang racket/base
+
+;; Engine nodes: desktop apps that reach the server outbound and offer
+;; their local engines as remote turn targets. The server never connects
+;; to a node; a node signs in with its account session, registers itself,
+;; and long-polls for jobs. A job lives for one turn only: its chunks,
+;; tool calls and questions flow back over the event routes, and the reply
+;; is accumulated here until the turn ends.
+;;
+;; The node registry persists to `$TROUPE_ROOT/nodes.json`; the session
+;; token stays in memory, so a closed session cannot be reused from the
+;; file. Jobs are memory-only.
+
+(require crypto
+         glaze
+         glaze/api-macros
+         glaze/types
+         (only-in glaze/api request-json-body)
+         json
+         racket/async-channel
+         racket/file
+         racket/list
+         racket/string
+         (only-in web-server/http/response-structs response/full response?)
+         (only-in "account-id.rkt" current-account)
+         (only-in "accounts.rkt" troupe-root session-account session-close! session-prefix)
+         (only-in "account-http.rkt" request-session-token current-http-request)
+         (only-in "chat.rkt" current-question-timeout
+                  current-remote-claim current-remote-start current-remote-wait
+                  current-remote-cancel current-remote-answer)
+         (only-in "history.rkt" history-append!))
+
+(provide node-routes
+         node-engine-values
+         install-node-hooks!)
+
+;; ---------- constants ----------------------------------------------------------
+
+(define poll-interval 25)    ;; seconds a poll waits for a job
+(define offline-age 60)      ;; seconds since lastSeen before a node is offline
+
+;; ---------- node registry -----------------------------------------------------
+
+(define nodes-box (box #f))
+(define nodes-lock (make-semaphore 1))
+
+(define (nodes-file) (build-path (troupe-root) "nodes.json"))
+
+(define (load-nodes)
+  (unless (unbox nodes-box)
+    (define h (make-hash))
+    (when (file-exists? (nodes-file))
+      (with-handlers ([exn:fail? (lambda (_) (void))])
+        (define j (string->jsexpr (file->string (nodes-file))))
+        (for ([r (in-list (if (hash? j) (hash-ref j 'nodes '()) '()))])
+          (hash-set! h (hash-ref r 'nodeId "")
+                     (hash-set r 'poll-ch (make-async-channel))))))
+    (set-box! nodes-box h))
+  (unbox nodes-box))
+
+(define (save-nodes!)
+  (make-directory* (troupe-root))
+  (define records
+    (for/list ([rec (in-list (hash-values (load-nodes)))])
+      (hasheq 'nodeId (hash-ref rec 'nodeId)
+              'account (hash-ref rec 'account)
+              'name (hash-ref rec 'name)
+              'platform (hash-ref rec 'platform)
+              'engines (hash-ref rec 'engines)
+              'lastSeen (hash-ref rec 'lastSeen 0))))
+  (define tmp (path-add-extension (nodes-file) ".tmp"))
+  (with-output-to-file tmp #:exists 'replace
+    (lambda () (display (jsexpr->string (hasheq 'nodes records)))))
+  (rename-file-or-directory tmp (nodes-file) #t))
+
+(define (fresh-id prefix)
+  (string-append prefix (bytes->hex-string (crypto-random-bytes 6))))
+
+;; JSON hands objects over with string keys; the routes read symbols.
+(define (symbolize v)
+  (cond [(hash? v) (for/hasheq ([(k x) (in-hash v)])
+                     (values (if (string? k) (string->symbol k) k) (symbolize x)))]
+        [(list? v) (map symbolize v)]
+        [else v]))
+
+;; Normalizes the engines a node reports: a list of `{id, name, installed}`.
+(define (normalize-engines value)
+  (for/list ([e (in-list (if (list? value) value '()))]
+             #:when (hash? e))
+    (hasheq 'id (or (hash-ref e 'id (hash-ref e 'engineId "")) "")
+            'name (or (hash-ref e 'name "") "")
+            'installed (and (hash-ref e 'installed #f) #t))))
+
+(define (node-online? rec)
+  (> offline-age (- (current-seconds) (hash-ref rec 'lastSeen 0))))
+
+(define (lookup-node account node-id)
+  (call-with-semaphore nodes-lock
+    (lambda ()
+      (define rec (hash-ref (load-nodes) node-id #f))
+      (and rec (equal? (hash-ref rec 'account) account) rec))))
+
+(define (session-alive? rec account)
+  (equal? (session-account (hash-ref rec 'token #f)) account))
+
+;; Returns the record, #f when no such node belongs to the account, or
+;; 'session-dead when the node's session has been closed.
+(define (authed-node account node-id)
+  (define rec (lookup-node account node-id))
+  (cond [(not rec) #f]
+        [(session-alive? rec account) rec]
+        [else 'session-dead]))
+
+(define (node-register! account token name platform engines)
+  (call-with-semaphore nodes-lock
+    (lambda ()
+      ;; Re-registering on the same session keeps the nodeId; a new session
+      ;; (a sign-in after a restart) takes a fresh one.
+      (define existing
+        (for/or ([rec (in-list (hash-values (load-nodes)))])
+          (and (equal? (hash-ref rec 'account) account)
+               (equal? (hash-ref rec 'token #f) token) rec)))
+      (define node-id (or (and existing (hash-ref existing 'nodeId)) (fresh-id "n_")))
+      (define rec (or existing (make-hash (list (cons 'poll-ch (make-async-channel))))))
+      (hash-set! rec 'nodeId node-id)
+      (hash-set! rec 'account account)
+      (hash-set! rec 'name name)
+      (hash-set! rec 'platform platform)
+      (hash-set! rec 'engines engines)
+      (hash-set! rec 'lastSeen (current-seconds))
+      (hash-set! rec 'token token)
+      (hash-set! (load-nodes) node-id rec)
+      (save-nodes!)
+      node-id)))
+
+(define (nodes-value account)
+  (call-with-semaphore nodes-lock
+    (lambda ()
+      (for/list ([rec (in-list (hash-values (load-nodes)))]
+                 #:when (equal? (hash-ref rec 'account) account))
+        (hasheq 'nodeId (hash-ref rec 'nodeId)
+                'name (hash-ref rec 'name)
+                'platform (hash-ref rec 'platform)
+                'engines (hash-ref rec 'engines)
+                'online (node-online? rec)
+                'lastSeen (hash-ref rec 'lastSeen 0)
+                'sessionId (session-prefix (hash-ref rec 'token #f)))))))
+
+;; Engines the node reports, in the engines-list shape the page shows.
+(define (node-engine-values account)
+  (append-map
+   (lambda (rec)
+     (for/list ([e (in-list (hash-ref rec 'engines '()))])
+       (hasheq 'id (format "node:~a:~a" (hash-ref rec 'nodeId) (hash-ref e 'id ""))
+               'name (format "~a · ~a" (hash-ref e 'name (hash-ref e 'id "")) (hash-ref rec 'name))
+               'protocol "node"
+               'installed (and (hash-ref e 'installed #f) #t)
+               'device (hash-ref rec 'name)
+               'nodeId (hash-ref rec 'nodeId))))
+   (nodes-value account)))
+
+;; ---------- jobs ----------------------------------------------------------------
+
+(define jobs-lock (make-semaphore 1))
+(define jobs (make-hash))
+
+(define (lookup-job job-id)
+  (call-with-semaphore jobs-lock (lambda () (hash-ref jobs job-id #f))))
+
+(define (pending-job node-id)
+  (for/or ([job (in-list (hash-values jobs))]
+           #:when (and (equal? (hash-ref job 'nodeId) node-id)
+                       (eq? (unbox (hash-ref job 'status)) 'pending)))
+    job))
+
+(define (finish-job! job outcome)
+  (call-with-semaphore jobs-lock
+    (lambda ()
+      (set-box! (hash-ref job 'status) (hash-ref outcome 'status))
+      (set-box! (hash-ref job 'outcome) outcome)
+      (async-channel-put (hash-ref job 'done-ch) #t)
+      (async-channel-put (hash-ref job 'answer-ch) #f))))
+
+;; Time left before a silent node is treated as gone, counted from its
+;; last event so a slow but answering engine is not cut off early.
+(define (remaining-timeout job)
+  (define elapsed (- (current-seconds) (unbox (hash-ref job 'lastEvent))))
+  (max 1 (- (current-question-timeout) elapsed)))
+
+(define (node-start! node-id local-engine conversation prompt rules agent-id
+                     on-chunk on-question on-tool)
+  (define job-id (fresh-id "j_"))
+  (define job
+    (hasheq 'id job-id
+            'nodeId node-id
+            'conversation conversation
+            'engine local-engine
+            'text prompt
+            'instructions rules
+            'agentId agent-id
+            'status (box 'pending)
+            'reply (box "")
+            'done-ch (make-async-channel)
+            'answer-ch (make-async-channel)
+            'question (box #f)
+            'sinks (hasheq 'on-chunk on-chunk 'on-question on-question 'on-tool on-tool)
+            'lastEvent (box (current-seconds))
+            'outcome (box #f)))
+  (call-with-semaphore jobs-lock (lambda () (hash-set! jobs job-id job)))
+  (define rec (lookup-node (current-account) node-id))
+  (when rec (async-channel-put (hash-ref rec 'poll-ch) job-id))
+  job-id)
+
+(define (node-wait! job-id)
+  (define job (lookup-job job-id))
+  (unless job (raise (exn:fail "node job not found" (current-continuation-marks))))
+  (let loop ()
+    (define waited (sync/timeout (remaining-timeout job) (hash-ref job 'done-ch)))
+    (cond
+      [(not waited)
+       (finish-job! job (hasheq 'status 'error 'message "引擎节点在超时时间内没有回应。"
+                                'reply (unbox (hash-ref job 'reply))))
+       (define outcome (unbox (hash-ref job 'outcome)))
+       (raise (exn:fail (hash-ref outcome 'message "") (current-continuation-marks)))]
+      [else
+       (define outcome (unbox (hash-ref job 'outcome)))
+       (when (eq? (hash-ref outcome 'status) 'error)
+         (raise (exn:fail (hash-ref outcome 'message "") (current-continuation-marks))))
+       outcome])))
+
+(define (node-cancel! job-id)
+  (define job (lookup-job job-id))
+  (and job
+       (let ([status (unbox (hash-ref job 'status))])
+         (if (member status '(pending running))
+             (begin (finish-job! job (hasheq 'status 'cancelled
+                                              'stopReason "cancelled"
+                                              'reply (unbox (hash-ref job 'reply))))
+                    #t)
+             #f))))
+
+(define (node-answer! conversation option-id)
+  (define job
+    (for/or ([candidate (in-list (hash-values jobs))])
+      (and (equal? (hash-ref candidate 'conversation) conversation)
+           (member (unbox (hash-ref candidate 'status)) '(pending running))
+           candidate)))
+  (if job
+      (let ([q (unbox (hash-ref job 'question))])
+        (when q
+          (history-append! conversation
+            (hash 'type "question"
+                  'title (hash-ref q 'title "")
+                  'kind (hash-ref q 'kind "other")
+                  'options (for/list ([o (in-list (hash-ref q 'options '()))])
+                             (hash-ref o 'name ""))
+                  'answer (or option-id "refused"))))
+        (async-channel-put (hash-ref job 'answer-ch) option-id)
+        #t)
+      #f))
+
+;; ---------- remote claim for the chat layer ------------------------------------
+
+(define (engine-report-name rec local)
+  (and rec
+       (for/or ([e (in-list (hash-ref rec 'engines '()))]
+                #:when (equal? (hash-ref e 'id "") local))
+         (hash-ref e 'name ""))))
+
+;; Maps a `node:<nodeId>:<engine>` engine id to its descriptor, or raises
+;; when the node is offline or gone. Local engine ids fall through to #f.
+(define (node-claim engine-id)
+  (define m (regexp-match #rx"^node:([^:]+):(.+)$" engine-id))
+  (and m
+       (let* ([node-id (cadr m)] [local (caddr m)]
+              [rec (lookup-node (current-account) node-id)])
+         (unless (and rec (node-online? rec))
+           (define name (or (engine-report-name rec local) local))
+           (raise (exn:fail
+                   (format "引擎 ~a 在设备 ~a 上，这台设备现在离线。请在那台电脑上打开 Troupe 桌面端并登录。"
+                           name (or (and rec (hash-ref rec 'name "")) "?"))
+                   (current-continuation-marks))))
+         (list node-id local))))
+
+(define (install-node-hooks!)
+  (current-remote-claim node-claim)
+  (current-remote-start node-start!)
+  (current-remote-wait node-wait!)
+  (current-remote-cancel node-cancel!)
+  (current-remote-answer node-answer!))
+
+;; ---------- node-facing routes --------------------------------------------------
+
+(define (node-json data)
+  (response/full 200 #"OK" (current-seconds) #"application/json; charset=utf-8" '()
+                 (list (string->bytes/utf-8 (jsexpr->string data)))))
+
+(define (node-error-response status code message)
+  (response/full status #"Error" (current-seconds) #"application/json; charset=utf-8" '()
+                 (list (string->bytes/utf-8 (jsexpr->string (hasheq 'ok #f 'error code 'message message))))))
+
+(define (job-value job)
+  (hasheq 'jobId (hash-ref job 'id)
+          'conversation (hash-ref job 'conversation)
+          'engine (hash-ref job 'engine)
+          'text (hash-ref job 'text)
+          'instructions (hash-ref job 'instructions "")
+          'agentId (hash-ref job 'agentId #f)))
+
+(define (node-poll! rec engines)
+  (call-with-semaphore nodes-lock
+    (lambda ()
+      (hash-set! rec 'engines engines)
+      (hash-set! rec 'lastSeen (current-seconds))))
+  (save-nodes!)
+  (define job
+    (or (pending-job (hash-ref rec 'nodeId))
+        (let ([wake (sync/timeout poll-interval (hash-ref rec 'poll-ch))])
+          (and wake (lookup-job wake)))))
+  (cond
+    [(and job (equal? (unbox (hash-ref job 'status)) 'pending))
+     (set-box! (hash-ref job 'status) 'running)
+     (node-json (hasheq 'ok #t 'job (job-value job)))]
+    [else (node-json (hasheq 'ok #t 'job #f))]))
+
+(define (node-event! job body)
+  (define conversation (hash-ref job 'conversation))
+  (define sinks (hash-ref job 'sinks))
+  (define reply (hash-ref job 'reply))
+  (define type (hash-ref body 'type ""))
+  (set-box! (hash-ref job 'lastEvent) (current-seconds))
+  (define result (case type
+    [("chunk")
+     (define text (hash-ref body 'text ""))
+     (set-box! reply (string-append (unbox reply) text))
+     (define on-chunk (hash-ref sinks 'on-chunk #f))
+     (when on-chunk (on-chunk text))]
+    [("tool")
+     (define tool (hash-ref body 'tool (hasheq)))
+     (define event
+       (hasheq 'type "tool"
+               'toolCallId (hash-ref tool 'id "")
+               'title (hash-ref tool 'name "")
+               'kind (hash-ref tool 'kind "other")
+               'status (hash-ref tool 'status "")))
+     (history-append! conversation event)
+     (define on-tool (hash-ref sinks 'on-tool #f))
+     (when on-tool (on-tool event))]
+    [("question")
+     (define q (hash-ref body 'question (hasheq)))
+     (define options
+       (for/list ([o (in-list (hash-ref q 'options '()))])
+         (hasheq 'optionId (hash-ref o 'id "")
+                 'name (hash-ref o 'label (hash-ref o 'name ""))
+                 'kind (hash-ref o 'kind "other"))))
+     (define question
+       (hasheq 'id (hash-ref q 'id "")
+               'title (hash-ref q 'title "")
+               'kind (hash-ref q 'kind "other")
+               'options options))
+     (set-box! (hash-ref job 'question) question)
+     (define on-question (hash-ref sinks 'on-question #f))
+     (when on-question (on-question question))]
+    [("done")
+     (finish-job! job (hasheq 'status 'done
+                              'stopReason (hash-ref body 'stopReason "end_turn")
+                              'reply (unbox reply)))]
+    [("error")
+     (finish-job! job (hasheq 'status 'error
+                              'message (hash-ref body 'message "")
+                              'reply (unbox reply)))]
+    [else (node-error-response 400 "bad-event" "unknown event type")]))
+  ;; The unknown-type branch already returned a response; known types
+  ;; fall through with #f and the route answers ok.
+  (if (response? result) result #f))
+
+(define (node-answer-poll! job)
+  (define status (unbox (hash-ref job 'status)))
+  (if (member status '(done cancelled error))
+      (node-json (hasheq 'ok #t 'optionId #f 'finished #t))
+      (let ([v (sync/timeout (current-question-timeout) (hash-ref job 'answer-ch))])
+        (node-json (hasheq 'ok #t 'optionId v)))))
+
+(define (node-close! account node-id)
+  (define rec (lookup-node account node-id))
+  (and rec
+       (begin
+         (session-close! (hash-ref rec 'token #f))
+         (call-with-semaphore nodes-lock (lambda () (hash-remove! (load-nodes) node-id)))
+         (save-nodes!)
+         (for ([job (in-list (hash-values jobs))]
+               #:when (equal? (hash-ref job 'nodeId) node-id))
+           (finish-job! job (hasheq 'status 'error 'message "设备已下线"
+                                    'reply (unbox (hash-ref job 'reply)))))
+         (nodes-value account))))
+
+;; Shared auth check for the node-facing routes: #f is "no such node",
+;; 'session-dead is a closed session, otherwise the record itself.
+(define (node-auth-response account node-id)
+  (define rec (authed-node account node-id))
+  (cond [(not rec) (node-error-response 404 "no-such-node" "no such node")]
+        [(eq? rec 'session-dead) (node-error-response 401 "session-expired" "session closed; sign in again")]
+        [else rec]))
+
+(define (node-event-route body)
+  (define account (current-account))
+  (define node-id (hash-ref body 'nodeId ""))
+  (define job-id (hash-ref body 'jobId ""))
+  (define rec (node-auth-response account node-id))
+  (if (response? rec)
+      rec
+      (let ([job (lookup-job job-id)])
+        (if (or (not job) (not (equal? (hash-ref job 'nodeId) node-id))
+                (not (member (unbox (hash-ref job 'status)) '(pending running))))
+            (node-error-response 404 "no-such-job" "no such job")
+            (or (node-event! job body) (node-json (hasheq 'ok #t)))))))
+
+(define (node-job-response account node-id job-id)
+  (define rec (node-auth-response account node-id))
+  (if (response? rec)
+      rec
+      (let ([job (lookup-job job-id)])
+        (if (or (not job) (not (equal? (hash-ref job 'nodeId) node-id)))
+            (node-error-response 404 "no-such-job" "no such job")
+            job))))
+
+(define-api-routes node-routes
+  [(POST "api/node/register" #:returns GValue)
+   (node-register [name GString] [platform GString] [engines GValue])
+   (define token (request-session-token (current-http-request)))
+   (if (not token)
+       (node-error-response 401 "account-required" "sign in first")
+       (let ([node-id (node-register! (current-account) token name platform
+                                       (normalize-engines (symbolize engines)))])
+         (node-json (hasheq 'ok #t 'nodeId node-id 'interval poll-interval))))]
+
+  [(POST "api/node/poll" #:returns GValue)
+   (node-poll [nodeId GString] [engines GValue])
+   (define rec (node-auth-response (current-account) nodeId))
+   (if (response? rec) rec (node-poll! rec (normalize-engines (symbolize engines))))]
+
+  [(POST "api/node/event" #:returns GValue)
+   (node-event)
+   (node-event-route (symbolize (request-json-body (current-http-request))))]
+
+  [(POST "api/node/answer" #:returns GValue)
+   (node-answer [nodeId GString] [jobId GString])
+   (define job (node-job-response (current-account) nodeId jobId))
+   (if (response? job) job (node-answer-poll! job))]
+
+  [(POST "api/node/cancel" #:returns GValue)
+   (node-cancel [nodeId GString] [jobId GString])
+   (define job (node-job-response (current-account) nodeId jobId))
+   (if (response? job) job
+       (node-json (hasheq 'ok #t 'cancelled (eq? (unbox (hash-ref job 'status)) 'cancelled))))]
+
+  [(POST "api/nodes" #:returns GValue)
+   (nodes)
+   (node-json (hasheq 'ok #t 'nodes (nodes-value (current-account))))]
+
+  [(POST "api/nodes/close" #:returns GValue)
+   (nodes-close [nodeId GString])
+   (define result (node-close! (current-account) nodeId))
+   (if result
+       (node-json (hasheq 'ok #t 'nodes result))
+       (node-error-response 404 "no-such-node" "no such node"))])

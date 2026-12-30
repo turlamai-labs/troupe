@@ -115,6 +115,15 @@ next tarball the same way.
 
 The machine has no desktop, so the engines it can use are the CLIs
 installed and signed in on it. The Engines page of the installation
-shows which ones are available. A desktop app that connects to this
-server and offers its own local engine as a compute node is planned,
-not implemented.
+shows which ones are available.
+
+A desktop client can also act as an engine node for this server: signed
+in to the same account, it reports its local engines over the node
+routes and long-polls for turns. The server adds those engines to the
+engine list, so an agent bound to one of them runs on that desktop
+machine rather than on the server. The node connects out to whatever
+server address the desktop client is configured against; this README
+names no address. On the server side there is nothing extra to
+configure: connected nodes appear under Settings › Devices › Engine
+nodes, where a node can be signed out. The protocol is documented in
+`docs/NODE-PROTOCOL.md`.
