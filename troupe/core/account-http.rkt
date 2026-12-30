@@ -19,13 +19,19 @@
          "account-id.rkt"
          "accounts.rkt")
 (require (only-in "accounts.rkt" session-account sessions-of-account session-close-by-id!
-                  account-snapshot restore-snapshot))
+                  account-snapshot restore-snapshot
+                  account-expired?))
 
 (provide wrap-routes-for-accounts
          account-routes
          native-request?
          request-account
+         request-admin
          request-session-token
+         request-device-name
+         session-cookie
+         account->value
+         json-response/status
          current-http-request)
 
 ;; The raw request of the route being served, for the sign-in routes that
@@ -68,8 +74,12 @@
 (define (request-account req)
   (define token (request-session-token req))
   (define from-session (and token (session-account token)))
+  ;; A session of an expired account is not signed in: the protected
+  ;; routes ask for sign-in again. The renewal route resolves the session
+  ;; directly instead of going through this gate.
   (define account
-    (or (and from-session (account-exists? from-session) from-session)
+    (or (and from-session (account-exists? from-session)
+             (not (account-expired? from-session)) from-session)
         (and (or (native-request? req) (null? (accounts-load)))
              default-account)))
   ;; A request that a session carried counts as use of that session, so
@@ -149,13 +159,22 @@
 
 (define (account->value a)
   (hasheq 'id (hash-ref a 'id) 'name (hash-ref a 'name) 'role (hash-ref a 'role "member")
-          'created (hash-ref a 'created 0)))
+          'created (hash-ref a 'created 0) 'expires (hash-ref a 'expires #f)))
 
 ;; The account of the request, in the page's shape.
 (define (me-value req)
   (define id (request-account req))
   (cond
-    [(not id) (hasheq 'ok #f 'error "account-required")]
+    [(not id)
+     ;; An expired session still identifies its account so the page can
+     ;; say the service expired and offer a renewal code, instead of a
+     ;; generic sign-in prompt.
+     (define token (request-session-token req))
+     (define sid (and token (session-account token)))
+     (define a (and sid (account-record sid)))
+     (if (and a (account-expired? sid))
+         (hasheq 'ok #f 'error "license-expired" 'account (account->value a) 'expired #t)
+         (hasheq 'ok #f 'error "account-required"))]
     [else
      (define a (or (account-record id) (hasheq 'id id 'name "Owner" 'role "admin" 'created 0)))
      (hasheq 'ok #t 'account (account->value a) 'claimed (not (null? (accounts-load))))]))
@@ -186,9 +205,13 @@
    (define token (session-open! name password (request-device-name (current-http-request))))
    (if token
        (let ([a (account-record (session-account token))])
-         (json-response/status 200 (hasheq 'ok #t 'account (account->value a))
-                               (list (session-cookie token)
-                                     (header #"X-Troupe-Session" (string->bytes/utf-8 token)))))
+         (cond
+           [(account-expired? (hash-ref a 'id))
+            (error-response 403 "license expired; redeem a code to continue" "license-expired")]
+           [else
+            (json-response/status 200 (hasheq 'ok #t 'account (account->value a))
+                                  (list (session-cookie token)
+                                        (header #"X-Troupe-Session" (string->bytes/utf-8 token))))]))
        (error-response 401 "wrong name or password" "bad-credentials"))]
 
   [(POST "api/account/logout" #:returns GValue)
@@ -299,15 +322,20 @@
 ;; sign-in routes.
 (define open-paths
   (list "api/health" "api/app/meta" "api/engines" "api/account/me" "api/account/claim"
-        "api/account/login" "api/account/logout"))
+        "api/account/login" "api/account/logout"
+        ;; redeem opens an account without a session; renew stays reachable
+        ;; for a session whose account has expired.
+        "api/license/redeem" "api/license/renew"))
 
 (define (route-path r)
   (string-join (map (lambda (s) (if (param? s) ":param" s)) (route-segments r)) "/"))
 
 ;; Rebuilds every route so its handler runs under the request's account.
-(define (wrap-routes-for-accounts routes)
+;; `extra` holds route tables from neighbouring modules (the license
+;; routes), appended the same way account-routes are.
+(define (wrap-routes-for-accounts routes [extra '()])
   (define make-route
-    (struct-type-make-constructor (let-values ([(t _) (struct-info (first (append routes account-routes)))]) t)))
+    (struct-type-make-constructor (let-values ([(t _) (struct-info (first (append routes account-routes extra)))]) t)))
   (define (wrap r)
     (define h (route-handler r))
     (define open? (member (route-path r) open-paths))
@@ -334,4 +362,4 @@
                           (wrap-streaming result (unbox snapshot-box)))
                         (error-response 401 "account required" "account-required"))))
                 (route-permission r) (route-resource r) (route-schema r) (route-named-types r)))
-  (append (map wrap routes) (map wrap account-routes)))
+  (append (map wrap routes) (map wrap account-routes) (map wrap extra)))

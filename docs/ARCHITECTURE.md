@@ -36,8 +36,9 @@
 - 目录：安装根目录 `troupe-root`（默认是平台配置目录下的 `Troupe/`）。根目录只放三样共享的东西：账号注册表 `accounts.json`（id、名字、角色 admin / member、密码的 scrypt 哈希）、会话表 `sessions.json`（令牌的 SHA-256，30 天过期）、引擎与环境（`engines.json`、`environment.json`，因为它们属于这台机器）。其余全部在 `accounts/<账号 id>/` 下：名册、成员、对话工作目录、技能目录、应用、日程、设置、连接、审计和交付。Core 里十几个「当前文件」参数由 `with-account` 一次性切到账号目录（`troupe/core/accounts.rkt`），操作表本身不知道账号存在，所以隔离是在参数层做的，不用逐个改用例。
 - 迁移：启动时 `migrate-legacy-layout!` 把根目录里旧版的散文件搬进 `accounts/default/`；目标已经存在就不搬，账号目录里已有的文件永远优先。
 - 第一个账号：没人认领时，设置页显示「设为管理员」；认领的账号 id 固定为 `default`，这样桌面壳里已有的数据就归主人。之后管理员在设置页邀请成员（名字 + 初始密码），成员登录后自己改密码。密码用 scrypt（libcrypto，N=16384）存哈希。
+- 开通码（托管版）：账号只属于云服务。管理员生成开通码（有效期天数、备注），访客在桌面客户端的连接页或手机浏览器凭码开通账号；码用掉即绑定账号，账号注册表带 `expires`（epoch 秒）有效期。登录时账号已到期答 403 `license-expired`；到期账号的会话在受保护路由上视为未登录，续期路由仍可达，凭新码延长有效期。码注册表 `licenses.json` 在安装根目录。支付以后接在「生成开通码」这一步，码就是支付要插入的缝。
 - 登录：`POST api/account/login` 校验后发 `Set-Cookie: troupe_session=…; HttpOnly; SameSite=Strict`，浏览器之后靠 cookie；CLI 或别的客户端可以用 `X-Troupe-Session` 头。改密码、登出、被移除都会让该账号的会话全部失效。
-- 请求怎么认账号（`troupe/core/account-http.rkt`）：所有 API 路由外面包一层，按顺序判定——带会话头或 cookie 就是对应账号；没带但带的是桌面壳窗口自己的 API 令牌（`main.rkt` 每次启动生成，只交给它的 WebView），或者注册表还是空的，就是 `default`；其余答 401 `account-required`，页面收到后弹出登录层。健康检查、应用页面、引擎列表、登录/登出/认领这几条路由不需要登录。
+- 请求怎么认账号（`troupe/core/account-http.rkt`）：所有 API 路由外面包一层，按顺序判定——带会话头或 cookie 就是对应账号；没带但带的是桌面壳窗口自己的 API 令牌（`main.rkt` 每次启动生成，只交给它的 WebView），或者注册表还是空的，就是 `default`；其余答 401 `account-required`，页面收到后弹出登录层。健康检查、应用页面、引擎列表、登录/登出/认领、开通码开通与续期这几条路由不需要登录。
 - 命令行与 MCP：`troupe-cli`、`troupe mcp` 和飞书渠道在 `TROUPE_ACCOUNT` 环境变量指定的账号里跑（默认 `default`）；引擎给 Troupe 的 MCP 服务器传当前账号，所以对话里的 `apps.*` 操作落在对话所属的账号。日程运行器按账号各起一个。
 - 还没做：局域网入口上第一个访问的人可以先认领（托管版要改成凭安装令牌认领）；交付 worker 还是机器级单实例，读主人的设置；某些宿主（如 Doubao）启动 MCP 时清空环境变量，`TROUPE_ACCOUNT` 会丢而退回主人账号。
 

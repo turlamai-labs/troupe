@@ -2103,7 +2103,11 @@ function accountError(j) {
     'bad-credentials': ['名字或密码不对', 'Wrong name or password'],
     'already-claimed': ['这台安装已经有管理员了', 'This installation already has an owner'],
     'forbidden': ['只有管理员能做这件事', 'Only the admin can do that'],
-    'protected': ['管理员账户不能移除', 'The admin account cannot be removed']
+    'protected': ['管理员账户不能移除', 'The admin account cannot be removed'],
+    'name-taken': ['这个名字已经被占用', 'That name is taken'],
+    'no-such-code': ['开通码不存在、已作废或已被使用', 'This code is unknown, used or revoked'],
+    'license-expired': ['服务已到期，用开通码续期后继续使用', 'Your service has expired; redeem a code to continue'],
+    'invalid-args': ['填写的内容不对，检查后再试', 'Check what you filled in and try again']
   };
   if (!j || !j.error) return '';
   var c = codes[j.code];
@@ -2141,11 +2145,68 @@ function apiPost(path, body) {
   return rawFetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
     .then(function (r) { return r.text().then(function (t) { var j; try { j = JSON.parse(t); } catch (e) { throw new Error(path + ' -> ' + r.status + ' ' + t.slice(0, 60)); } j._status = r.status; return j; }); });
 }
+// The admin's activation codes: generate one with a validity period, see
+// who redeemed which, and revoke one before it is used.
+function renderLicenseCodes(card) {
+  var box = card.querySelector('.license-codes');
+  if (!box) { box = h('div', 'license-codes'); card.appendChild(box); }
+  box.textContent = '';
+  var days = textField(L('有效期天数', 'Valid days'), 'licDays');
+  days.querySelector('input').type = 'number';
+  days.querySelector('input').min = '1';
+  days.querySelector('input').max = '3650';
+  days.querySelector('input').value = '30';
+  var note = textField(L('备注', 'Note'), 'licNote');
+  box.appendChild(formRow([days, note], L('生成', 'Generate'),
+    L('凭开通码开通账号，有效期从开通时算起；支付以后接在生成这一步。', 'A code opens an account; the validity starts at redemption. Payment plugs into this step later.'),
+    function (done, btn) {
+      var d = parseInt(days.querySelector('input').value, 10);
+      if (!d || d < 1 || d > 3650) { done(L('天数在 1 到 3650 之间', 'Days must be between 1 and 3650')); return; }
+      btn.disabled = true;
+      post('license/codes/create', { days: d, note: note.querySelector('input').value, count: 1 }, function (j) {
+        btn.disabled = false;
+        if (!j.ok) { done(accountError(j)); return; }
+        setStatus(L('已生成开通码', 'Code generated')); renderLicenseCodes(card);
+      });
+    }));
+  apiPost('/api/license/codes').then(function (j) {
+    if (!j.ok) return;
+    (j.codes || []).forEach(function (c) {
+      var right = h('span'); right.style.cssText = 'display:inline-flex;gap:8px';
+      var copy = h('button', 'sm', L('复制', 'Copy'));
+      copy.addEventListener('click', function () {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(c.code).then(function () { setStatus(L('已复制开通码', 'Code copied')); }).catch(function () { setStatus(c.code); });
+        } else { setStatus(c.code); }
+      });
+      var state, desc = L('有效期 ', 'Valid for ') + c.days + L(' 天', ' days');
+      if (c.revoked) { state = pill('offline', L('已作废', 'Revoked')); }
+      else if (c.redeemedBy) {
+        state = pill('idle', L('已开通', 'Redeemed'));
+        desc += ' · ' + L('已开通', 'by ') + (c.redeemedName || c.redeemedBy) + (c.redeemedAt ? ' ' + relWhen(c.redeemedAt) : '');
+      } else { state = pill('idle', L('未使用', 'Open')); }
+      if (!c.revoked && !c.redeemedBy) {
+        var revoke = h('button', 'sm', L('作废', 'Revoke'));
+        revoke.addEventListener('click', function () {
+          if (!window.confirm(L('作废开通码 ' + c.code + '？', 'Revoke code ' + c.code + '?'))) return;
+          post('license/codes/revoke', { code: c.code }, function (r) {
+            if (!r.ok) { setStatus(accountError(r)); return; }
+            setStatus(L('开通码已作废', 'Code revoked')); renderLicenseCodes(card);
+          });
+        });
+        right.appendChild(revoke);
+      }
+      right.appendChild(state);
+      right.appendChild(copy);
+      box.appendChild(settingRow(tag(c.code, true), desc, right));
+    });
+  }).catch(function (e) { setStatus(L('读取开通码失败：' + errorReason(e.message), 'Could not read codes: ' + errorReason(e.message))); });
+}
 function renderAccounts(card) {
   var loading = h('div', 'setting', L('读取中…', 'Loading…')); card.appendChild(loading);
   apiPost('/api/account/me').then(function (j) {
     loading.remove();
-    if (!j.ok) { requireLogin(); return; }
+    if (!j.ok) { requireLogin(j.expired ? 'renew' : 'login'); return; }
     me = j.account; var claimed = !!j.claimed;
     var who = h('span'); who.style.cssText = 'display:inline-flex;align-items:center;gap:8px';
     who.appendChild(h('span', 'pill idle', me.role === 'admin' ? L('管理员', 'admin') : L('成员', 'member')));
@@ -2185,6 +2246,7 @@ function renderAccounts(card) {
       card.appendChild(settingRow(L('这台设备', 'This device'), L('退出后要重新登录。', 'You sign in again to come back.'), out));
     }
     if (me.role !== 'admin') return;
+    renderLicenseCodes(card);
     apiPost('/api/accounts').then(function (j) {
       if (!j.ok) return;
       j.accounts.filter(function (a) { return a.id !== me.id; }).forEach(function (a) {
@@ -2218,27 +2280,84 @@ function renderAccounts(card) {
   }).catch(function (e) { loading.remove(); setStatus(L('账户信息读不到：', 'Could not read the account: ') + (e && errorReason(e.message) ? errorReason(e.message) : e)); });
 }
 // The sign-in sheet: shown over the page until the session is back.
-function requireLogin() {
-  if ($('login')) return;
+// mode: 'login' (name + password), 'redeem' (open an account with a code),
+// 'renew' (extend an expired account with a code).
+function requireLogin(mode) {
+  var existing = $('login');
+  if (existing) existing.remove();
   var o = h('div', 'login'); o.id = 'login';
   var card = h('div', 'login-card');
-  card.appendChild(h('h2', null, L('登录', 'Sign in')));
-  card.appendChild(h('p', 'sub', L('这台 Troupe 有账户了，用你的名字和密码登录。', 'This Troupe has accounts. Sign in with your name and password.')));
-  var n = textField(L('名字', 'Name'), 'loginName');
-  var pw = passwordField(L('密码', 'Password'), 'loginPw');
-  pw.querySelector('input').autocomplete = 'current-password';
+  var title = h('h2', null, '');
+  var sub = h('p', 'sub', '');
+  var fields = h('div');
   var err = h('div', 'login-error');
-  var b = h('button', 'primary', L('登录', 'Sign in'));
-  function submit() {
-    b.disabled = true; err.textContent = '';
-    rawFetch('/api/account/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: n.querySelector('input').value, password: pw.querySelector('input').value }) })
-      .then(function (r) { return r.json(); }).then(function (j) { b.disabled = false; if (j.ok) location.reload(); else err.textContent = accountError(j); })
-      .catch(function () { b.disabled = false; err.textContent = L('连不上服务器', 'The server did not answer'); });
-  }
-  b.addEventListener('click', submit);
-  pw.querySelector('input').addEventListener('keydown', function (e) { if (e.key === 'Enter') submit(); });
-  card.appendChild(n); card.appendChild(pw); card.appendChild(err); card.appendChild(b);
+  var action = h('button', 'primary', '');
+  var link = h('button', 'quiet sm', '');
+  link.style.marginTop = '8px';
+  card.appendChild(title); card.appendChild(sub); card.appendChild(fields);
+  card.appendChild(err); card.appendChild(action); card.appendChild(link);
   o.appendChild(card); document.body.appendChild(o);
+
+  function field(type, labelText, id, autocomplete) {
+    var f = h('div', 'field'); var lab = h('label', null, labelText); lab.setAttribute('for', id);
+    var i = document.createElement('input'); i.type = type; i.id = id; i.autocomplete = autocomplete || '';
+    f.appendChild(lab); f.appendChild(i); return f;
+  }
+  function answer(url, body, btn, onOk, onFail) {
+    btn.disabled = true; err.textContent = '';
+    rawFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json(); }).then(function (j) {
+        btn.disabled = false;
+        if (j.ok) onOk(j); else if (onFail) onFail(j); else err.textContent = accountError(j);
+      }).catch(function () { btn.disabled = false; err.textContent = L('连不上服务器', 'The server did not answer'); });
+  }
+
+  var views = {
+    login: function () {
+      title.textContent = L('登录', 'Sign in');
+      sub.textContent = L('这台 Troupe 有账户了，用你的名字和密码登录。', 'This Troupe has accounts. Sign in with your name and password.');
+      var n = field('text', L('名字', 'Name'), 'loginName');
+      var pw = field('password', L('密码', 'Password'), 'loginPw', 'current-password');
+      fields.textContent = ''; fields.appendChild(n); fields.appendChild(pw);
+      action.textContent = L('登录', 'Sign in');
+      link.textContent = L('有开通码？开通账号', 'Have a code? Open an account');
+      link.onclick = function () { views.redeem(); };
+      action.onclick = function () {
+        answer('/api/account/login', { name: n.querySelector('input').value, password: pw.querySelector('input').value }, action,
+          function () { location.reload(); },
+          function (j) { if (j.code === 'license-expired') views.renew(accountError(j)); else err.textContent = accountError(j); });
+      };
+    },
+    redeem: function () {
+      title.textContent = L('开通账号', 'Open an account');
+      sub.textContent = L('凭开通码注册；开通后用名字和密码登录。', 'Register with a code; then sign in with your name and password.');
+      var c = field('text', L('开通码', 'Activation code'), 'redeemCode');
+      var n = field('text', L('名字', 'Name'), 'redeemName');
+      var pw = field('password', L('密码（至少 8 个字符）', 'Password (8 characters at least)'), 'redeemPw', 'new-password');
+      fields.textContent = ''; fields.appendChild(c); fields.appendChild(n); fields.appendChild(pw);
+      action.textContent = L('开通账号', 'Open account');
+      link.textContent = L('返回登录', 'Back to sign in');
+      link.onclick = function () { views.login(); };
+      action.onclick = function () {
+        answer('/api/license/redeem', { code: c.querySelector('input').value.trim(), name: n.querySelector('input').value, password: pw.querySelector('input').value }, action,
+          function () { location.reload(); });
+      };
+    },
+    renew: function (message) {
+      title.textContent = L('续期服务', 'Renew your service');
+      sub.textContent = message || L('服务已到期，输入新的开通码延长有效期。', 'Your service has expired. Enter a new code to extend it.');
+      var c = field('text', L('开通码', 'Activation code'), 'renewCode');
+      fields.textContent = ''; fields.appendChild(c);
+      action.textContent = L('续期', 'Renew');
+      link.textContent = L('返回登录', 'Back to sign in');
+      link.onclick = function () { views.login(); };
+      action.onclick = function () {
+        answer('/api/license/renew', { code: c.querySelector('input').value.trim() }, action,
+          function () { location.reload(); });
+      };
+    }
+  };
+  (views[mode] || views.login)();
 }
 
 // ---- boot --------------------------------------------------------------------------------
@@ -2272,6 +2391,11 @@ document.addEventListener('contextmenu', function (e) {
   // The roster comes from the Core before anything is edited: the
   // fixture agents never stand in for the owner's own.
   if (live) refreshAgents(function () { if (current.view === 'chat') renderThread(); });
+  // An expired session still reaches /api/account/me: say so and offer a
+  // renewal code instead of a generic sign-in prompt.
+  apiPost('/api/account/me').then(function (j) {
+    if (j && j.expired) setStatusAction(accountError(j), L('开通码续期', 'Redeem code'), function () { requireLogin('renew'); });
+  }).catch(function () {});
   // Phone: without an explicit page the sidebar is the landing screen.
   if (current.narrow && !(q && (q.get('view') || q.get('chat')))) { current.open = false; syncLayout(); }
   if (q && q.get('panel') === '1') { var art = threads[current.chat].filter(function (i) { return i.type === 'artifact'; })[0]; if (art) openDetail(art.name); }

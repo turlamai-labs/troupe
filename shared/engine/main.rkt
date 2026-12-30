@@ -32,6 +32,7 @@
          (only-in "../../troupe/core/account-http.rkt" wrap-routes-for-accounts
                                                native-request? current-http-request)
          (only-in "../../troupe/core/node-server.rkt" node-routes node-engine-values install-node-hooks!)
+         (only-in "../../troupe/core/license-http.rkt" license-routes)
          "../../troupe/core/delivery.rkt"
          glaze/browser
          "updater.rkt")
@@ -590,4 +591,4 @@
 
 ;; Every route runs under the request's account (see account-http.rkt): the
 ;; session cookie decides, and the sign-in routes join the table.
-(define api (wrap-routes-for-accounts (append api-routes node-routes)))
+(define api (wrap-routes-for-accounts api-routes (append node-routes license-routes)))
