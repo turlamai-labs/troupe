@@ -446,7 +446,7 @@ function confirmDialog(opts) {
     card.appendChild(h('h2', null, opts.title)).id = 'confirmTitle';
     if (opts.body) card.appendChild(h('p', 'sub', opts.body));
     var row = h('div', 'confirm-row');
-    var cancel = h('button', 'quiet', L('取消', 'Cancel')); var ok = h('button', opts.danger ? 'danger' : 'primary', opts.ok || L('确定', 'OK'));
+    var cancel = h('button', 'quiet', L('取消', 'Cancel')); var ok = h('button', opts.danger ? 'destructive' : 'primary', opts.ok || L('确定', 'OK'));
     function done(v) { o.remove(); document.removeEventListener('keydown', key, true); resolve(v); }
     function key(e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); } }
     cancel.addEventListener('click', function () { done(false); });
@@ -1762,6 +1762,9 @@ function renderMcp(body) {
   card.appendChild(form); s.appendChild(card); body.appendChild(s);
 }
 if (live) loadMcp(function () { if (current.view === 'settings' && settingsTab === 'connectors') renderSettings(); });
+// A titled block of a settings page, and one label/description/control row.
+function settingsSection(title, sub) { var s = h('div', 'section'); s.style.marginBottom = '0'; var hd = h('div', 'section-head'); hd.appendChild(h('h2', null, title)); if (sub) hd.appendChild(h('span', 'sub', sub)); s.appendChild(hd); return s; }
+function settingsRow(label, desc, control) { var r = h('div', 'setting'); var t = h('span', 'txt'); t.appendChild(h('div', 'l', label)); if (desc) t.appendChild(h('div', null, desc)); r.appendChild(t); if (control) r.appendChild(control); return r; }
 // The Lark channel (POST /api/lark): the long connection's state, the app
 // credentials, the member that answers and the bound owner.
 var liveLark = null;
@@ -1771,10 +1774,13 @@ function loadLark(after) {
   }).catch(function () { liveLark = {}; if (after) after(); });
 }
 if (live) loadLark(function () { if (current.view === 'settings' && settingsTab === 'channels') renderSettings(); });
-function renderLark(body) {
+// The Lark part of the Channels page: the long connection's state, the
+// app credentials, the member that answers and the bound owner. `box` is
+// the page section the card goes into.
+function renderLark(box) {
   var st = liveLark || {};
-  var s = section(L('飞书', 'Lark'), L('在飞书里给机器人发消息，智能体就在那里回答。私聊里第一个发消息的人成为主人；群里只有主人 @机器人 时才回答。', 'Write to the bot in Lark and an agent answers there. The first person to write privately becomes the owner; in a group only the owner, naming the bot, gets an answer.'));
-  var card = h('div', 'card'); card.style.padding = '0 16px';
+  var s = box;
+  s.appendChild(h('div', 'section-head')).appendChild(h('h3', null, L('飞书', 'Lark'))); var card = h('div', 'card'); card.style.padding = '0 16px';
   function row(label, desc, control) { var r = h('div', 'setting'); var t = h('span', 'txt'); t.appendChild(h('div', 'l', label)); if (desc) t.appendChild(h('div', null, desc)); r.appendChild(t); if (control) r.appendChild(control); return r; }
   function labelled(text, node) { var w = h('label', null, text); w.style.display = 'flex'; w.style.flexDirection = 'column'; w.style.gap = '4px'; w.style.fontSize = '12.5px'; w.appendChild(node); return w; }
   var states = { online: L('已连接', 'Connected'), connecting: L('连接中', 'Connecting'), error: L('连接失败', 'Failed'), off: L('未开启', 'Off') };
@@ -1810,7 +1816,7 @@ function renderLark(body) {
     });
     card.appendChild(row(L('主人', 'Owner'), st.owner, un));
   }
-  s.appendChild(card); body.appendChild(s);
+  s.appendChild(card);
 }
 function renderSettings() {
   var TAB_TITLES = { engines: L('引擎', 'Engines'), connectors: L('连接', 'Connectors'), channels: L('渠道', 'Channels'), notify: L('通知', 'Notifications'), access: L('访问', 'Access'), devices: L('设备', 'Devices'), account: L('账户与外观', 'Account and appearance') };
@@ -1821,8 +1827,7 @@ function renderSettings() {
   $('settingsNav').parentNode.classList.toggle('no-tabs', manage);
   $('settingsNav').querySelectorAll('.nav-item').forEach(function (b) { if (b.getAttribute('data-s') === settingsTab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   var body = $('settingsBody'); body.textContent = '';
-  function section(title, sub) { var s = h('div', 'section'); s.style.marginBottom = '0'; var hd = h('div', 'section-head'); hd.appendChild(h('h2', null, title)); if (sub) hd.appendChild(h('span', 'sub', sub)); s.appendChild(hd); return s; }
-  function setting(label, desc, control) { var r = h('div', 'setting'); var t = h('span', 'txt'); t.appendChild(h('div', 'l', label)); if (desc) t.appendChild(h('div', null, desc)); r.appendChild(t); if (control) r.appendChild(control); return r; }
+  var section = settingsSection, setting = settingsRow;
   function toggle(on, onChange) { var l = h('label', 'switch'); var i = document.createElement('input'); i.type = 'checkbox'; i.checked = !!on; i.addEventListener('change', function () { onChange(i.checked); }); l.appendChild(i); return l; }
   if (settingsTab === 'engines') {
     var s = section(L('引擎', 'Engines'), L('智能体思考用的工具。登录一次，所有智能体共用；也可以直接用这台电脑上已经登录的命令行工具。', 'The tools agents think with. Sign in once and every agent shares it, or reuse a CLI that is already signed in on this computer.'));
@@ -1924,10 +1929,11 @@ function renderSettings() {
       }).catch(function (e) { setStatus(L('读取设备失败：' + e.message, 'Could not read devices: ' + e.message)); });
   } else if (settingsTab === 'channels') {
     var s7 = section(L('渠道', 'Channels'), L('你已有的聊天工具和别的客户端，可以直接找到你的智能体。', 'The chat tools you already use, and other clients, can reach your agents.'));
-    if (live) { renderLark(body); }
+    if (live) { renderLark(s7); }
     var c7 = h('div', 'card'); c7.style.padding = '0 16px';
     if (live) {
       // The MCP server every client can add (POST /api/lark shows the Lark side above).
+      s7.appendChild(h('div', 'section-head')).appendChild(h('h3', null, L('其他客户端', 'Other clients')));
       var snip = h('span', 'mono', 'racket app/mcp.rkt');
       c7.appendChild(setting(L('MCP 客户端', 'MCP clients'), L('Claude、ZCode 或任何 MCP 客户端把 Troupe 加为服务器，就能和智能体对话、把活交给别的智能体。', 'Claude, ZCode or any MCP client adds Troupe as a server to talk to agents and hand work to another agent.'), snip));
     } else {

@@ -347,8 +347,8 @@ button.primary { background: var(--accent); color: var(--accent-foreground); bor
 button.primary:hover { filter: brightness(1.08); }
 button.quiet { background: transparent; border-color: transparent; color: var(--muted); }
 button.quiet:hover { background: var(--surface-2); color: var(--text); }
-button.danger { background: var(--danger); color: #fff; border-color: transparent; font-weight: 500; }
-button.danger:hover { filter: brightness(1.08); }
+button.destructive { background: var(--danger); color: #fff; border-color: transparent; font-weight: 500; }
+button.destructive:hover { filter: brightness(1.08); }
 /* A question before something that cannot be undone. */
 .confirm { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.35); padding: var(--space-4); }
 .confirm-card { width: 100%; max-width: 400px; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg, 0 8px 24px rgba(0, 0, 0, 0.08)); padding: var(--space-5); display: flex; flex-direction: column; gap: var(--space-3); }
@@ -742,6 +742,7 @@ td.files { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
 .section:last-child { margin-bottom: 0; }
 .section-head { display: flex; align-items: baseline; gap: var(--space-3); }
 .section-head h2 { font-size: 16px; font-weight: 600; margin: 0; }
+.section-head h3 { font-size: 14px; font-weight: 600; margin: 0; }
 .section-head .sub { font-size: 13px; color: var(--muted); flex: 1; }
 .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius-lg); }
 .card > .row-item { border-radius: var(--radius-lg); min-height: 68px; padding: var(--space-3) var(--space-4); }
