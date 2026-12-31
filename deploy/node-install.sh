@@ -3,7 +3,8 @@
 # a home machine). Idempotent: re-running upgrades the bundle in
 # /opt/troupe-node and keeps the saved client.json in the state directory.
 #
-#   sudo bash node-install.sh                                   # interactive
+#   curl -fsSL <hub>/download/node-install.sh -o node-install.sh
+#   sudo bash node-install.sh                                   # interactive; bundle from <hub>
 #   sudo TROUPE_SERVER=https://host TROUPE_ACCOUNT=alice \
 #        TROUPE_PASSWORD=… bash node-install.sh                 # non-interactive
 #
@@ -104,34 +105,6 @@ if [ -n "$missing" ]; then
     || echo "warning: could not install$missing; the node may fail to start" >&2
 fi
 
-# ---------- bundle ------------------------------------------------------------------------------
-
-find_bundle() {
-  if [ -n "${TROUPE_NODE_TARBALL:-}" ] && [ -f "$TROUPE_NODE_TARBALL" ]; then
-    echo "$TROUPE_NODE_TARBALL"; return
-  fi
-  SCRIPT_DIR=$(dirname "$0")
-  ls "$SCRIPT_DIR"/troupe-node-*.tar.gz 2>/dev/null | head -n1
-  [ -f /opt/troupe-node/troupe-node.tar.gz ] && echo /opt/troupe-node/troupe-node.tar.gz
-}
-
-TARBALL=$(find_bundle || true)
-[ -n "$TARBALL" ] && [ -f "$TARBALL" ] || {
-  echo "node bundle not found: place troupe-node-*.tar.gz next to this script or set TROUPE_NODE_TARBALL" >&2
-  exit 1
-}
-
-echo "unpacking $TARBALL into $NODE_DIR"
-TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
-tar -xzf "$TARBALL" -C "$TMP"
-SRC=$(find "$TMP" -maxdepth 1 -type d -name 'troupe-node-*' | head -n1)
-[ -n "$SRC" ] || { echo "bundle does not contain a troupe-node-* directory" >&2; exit 1; }
-rm -rf "$NODE_DIR"
-mkdir -p "$NODE_DIR"
-cp -R "$SRC/." "$NODE_DIR/"
-chmod +x "$NODE_DIR/run.sh"
-
 # ---------- service user ------------------------------------------------------------------------
 
 if ! id -u "$NODE_USER" >/dev/null 2>&1; then
@@ -167,6 +140,40 @@ if [ "$have_saved" = no ]; then
   fi
 fi
 
+# ---------- bundle -------------------------------------------------------------------------------
+
+find_bundle() {
+  if [ -n "${TROUPE_NODE_TARBALL:-}" ] && [ -f "$TROUPE_NODE_TARBALL" ]; then
+    echo "$TROUPE_NODE_TARBALL"; return
+  fi
+  SCRIPT_DIR=$(dirname "$0")
+  local_tgz=$(ls "$SCRIPT_DIR"/troupe-node-*.tar.gz 2>/dev/null | head -n1)
+  [ -n "$local_tgz" ] && { echo "$local_tgz"; return; }
+  [ -f /opt/troupe-node/troupe-node.tar.gz ] && { echo /opt/troupe-node/troupe-node.tar.gz; return; }
+  # Nothing local: the hub serves its own node bundle.
+  if [ -n "$SERVER" ]; then
+    dl=$(mktemp -d)/troupe-node.tar.gz
+    curl -fsSL "${SERVER%/}/download/troupe-node.tar.gz" -o "$dl" && echo "$dl"
+  fi
+}
+
+TARBALL=$(find_bundle || true)
+[ -n "$TARBALL" ] && [ -f "$TARBALL" ] || {
+  echo "node bundle not found: place troupe-node-*.tar.gz next to this script, set TROUPE_NODE_TARBALL, or give TROUPE_SERVER so it can be downloaded from the hub" >&2
+  exit 1
+}
+
+echo "unpacking $TARBALL into $NODE_DIR"
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+tar -xzf "$TARBALL" -C "$TMP"
+SRC=$(find "$TMP" -maxdepth 1 -type d -name 'troupe-node-*' | head -n1)
+[ -n "$SRC" ] || { echo "bundle does not contain a troupe-node-* directory" >&2; exit 1; }
+rm -rf "$NODE_DIR"
+mkdir -p "$NODE_DIR"
+cp -R "$SRC/." "$NODE_DIR/"
+chmod +x "$NODE_DIR/run.sh"
+
 # ---------- systemd unit ------------------------------------------------------------------------
 
 UNIT=/etc/systemd/system/troupe-node.service
@@ -189,6 +196,9 @@ Environment=PATH=/opt/racket/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=$NODE_DIR/run.sh
 Restart=always
 RestartSec=5
+TimeoutStopSec=10
+# Racket exits cleanly on SIGINT; its SIGTERM handling waits out the stop timeout.
+KillSignal=SIGINT
 MemoryMax=$MEM_MAX
 UMask=0077
 NoNewPrivileges=yes
@@ -220,7 +230,10 @@ fi
 # ---------- start -------------------------------------------------------------------------------
 
 systemctl daemon-reload
-systemctl enable --now troupe-node
+systemctl enable troupe-node
+# Restart also when the service already ran: an upgrade or a first credential
+# must reach the running process.
+systemctl restart troupe-node
 sleep 2
 systemctl status troupe-node --no-pager || true
 echo
