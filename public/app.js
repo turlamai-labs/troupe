@@ -89,21 +89,37 @@ var agents = [
     instructions: { zh: '你负责日常运转：每个工作日早上整理前一天的进展；发布前检查测试结果，切换流量前必须等用户确认。文件统一放在 notes/ 目录。', en: 'You keep things running: every weekday morning compile the previous day\'s progress; before a release check the test results and always wait for the user to confirm before switching traffic. Files go under notes/.' },
     
     skills: ['gh', 'git', 'daily-digest'], conns: ['GitHub', '飞书'], memory: '~/.local/share/troupe/assistant/memory' },
-  { id: 'reviewer', name: 'Reviewer', initial: 'R', engine: 'Claude Code', model: 'Sonnet', state: 'working',
+  { id: 'reviewer', name: 'Reviewer', initial: 'R', engine: 'Claude Code', model: 'sonnet', state: 'working',
     description: { zh: '代码评审与测试', en: 'Code review and tests' },
     instructions: { zh: '收到评审请求后只读代码并运行测试，不修改文件；结论写成通过、不通过或需要人决定，并说明依据。', en: 'On a review request read the code and run the tests without changing files; conclude with pass, fail or needs a human, and say why.' },
     
     skills: ['raco-test', 'gh'], conns: ['GitHub'], memory: '~/.local/share/troupe/reviewer/memory' },
-  { id: 'scout', name: 'Scout', initial: 'C', engine: 'ZCode', model: 'GLM', state: 'idle',
+  { id: 'scout', name: 'Scout', initial: 'C', engine: 'ZCode', model: 'glm-4.6', state: 'idle',
     description: { zh: '调研：依赖、资料、对比', en: 'Research: dependencies, sources, comparisons' },
     instructions: { zh: '查资料先找一手来源，结论附链接；找不到可靠来源就直说，不猜。', en: 'Look for primary sources first and attach links; when none is reliable say so instead of guessing.' },
     
     skills: ['web-search', 'deps'], conns: [], memory: '~/.local/share/troupe/scout/memory' },
-  { id: 'writer', name: 'Writer', initial: 'W', engine: 'Codex', model: '—', state: 'offline',
+  { id: 'writer', name: 'Writer', initial: 'W', engine: 'Codex', model: 'default', state: 'offline',
     description: { zh: '文案与发布', en: 'Copy and publishing' },
     instructions: { zh: '把文档改写给外部读者看；发布前给用户看一遍。', en: 'Rewrite documents for outside readers; show the user before publishing.' },
     
     skills: [], conns: [], memory: '~/.local/share/troupe/writer/memory' }
+];
+// Workspace skills library (fixture): one entry per SKILL.md in the
+// workspace. The shell replaces these from GET /api/skills.
+var skills = [
+  { name: 'gh', description: { zh: '用 gh 处理 GitHub 工单、PR 与查询', en: 'Use gh for GitHub issues, pull requests and queries' },
+    markdown: '---\nname: gh\ndescription: Handle GitHub issues, pull requests and queries with the gh CLI.\n---\n\nUse `gh` for GitHub lookups and changes; attach the issue or PR link to the conclusion.' },
+  { name: 'git', description: { zh: '提交、分支与变更梳理', en: 'Commits, branches and change review' },
+    markdown: '---\nname: git\ndescription: Inspect history, branch and stage changes.\n---\n\nRead history with git log/diff before changing anything; keep commits small and explained.' },
+  { name: 'daily-digest', description: { zh: '把一天的进展整理成日报', en: 'Compile the day\'s progress into a digest' },
+    markdown: '---\nname: daily-digest\ndescription: Summarize the day\'s merged work, failures and follow-ups.\n---\n\nGroup by item: what merged, what failed, what needs a decision. Keep one line per item.' },
+  { name: 'raco-test', description: { zh: '跑 raco 测试并解读失败', en: 'Run raco tests and read the failures' },
+    markdown: '---\nname: raco-test\ndescription: Run the Racket test suites and report which case failed.\n---\n\nRun the relevant suite first; quote the failing case and the difference, do not edit files in a review pass.' },
+  { name: 'web-search', description: { zh: '查一手资料并附链接', en: 'Look up primary sources and attach links' },
+    markdown: '---\nname: web-search\ndescription: Find primary sources first and attach links.\n---\n\nPrefer official docs and source commits; when no reliable source exists, say so instead of guessing.' },
+  { name: 'deps', description: { zh: '依赖版本与升级风险体检', en: 'Dependency versions and upgrade risk check' },
+    markdown: '---\nname: deps\ndescription: Compare dependency versions and judge upgrade risk.\n---\n\nReport current vs latest, breaking changes and the risk level; do not upgrade without confirmation.' }
 ];
 function agentById(id) { return agents.filter(function (a) { return a.id === id; })[0]; }
 // Inside the shell the roster is the Core's (POST /api/agents): what is
@@ -120,6 +136,21 @@ function engineName(id) {
   var e = engines.filter(function (x) { return x.id === base; })[0] || liveEngines[base];
   return e ? e.name : base;
 }
+// The chosen model shown in the header and detail: "default" (and the
+// legacy empty marker) read as the engine's own default.
+function modelLabel(model) { return (!model || model === '—' || model === 'default') ? L('引擎默认', 'Engine default') : model; }
+// An engine record from the live roster, else the fixture entry.
+function engineRecord(id) { return (liveEngines && liveEngines[id]) || engines.filter(function (e) { return e.id === id; })[0]; }
+function engineModels(e) { var m = e && e.models; return Array.isArray(m) && m.length ? m.slice() : ['default']; }
+// Admin extensions are the models the workspace added after the built-ins.
+// The server may send a separate `builtin` list; until then everything but
+// the default counts as a built-in below.
+function engineExtensions(e) {
+  var models = engineModels(e);
+  if (e && Array.isArray(e.builtin)) return models.filter(function (m) { return e.builtin.indexOf(m) < 0; });
+  return models.filter(function (m) { return m !== 'default'; });
+}
+function skillLibrary() { return liveSkills || skills; }
 function applyLiveAgents(list, archived) {
   liveAgents = list;
   archivedAgents = archived || [];
@@ -127,7 +158,7 @@ function applyLiveAgents(list, archived) {
     var old = agentById(m.id) || {};
     return { id: m.id, name: m.name, initial: S(m.name || '?').slice(0, 1), builtIn: !!old.builtIn, engine: engineName(m.engine), engineId: m.engine,
       model: m.model || '—', state: m.state || 'idle', description: m.description || '', instructions: m.instructions || '',
-      capabilities: [], skills: [], conns: old.conns || [], memory: m.memory || old.memory || '' };
+      capabilities: [], skills: Array.isArray(m.skills) ? m.skills : [], conns: old.conns || [], memory: m.memory || old.memory || '' };
   });
   if (!agentById(selectedAgent)) selectedAgent = agents.length ? agents[0].id : '';
   // A conversation opened before the roster arrived (the landing one) or
@@ -618,7 +649,7 @@ function renderChatHead() {
   closeChatMenu();
   $('chatAvatar').textContent = a.initial; $('chatAvatar').className = 'avatar lg' + (a.builtIn ? ' accent' : '');
   $('chatName').textContent = S(a.name);
-  $('chatEngine').textContent = a.engine + (a.model && a.model !== '—' ? ' · ' + a.model : '');
+  $('chatEngine').textContent = a.engine + ' · ' + modelLabel(a.model);
   // Where the turn runs: the SSE `node` event resolves an auto choice to a
   // name; until it arrives a node engine shows "自动", a chosen node shows
   // its name.
@@ -1197,11 +1228,11 @@ function renderAgents() {
   $('mAvatar').textContent = a.initial; $('mAvatar').className = 'avatar lg' + (a.builtIn ? ' accent' : '');
   $('mName').textContent = S(a.name);
   var p = $('mPill'); p.className = 'pill ' + (a.state === 'needs' ? 'needs' : a.state === 'working' ? 'working' : a.state === 'offline' ? 'offline' : 'idle'); p.textContent = agentLabel(a);
-  $('mEngineSub').textContent = L('引擎：', 'Engine: ') + a.engine + (a.model !== '—' ? ' · ' + L('模型 ', 'model ') + a.model : '') + (a.state === 'offline' ? ' · ' + L('未登录', 'not signed in') : '');
+  $('mEngineSub').textContent = L('引擎：', 'Engine: ') + a.engine + ' · ' + L('模型 ', 'model ') + modelLabel(a.model) + (a.state === 'offline' ? ' · ' + L('未登录', 'not signed in') : '');
   $('mInstructions').textContent = S(a.instructions);
   var sk = $('mSkills'); sk.textContent = '';
-  (a.skills.length ? a.skills : []).forEach(function (s) { sk.appendChild(tag(s, true)); });
-  if (!a.skills.length) sk.appendChild(h('span', null, L('没有技能', 'No skills'))).style.color = 'var(--muted)';
+  (a.skills || []).forEach(function (s) { sk.appendChild(tag(s, true)); });
+  if (!(a.skills || []).length) sk.appendChild(h('span', null, L('没有启用技能', 'No skills enabled'))).style.color = 'var(--muted)';
   var cn = $('mConns'); cn.textContent = '';
   (a.conns.length ? a.conns : []).forEach(function (s) { cn.appendChild(tag(s)); });
   if (!a.conns.length) cn.appendChild(h('span', null, L('没有连接', 'No connectors'))).style.color = 'var(--muted)';
@@ -1294,6 +1325,45 @@ function populateEngineSelect(sel, nodeVal) {
   sel.textContent = '';
   enginesForNode(nodeVal).forEach(function (e) { var o = document.createElement('option'); o.value = e.id; o.textContent = e.name; sel.appendChild(o); });
 }
+// Fill the model select from the chosen engine's options: the engine's own
+// default first, then every model id. A model stored on the agent but no
+// longer offered keeps an extra option, so saving never silently drops it.
+function populateModelSelect(sel, engineId, current) {
+  sel.textContent = '';
+  var rec = engineRecord(engineId);
+  var models = engineModels(rec);
+  var def = document.createElement('option'); def.value = 'default'; def.textContent = L('引擎默认', 'Engine default'); sel.appendChild(def);
+  models.forEach(function (m) {
+    if (m === 'default') return;
+    var o = document.createElement('option'); o.value = m; o.textContent = m; sel.appendChild(o);
+  });
+  if (current && current !== 'default' && current !== '—' && current !== '' && models.indexOf(current) < 0) {
+    var extra = document.createElement('option'); extra.value = current; extra.textContent = current; sel.appendChild(extra);
+  }
+  sel.value = (current && current !== '—' && current !== '') ? current : 'default';
+}
+// Editor skills: one switch per library entry, checked when the agent
+// enables it.
+function renderEditorSkills(a) {
+  var box = $('eSkills'); box.textContent = '';
+  var enabled = Array.isArray(a.skills) ? a.skills : [];
+  var lib = skillLibrary();
+  if (!lib.length) {
+    var empty = h('span', null, L('工作区还没有可用技能', 'No skills available in this workspace'));
+    empty.style.color = 'var(--muted)'; box.appendChild(empty); return;
+  }
+  lib.forEach(function (sk) {
+    var row = h('div', 'skill-row');
+    var sw = document.createElement('input'); sw.type = 'checkbox'; sw.checked = enabled.indexOf(sk.name) >= 0;
+    sw.setAttribute('aria-label', sk.name);
+    var txt = h('span', 'skill-txt');
+    txt.appendChild(h('span', 'skill-name', sk.name));
+    var desc = S(sk.description); if (desc) txt.appendChild(h('span', 'skill-desc', desc));
+    var swrap = h('label', 'switch'); swrap.appendChild(sw);
+    row.appendChild(txt); row.appendChild(swrap);
+    box.appendChild(row);
+  });
+}
 var editing = false;
 function openEdit(open) {
   if (open && !live) { setStatus(L('智能体设置只在应用里可改', 'Agent settings are editable in the app')); return; }
@@ -1307,19 +1377,25 @@ function openEdit(open) {
   if (!nodeExists) split.node = hasLocalEngines() ? 'local' : 'auto';
   nodeSel.value = split.node;
   populateEngineSelect(sel, split.node);
-  nodeSel.onchange = function () { populateEngineSelect(sel, nodeSel.value); };
-  $('eName').value = S(a.name); $('eRole').value = S(a.description); $('eInstructions').value = S(a.instructions);
-  $('eModel').value = a.model === '—' ? '' : a.model;
   var engIds = Array.prototype.map.call(sel.options, function (o) { return o.value; });
   sel.value = engIds.indexOf(split.engine) >= 0 ? split.engine : (engIds[0] || defaultEngine());
+  nodeSel.onchange = function () { populateEngineSelect(sel, nodeSel.value); populateModelSelect($('eModel'), sel.value, 'default'); };
+  sel.onchange = function () { populateModelSelect($('eModel'), sel.value, 'default'); };
+  $('eName').value = S(a.name); $('eRole').value = S(a.description); $('eInstructions').value = S(a.instructions);
+  populateModelSelect($('eModel'), sel.value, a.model);
+  renderEditorSkills(a);
 }
 $('mEdit').addEventListener('click', function () { openEdit(!editing); });
 $('eCancel').addEventListener('click', function () { openEdit(false); });
 $('eSave').addEventListener('click', function () {
   var a = agentById(selectedAgent);
+  var skillNames = Array.prototype.map.call($('eSkills').querySelectorAll('.skill-row'), function (row) {
+    var cb = row.querySelector('input[type=checkbox]'); var nm = row.querySelector('.skill-name');
+    return cb.checked && nm ? nm.textContent : null;
+  }).filter(Boolean);
   agentAction('/api/agents/update', {
     id: a.id, name: $('eName').value.trim() || a.name, description: $('eRole').value.trim(), instructions: $('eInstructions').value.trim(),
-    engine: composeEngine($('eNode').value, $('eEngine').value), model: $('eModel').value.trim() || 'default'
+    engine: composeEngine($('eNode').value, $('eEngine').value), model: $('eModel').value || 'default', skills: skillNames
   }, L('已保存 ' + S(a.name) + ' 的设置', 'Saved settings for ' + S(a.name)), false);
 });
 // Calls one member operation; the answer carries the member and the
@@ -1351,7 +1427,7 @@ $('addMember').addEventListener('click', function () {
   var defNode = nodeDefault !== 'auto' && nodeById(nodeDefault) ? nodeDefault : 'auto';
   var defEng = (enginesForNode(defNode)[0] || {}).id || defaultEngine();
   fetch('/api/agents/create', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ fields: { name: name, engine: composeEngine(defNode, defEng), model: 'default' } }) })
+    body: JSON.stringify({ fields: { name: name, engine: composeEngine(defNode, defEng), model: 'default', skills: [] } }) })
     .then(function (r) { return r.json(); })
     .then(function (j) {
       if (!j.ok) throw new Error(j.message || 'failed');
@@ -1876,19 +1952,34 @@ document.addEventListener('click', function () { if (appHistoryOpen) { appHistor
 // ---- settings ---------------------------------------------------------------------------
 var settingsTab = 'engines';
 var engines = [
-  { id: 'claude-code', name: 'Claude Code', model: 'Claude', on: true, path: 'acp' },
-  { id: 'codex', name: 'Codex', model: 'GPT', on: false, path: 'codex 未安装' },
-  { id: 'antigravity', name: 'Antigravity CLI', model: 'Gemini', on: false, path: 'agy 未安装' },
-  { id: 'zcode', name: 'ZCode', model: 'GLM', on: false, path: 'ZCode 未安装' },
-  { id: 'doubao', name: 'Doubao CLI', model: 'Doubao', on: false, path: 'doubao 未安装' }
+  { id: 'claude-code', name: 'Claude Code', model: 'Claude', on: true, path: 'acp',
+    builtin: ['default', 'opus', 'sonnet', 'haiku'], models: ['default', 'opus', 'sonnet', 'haiku', 'claude-opus-4.5'] },
+  { id: 'codex', name: 'Codex', model: 'GPT', on: false, path: 'codex 未安装',
+    builtin: ['default', 'gpt-5-codex'], models: ['default', 'gpt-5-codex'] },
+  { id: 'antigravity', name: 'Antigravity CLI', model: 'Gemini', on: false, path: 'agy 未安装',
+    builtin: ['default', 'gemini-2.5-pro'], models: ['default', 'gemini-2.5-pro'] },
+  { id: 'zcode', name: 'ZCode', model: 'GLM', on: false, path: 'ZCode 未安装',
+    builtin: ['default', 'glm-4.6'], models: ['default', 'glm-4.6'] },
+  { id: 'doubao', name: 'Doubao CLI', model: 'Doubao', on: false, path: 'doubao 未安装',
+    builtin: ['default', 'doubao-seed-1.6'], models: ['default', 'doubao-seed-1.6'] }
 ];
 // Inside the shell the page shows what the Core found on this computer
-// (POST /api/engines); the fixtures above only serve the file:// preview.
+// (GET /api/engines); the fixtures above only serve the offline preview.
 var liveEngines = null;
-if (live) fetch('/api/engines', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
+if (live) fetch('/api/engines').then(function (r) { return r.json(); }).then(function (j) {
   liveEngines = {}; (j.engines || []).forEach(function (e) { liveEngines[e.id] = e; });
   if (current.view === 'settings' && settingsTab === 'engines') renderSettings();
 }).catch(function () {});
+// Workspace skill library: names an agent can enable. The fixtures above
+// serve the offline preview; the shell replaces them from GET /api/skills.
+var liveSkills = null;
+function refreshSkills(after) {
+  if (!live) { if (after) after(); return; }
+  fetch('/api/skills').then(function (r) { return r.json(); }).then(function (j) {
+    liveSkills = j.skills || []; if (after) after();
+  }).catch(function () { if (after) after(); });
+}
+if (live) refreshSkills(function () { if (current.view === 'settings' && settingsTab === 'account') renderSettings(); });
 // Nodes: the computers (desktop or cloud) that run engines for this
 // account. Every signed-in device sees the same data; remote operation
 // controls a node. `default` is the node a new agent starts on: "auto"
@@ -2084,6 +2175,49 @@ function renderLark(box) {
   }
   s.appendChild(card);
 }
+// Engines page: the model ids an engine offers, with the workspace's admin
+// extensions editable in a textarea (one id per line). Built-ins come
+// first; the server merges the extensions after them on PUT.
+function engineModelRow(rec) {
+  var admin = canManageWorkspace();
+  var row = h('div', 'setting engine-model-setting');
+  var txt = h('span', 'txt');
+  txt.appendChild(h('div', 'l', L('模型选项', 'Model options')));
+  var builtin = (rec && Array.isArray(rec.builtin)) ? rec.builtin : engineModels(rec).filter(function (m) { return m !== 'default'; });
+  var builtinLabel = builtin.filter(function (m) { return m !== 'default'; }).join(', ');
+  txt.appendChild(h('div', 'd', builtinLabel || L('引擎默认', 'Engine default')));
+  row.appendChild(txt);
+  var stack = h('span', 'stack');
+  var area = document.createElement('textarea');
+  area.rows = 3; area.style.width = '100%';
+  area.placeholder = L('每行一个扩展模型 id', 'One extension model id per line');
+  area.value = engineExtensions(rec).join('\n');
+  area.readOnly = !admin;
+  stack.appendChild(area);
+  if (admin) {
+    var save = h('button', 'sm', L('保存扩展模型', 'Save extensions'));
+    save.addEventListener('click', function () { saveEngineModels(rec, area, save); });
+    stack.appendChild(save);
+  }
+  row.appendChild(stack);
+  return row;
+}
+function saveEngineModels(rec, area, btn) {
+  var list = area.value.split('\n').map(function (s) { return s.trim(); }).filter(Boolean);
+  btn.disabled = true;
+  fetch('/api/engines/' + encodeURIComponent(rec.id) + '/models', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ models: list }) })
+    .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(j.message || (j.error && j.error.message) || j.error || 'HTTP ' + r.status); return j; }); })
+    .then(function (j) {
+      if (!j.ok) throw new Error(j.message || j.error || 'failed');
+      if (liveEngines && liveEngines[rec.id]) {
+        var builtin = Array.isArray(liveEngines[rec.id].builtin) ? liveEngines[rec.id].builtin : engineModels(rec).filter(function (m) { return m !== 'default'; });
+        liveEngines[rec.id].models = j.models || builtin.concat(list);
+      }
+      setStatus(L('已保存 ' + rec.name + ' 的模型选项', 'Saved model options for ' + rec.name));
+      renderSettings();
+    })
+    .catch(function (e) { btn.disabled = false; setStatus(L('保存失败：' + errorReason(e.message), 'Could not save: ' + errorReason(e.message)), 'error'); });
+}
 function renderSettings() {
   var TAB_TITLES = { engines: L('引擎', 'Engines'), connectors: L('连接', 'Connectors'), channels: L('渠道', 'Channels'), notify: L('通知', 'Notifications'), access: L('访问', 'Access'), devices: L('设备', 'Devices'), account: L('工作区与外观', 'Workspace and appearance') };
   $('settingsTitle').textContent = TAB_TITLES[settingsTab] || '';
@@ -2112,6 +2246,7 @@ function renderSettings() {
         desc = e.model + ' · ' + e.path;
       }
       card.appendChild(setting(e.name, desc, control));
+      card.appendChild(engineModelRow(real || e));
     });
     s.appendChild(card); body.appendChild(s);
   } else if (settingsTab === 'connectors') {
@@ -2336,6 +2471,7 @@ function renderSettings() {
     }
     renderWorkspaceMembers(c6);
     s6.appendChild(c6);
+    body.appendChild(renderSkillLibrary());
     var hintCard = h('div', 'card'); hintCard.style.padding = '0 16px';
     hintCard.appendChild(h('p', 'section-intro', L('节点用你自己的电脑，或另找一台 Linux 机器安装节点（见文档）；中枢服务器只存数据、不跑引擎。', 'Nodes run on your own computer, or another Linux machine with the node installed (see the docs); the hub server stores data only and runs no engines.')));
     s6.appendChild(hintCard);
@@ -2582,6 +2718,74 @@ function renderWorkspaceMembers(card) {
         refreshWorkspace(renderSettings);
       });
     }));
+}
+// Skill library: workspace admins add and remove SKILL.md entries; members
+// see the list read-only. The editor enables a subset per agent.
+var skillErrors = {
+  'bad-skill-name': ['名字要用小写字母、数字与连字符', 'Use lowercase letters, digits and hyphens in the name'],
+  'skill-exists': ['这个技能已经存在', 'That skill already exists'],
+  'no-such-skill': ['找不到这个技能，可能已经被删除', 'That skill is gone; it may have been removed']
+};
+function skillErrorText(j) {
+  var code = j && (j.code || (j.error && j.error.code));
+  var e = skillErrors[code];
+  return e ? L(e[0], e[1]) : (j && (j.message || (j.error && j.error.message) || j.error)) || '';
+}
+function renderSkillLibrary() {
+  var s = settingsSection(L('技能库', 'Skill library'), L('工作区可用的技能；在智能体编辑里勾选启用。', 'Skills available in this workspace; enable them on each agent.'));
+  var card = h('div', 'card'); card.style.padding = '0 16px';
+  var lib = skillLibrary();
+  var admin = canManageWorkspace();
+  if (!lib.length) card.appendChild(settingRow(L('还没有技能', 'No skills yet'), L('添加后可以在智能体编辑里启用。', 'Add one, then enable it on an agent.'), null));
+  lib.forEach(function (sk) {
+    var ctl = null;
+    if (admin) {
+      ctl = h('button', 'sm', L('删除', 'Delete')); ctl.style.color = 'var(--danger)';
+      ctl.addEventListener('click', function () { deleteSkill(sk); });
+    }
+    card.appendChild(settingRow(sk.name, S(sk.description), ctl));
+  });
+  if (admin) {
+    var fName = textField(L('技能名', 'Skill name'), 'skillName');
+    var fMd = document.createElement('textarea'); fMd.rows = 6; fMd.style.width = '100%';
+    fMd.setAttribute('aria-label', 'SKILL.md');
+    var form = formRow([fName, fMd], L('添加技能', 'Add skill'),
+      L('粘贴 SKILL.md 内容；名字用小写字母与连字符。', 'Paste the SKILL.md; use lowercase letters and hyphens in the name.'),
+      function (done, btn) {
+        var name = fName.querySelector('input').value.trim();
+        var markdown = fMd.value;
+        if (!name) { done(L('先填技能名', 'Give the skill a name first')); return; }
+        btn.disabled = true;
+        fetch('/api/skills', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name, markdown: markdown }) })
+          .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(skillErrorText(j) || 'HTTP ' + r.status); return j; }); })
+          .then(function (j) {
+            btn.disabled = false;
+            if (!j.ok) { done(skillErrorText(j)); return; }
+            setStatus(L('已添加技能 ' + name, 'Added skill ' + name));
+            refreshSkills(renderSettings);
+          })
+          .catch(function (e) { btn.disabled = false; done(errorReason(e.message)); });
+      });
+    form.classList.add('skill-library-form');
+    card.appendChild(form);
+  }
+  s.appendChild(card);
+  return s;
+}
+function deleteSkill(sk) {
+  confirmDialog({ title: L('删除技能 ' + sk.name + '？', 'Delete skill ' + sk.name + '?'),
+    body: L('启用了它的智能体将不再带上这个技能。', 'Agents that enabled it stop carrying this skill.'),
+    ok: L('删除', 'Delete'), danger: true }).then(function (yes) {
+    if (!yes) return;
+    fetch('/api/skills/' + encodeURIComponent(sk.name), { method: 'DELETE' })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(skillErrorText(j) || 'HTTP ' + r.status); return j; }); })
+      .then(function (j) {
+        if (!j.ok) { setStatus(skillErrorText(j) || errorReason('HTTP 400'), 'error'); return; }
+        setStatus(L('已删除 ' + sk.name, 'Deleted ' + sk.name));
+        refreshSkills(renderSettings);
+      })
+      .catch(function (e) { setStatus(L('删除失败：' + errorReason(e.message), 'Could not delete: ' + errorReason(e.message)), 'error'); });
+  });
 }
 function removeMember(m) {
   confirmDialog({ title: L('移除 ' + m.name + '？', 'Remove ' + m.name + '?'),
