@@ -159,7 +159,7 @@ function applyLiveAgents(list, archived) {
     var old = agentById(m.id) || {};
     return { id: m.id, name: m.name, initial: S(m.name || '?').slice(0, 1), builtIn: !!old.builtIn, engine: engineName(m.engine), engineId: m.engine,
       model: m.model || '—', state: m.state || 'idle', description: m.description || '', instructions: m.instructions || '',
-      capabilities: [], skills: Array.isArray(m.skills) ? m.skills : [], conns: old.conns || [], memory: m.memory || old.memory || '' };
+      capabilities: [], skills: Array.isArray(m.skills) ? m.skills : [], conns: old.conns || [], memory: m.memory || old.memory || '', approval: m.approval || '' };
   });
   if (!agentById(selectedAgent)) selectedAgent = agents.length ? agents[0].id : '';
   // A conversation opened before the roster arrived (the landing one) or
@@ -209,10 +209,11 @@ var threads = {
   digest: [
     { type: 'user', text: { zh: '看一下昨天合进 main 的 PR，整理一份日报。', en: 'Look at the PRs merged into main yesterday and write a digest.' } },
     { type: 'agent', text: { zh: '好，我先列出昨天的提交和合并记录。', en: 'Sure. First the commits and merges from yesterday.' } },
-    { type: 'tool', cmd: 'git log --since=yesterday --oneline main', state: 'done', ms: '0.4s',
+    { type: 'tool', title: 'git log', cmd: 'git log --since=yesterday --oneline main', state: 'done', ms: '0.4s',
       out: 'a1f2c9e release: 0.3.0 to staging\n9b8c7d1 fix: settings file falls back to defaults\n7c6d5e4 feat: signed update feed' },
-    { type: 'tool', cmd: 'gh pr list --state merged --limit 20 --json number,title', state: 'done', ms: '1.1s',
+    { type: 'tool', title: '', cmd: 'gh pr list --state merged --limit 20 --json number,title', state: 'done', ms: '1.1s',
       out: '[{"number":412,"title":"Signed update feed"},{"number":409,"title":"Settings fallback"}]' },
+    { type: 'tool', title: '', cmd: 'notes/digest-2026-12-24.md', state: 'done', ms: '' },
     { type: 'handoff', to: 'reviewer', text: { zh: '请 <b>Reviewer</b> 复核 #412 没过的测试', en: 'Asked <b>Reviewer</b> to check the failing test in #412' }, done: true },
     { type: 'agent', text: { zh: '#412 的集成测试没过。Reviewer 跑了一遍，是测试夹具过期，不是代码问题，已经一起修掉了。', en: 'The integration test in #412 failed. Reviewer reran it: the fixture was stale, not the code, and it is fixed now.' } },
     { type: 'decision', kind: 'ask', answered: '带上，写清楚建议', q: { zh: '日报里要不要写上 #412 测试失败的原因和建议？', en: 'Should the digest say why the #412 test failed and what to do?' }, options: ['带上，写清楚建议', '只写结果'] },
@@ -225,7 +226,7 @@ var threads = {
   build: [
     { type: 'user', text: { zh: '构建挂了，修一下。', en: 'The build is broken, fix it.' } },
     { type: 'tool', cmd: 'raco test shared/engine/', state: 'fail', ms: '3m 12s', out: 'raco test: subprocess failed\n  shared/engine/updater-test.rkt: check-equal? failed' },
-    { type: 'error', title: { zh: '这一轮没有完成', en: 'This turn did not finish' }, text: { zh: '引擎 10 分钟没有响应，已停止。你发的消息还在，可以直接重试。', en: 'The engine stopped responding for 10 minutes and was stopped. Your message is still here; retry when ready.' } }
+    { type: 'error', title: { zh: '这一轮没有完成', en: 'This turn did not finish' }, text: { zh: '引擎节点在超时时间内没有回应。你发的消息还在，可以直接重试。', en: 'The engine node did not answer within the timeout. Your message is still here; retry when ready.' } }
   ],
   deps: [
     { type: 'agent', text: { zh: '本周 3 个依赖有新版本，其中 crypto 的新版本改了工厂初始化方式，建议先不升。', en: 'Three dependencies have new versions this week. The new crypto release changes factory setup; hold off on that one.' } },
@@ -650,28 +651,57 @@ function renderChatHead() {
   closeChatMenu();
   $('chatAvatar').textContent = a.initial; $('chatAvatar').className = 'avatar lg' + (a.builtIn ? ' accent' : '');
   $('chatName').textContent = S(a.name);
-  $('chatEngine').textContent = a.engine + ' · ' + modelLabel(a.model);
-  // Where the turn runs: the SSE `node` event resolves an auto choice to a
-  // name; until it arrives a node engine shows "自动", a chosen node shows
-  // its name.
-  var nodeEl = $('chatNode'), dot = $('chatMetaDot');
+  // Subtitle parts: engine, node, model, approval mode. A part that is
+  // empty (node not resolved yet, default model, no approval mode) is left
+  // out instead of printing an empty " · · " gap; the separator only sits
+  // between two non-empty parts.
   var resolved = convNodeLabel[c.id];
   var split = splitEngine(a.engineId);
-  var nodeText = '';
-  if (resolved) nodeText = L('· 在 ', '· on ') + resolved;
-  else if (split.node === 'auto') nodeText = L('· 自动', '· Auto');
-  else if (split.node !== 'local') nodeText = L('· 在 ', '· on ') + nodeName(split.node);
-  nodeEl.hidden = !nodeText; nodeEl.textContent = nodeText;
-  if (dot) dot.hidden = !nodeText;
+  var nodePart = '';
+  if (resolved) nodePart = L('在 ' + resolved, 'on ' + resolved);
+  else if (split.node === 'auto') nodePart = L('自动', 'Auto');
+  else if (split.node !== 'local') nodePart = L('在 ' + nodeName(split.node), 'on ' + nodeName(split.node));
+  var enginePart = a.engine || '';
+  var modelPart = modelLabel(a.model) || '';
+  var approvalPart = a.approval ? S(a.approval) : '';
+  var isNarrow = window.matchMedia('(max-width: 720px)').matches;
+  // Phones keep engine · node on the meta line; model and approval mode move
+  // into the pill row below. Desktops join every non-empty part in one line.
+  var headParts = isNarrow ? [enginePart, nodePart] : [enginePart, nodePart, modelPart, approvalPart];
+  var parts = headParts.filter(function (p) { return p && String(p).trim(); });
+  $('chatMeta').textContent = parts.join(' · ');
+  // Phones: the model and approval mode move into a compact pill row under
+  // the header; the meta line keeps engine · node on one line with ellipsis.
+  var tags = $('chatMetaTags'); tags.textContent = '';
+  [modelPart, approvalPart].filter(function (p) { return p && String(p).trim(); })
+    .forEach(function (p) { tags.appendChild(tag(p, true)); });
+  tags.hidden = !tags.childNodes.length;
   $('toName').textContent = S(a.name);
   var toAv = $('composer').querySelector('.to .avatar'); toAv.textContent = a.initial; toAv.className = 'avatar' + (a.builtIn ? ' accent' : '');
-  var input = $('input'); input.setAttribute('aria-label', L('给 ' + S(a.name) + ' 发消息', 'Message ' + S(a.name)));
-  input.setAttribute('data-zh-placeholder', '给 ' + S(a.name) + ' 发消息'); input.setAttribute('data-en-placeholder', 'Message ' + S(a.name));
-  input.placeholder = L('给 ' + S(a.name) + ' 发消息', 'Message ' + S(a.name));
+  var input = $('input'); input.setAttribute('aria-label', L('给' + S(a.name) + '发消息', 'Message ' + S(a.name)));
+  input.setAttribute('data-zh-placeholder', '给' + S(a.name) + '发消息'); input.setAttribute('data-en-placeholder', 'Message ' + S(a.name));
+  input.placeholder = L('给' + S(a.name) + '发消息', 'Message ' + S(a.name));
+  var thread = threads[c.id] || [];
+  // The latest turn ended with an error: keep the failure state until the
+  // next send. A timeout message (超时) reads 超时, any other error reads 出错.
+  var lastError = null;
+  for (var i = thread.length - 1; i >= 0; i--) {
+    if (thread[i].type === 'error') { lastError = thread[i]; break; }
+    if (thread[i].type === 'agent' || thread[i].type === 'user') break;
+  }
   var st = convState[c.id] || (c.state === 'failed' ? 'failed' : 'idle');
-  var pending = threads[c.id].some(function (it) { return it.type === 'decision' && !it.answered; });
-  var text = st === 'working' ? L('工作中', 'Working') : st === 'offline' ? L('离线', 'Offline') : pending ? L('等你回答', 'Waiting for you') : L('空闲', 'Idle');
-  var wrap = $('chatState'); wrap.className = 'state' + (st === 'working' ? '' : pending ? ' needs' : '');
+  var pending = thread.some(function (it) { return it.type === 'decision' && !it.answered; });
+  var errKind = '';
+  if (lastError && st !== 'working' && st !== 'offline') {
+    errKind = /超时/.test(S(lastError.text || lastError.title || '')) ? 'timeout' : 'error';
+  }
+  var text = st === 'working' ? L('工作中', 'Working')
+    : st === 'offline' ? L('离线', 'Offline')
+    : errKind === 'timeout' ? L('超时', 'Timed out')
+    : errKind === 'error' ? L('出错', 'Failed')
+    : pending ? L('等你回答', 'Waiting for you')
+    : L('空闲', 'Idle');
+  var wrap = $('chatState'); wrap.className = 'state' + (st === 'working' ? ' working' : errKind ? ' failed' : pending ? ' needs' : '');
   wrap.querySelector('.dot').className = 'dot' + (st === 'working' ? ' working' : '');
   $('chatStateText').textContent = text;
   // Composer: a pending decision is answered in its card, not here.
@@ -693,9 +723,16 @@ function elTool(it) {
   var d = h('details', 'tool');
   var s = document.createElement('summary');
   s.appendChild(icon('terminal'));
-  s.appendChild(h('span', 'cmd', it.cmd));
-  var r = h('span', 'result ' + (it.state === 'fail' ? 'fail' : it.state === 'running' ? 'running' : ''));
-  r.textContent = it.state === 'done' ? L('完成 · ', 'done · ') + it.ms : it.state === 'fail' ? L('失败 · ', 'failed · ') + it.ms : L('运行中…', 'running…');
+  // The hub forwards the node's tool title (#91); fall back to the kind
+  // (command) when no title was sent.
+  var title = it.title || it.cmd || it.kind || '';
+  s.appendChild(h('span', 'cmd', title));
+  var running = it.state === 'running';
+  var r = h('span', 'result ' + (it.state === 'fail' ? 'fail' : running ? 'running' : ''));
+  var label = it.state === 'done' ? L('完成', 'done') : it.state === 'fail' ? L('失败', 'failed') : L('运行中…', 'running…');
+  // The duration/detail is a suffix after the label; the separator is
+  // printed only when a detail follows, never as a dangling " ·".
+  r.textContent = it.ms ? label + ' · ' + it.ms : label;
   s.appendChild(r);
   d.appendChild(s);
   if (it.out) d.appendChild(h('pre', null, it.out));
@@ -911,7 +948,7 @@ function fromEvent(e) {
   if (e.type === 'aborted') return { type: 'aborted', text: t(e.text || '') };
   if (e.type === 'instructions') return { type: 'instructions', text: t(e.text || '') };
   if (e.type === 'card') return { type: 'card', app: e.app || '', tool: e.tool || '', card: e.card || {} };
-  if (e.type === 'tool') return { type: 'tool', id: e.toolCallId, cmd: e.title || e.kind, state: e.status === 'completed' ? 'done' : e.status === 'failed' ? 'fail' : 'done', ms: '' };
+  if (e.type === 'tool') return { type: 'tool', id: e.toolCallId, title: e.title || '', kind: e.kind || '', state: e.status === 'completed' ? 'done' : e.status === 'failed' ? 'fail' : 'done', ms: '' };
   if (e.type === 'question') {
     var chosen = e.answer === 'refused' ? L('已拒绝', 'refused') : e.answer;
     return { type: 'decision', kind: e.kind === 'edit' || e.kind === 'execute' ? 'confirm' : 'ask', q: t(e.title), detail: e.kind,
@@ -1092,9 +1129,10 @@ function toolLive(c, j) {
   var items = threads[c.id];
   var t = items.filter(function (it) { return it.type === 'tool' && it.id === j.toolCallId; })[0];
   if (!t) {
-    t = { type: 'tool', id: j.toolCallId, cmd: j.title || j.kind, state: 'running', ms: '' };
+    t = { type: 'tool', id: j.toolCallId, title: j.title || '', kind: j.kind || '', state: 'running', ms: '' };
     items.splice(Math.max(0, items.length - 1), 0, t);
   }
+  if (j.title) t.title = j.title;
   if (j.status === 'completed') t.state = 'done';
   else if (j.status === 'failed') t.state = 'fail';
   renderThread();
@@ -1407,7 +1445,9 @@ function renderEditorSkills(a) {
 }
 var editing = false;
 function openEdit(open) {
-  if (open && !live) { setStatus(L('智能体设置只在应用里可改', 'Agent settings are editable in the app')); return; }
+  // The offline prototype opens the form from fixture data so the review
+  // build can exercise it; saving still routes through agentAction, which
+  // reports the missing Core instead of writing anywhere.
   editing = open; $('mEditForm').hidden = !open;
   if (!open) return;
   var a = agentById(selectedAgent);

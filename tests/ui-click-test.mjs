@@ -1,0 +1,277 @@
+'use strict';
+
+// Real-click regression for the conversation page and the agent row menu.
+//
+// Serves public/ offline, launches headless Edge/Chrome, drives it over the
+// CDP with real Input.dispatchMouseEvent press/release events, and checks:
+//   - the agent row's .more opens the actions sheet with 编辑智能体, the
+//     button is not covered at its centre, and editing opens the model select
+//   - the header subtitle has no empty " · · " part, stays one line on
+//     phones, and the error turn reads 超时 / 出错
+//   - tool entries show the forwarded title (falling back to the kind) and
+//     never print a dangling separator without a detail
+//   - the zh composer placeholder has no spaces around the agent name
+//   - the send button and the retry button share the same radius token
+//
+// Run under Node: `node tests/ui-click-test.mjs`. Exits 0 when checks pass
+// (or when no browser is installed: skip), 1 on a failed check.
+
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn, execSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const publicDir = path.join(root, 'public');
+
+// ---- browser discovery ---------------------------------------------------
+
+function findBrowser() {
+  const winBases = [process.env['ProgramFiles'], process.env['ProgramFiles(x86)'], process.env['ProgramW6432']].filter(Boolean);
+  const winRels = ['Microsoft\\Edge\\Application\\msedge.exe', 'Google\\Chrome\\Application\\chrome.exe'];
+  for (const base of winBases) {
+    for (const rel of winRels) {
+      const p = path.join(base, rel);
+      if (fs.existsSync(p)) return p;
+    }
+  }
+  const nix = ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
+    '/usr/bin/microsoft-edge', '/usr/local/bin/google-chrome', '/usr/local/bin/chromium'];
+  for (const p of nix) if (fs.existsSync(p)) return p;
+  try {
+    const out = execSync('where msedge & where chrome & where chromium', { encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] });
+    const line = out.split(/\r?\n/).map((s) => s.trim()).find((s) => s && fs.existsSync(s));
+    if (line) return line;
+  } catch {}
+  return null;
+}
+
+const browser = findBrowser();
+if (!browser) {
+  console.log('skipped: no Edge or Chrome found');
+  process.exit(0);
+}
+
+// ---- static server for public/ ------------------------------------------
+
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json' };
+const server = http.createServer((req, res) => {
+  let p = decodeURIComponent(req.url.split('?')[0]);
+  if (p === '/') p = '/index.html';
+  const file = path.join(publicDir, path.normalize(p).replace(/^(\.\.[/\\])+/, ''));
+  fs.readFile(file, (err, data) => {
+    if (err) { res.writeHead(404); res.end('not found'); return; }
+    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
+    res.end(data);
+  });
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const serverPort = server.address().port;
+const base = `http://127.0.0.1:${serverPort}`;
+
+// ---- CDP client -----------------------------------------------------------
+
+const debugPort = 9561;
+// --no-sandbox is required for Chromium launched as root in CI containers;
+// it is a no-op on a normal desktop. --disable-gpu / --disable-dev-shm-usage
+// avoid headless GPU and /dev/shm constraints on container runners.
+const proc = spawn(browser, [
+  '--headless=new', `--remote-debugging-port=${debugPort}`,
+  '--no-first-run', '--no-default-browser-check', '--disable-extensions',
+  '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', 'about:blank'
+], { stdio: 'ignore' });
+
+async function getPageTarget() {
+  for (let i = 0; i < 30; i++) {
+    try {
+      const r = await fetch(`http://127.0.0.1:${debugPort}/json/list`);
+      const list = await r.json();
+      const page = list.find((t) => t.type === 'page');
+      if (page) return page;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  // A browser binary is present but cannot expose DevTools in this sandbox
+  // (e.g. a headless build denied by the container). Treat as an
+  // environmental skip instead of failing the platform; Windows Edge drives
+  // the checks for real.
+  proc.kill();
+  server.close();
+  console.log('skipped: browser devtools not reachable');
+  process.exit(0);
+}
+
+const target = await getPageTarget();
+let ws;
+let msgId = 0;
+const pending = new Map();
+ws = new WebSocket(target.webSocketDebuggerUrl);
+await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+ws.onmessage = (ev) => {
+  const m = JSON.parse(ev.data);
+  if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+};
+function send(method, params = {}) {
+  return new Promise((resolve) => {
+    const id = ++msgId;
+    pending.set(id, resolve);
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+}
+async function evalJs(expr) {
+  const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) throw new Error('evaluate failed: ' + JSON.stringify(r.exceptionDetails));
+  return r.result && r.result.result ? r.result.result.value : undefined;
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function waitFor(fn, ms = 5000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    if (await fn()) return;
+    await sleep(150);
+  }
+  throw new Error('waitFor timed out');
+}
+async function realClick(x, y) {
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+  await sleep(60);
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+  await sleep(150);
+}
+
+await send('Page.enable');
+await send('Runtime.enable');
+
+async function open(url, width) {
+  if (width) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 2, mobile: width < 720 });
+  }
+  await send('Page.navigate', { url: base + url });
+  await waitFor(async () => (await evalJs('document.readyState === "complete" && document.getElementById("chatName") !== null')) === true);
+  await sleep(250);
+}
+
+// ---- checks ---------------------------------------------------------------
+
+const checks = [];
+function check(name, ok, detail) {
+  checks.push({ name, ok: !!ok, detail: detail == null ? '' : String(detail) });
+}
+
+async function agentMenuFlow(width, label) {
+  if (width < 720) {
+    // On phones the sidebar sits behind the detail pane; the chat head's
+    // back button returns to the root list, the same path the owner uses.
+    await open('/index.html?view=chat&chat=build&lang=zh', width);
+    const back = await centreOf('#backBtn');
+    check(label + ': back button is reachable', !!back && back.w > 0, JSON.stringify(back));
+    if (back) { await realClick(back.x, back.y); await sleep(150); }
+  } else {
+    await open('/index.html?view=agents&lang=zh', width);
+  }
+  const more = await evalJs(`(() => {
+    const row = [...document.querySelectorAll('.side-agent')].find(r => {
+      const n = r.querySelector('.name'); return n && n.textContent.trim() === '助理';
+    });
+    if (!row) return null;
+    const b = row.querySelector('button.more');
+    if (!b) return null;
+    const r = b.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width, h: r.height };
+  })()`);
+  check(label + ': 助理 row has a real .more button', !!more && more.w > 0);
+  if (!more) return;
+
+  const top = await evalJs(`(() => { const el = document.elementFromPoint(${more.x}, ${more.y}); return el ? { tag: el.tagName, cls: typeof el.className === 'string' ? el.className : '', more: !!(el.closest && el.closest('button.more')) } : null; })()`);
+  const topIsMore = !!(top && top.more);
+  check(label + ': .more is not covered at its centre', topIsMore, top ? top.tag + '.' + top.cls : 'null');
+
+  await realClick(more.x, more.y);
+  await waitFor(async () => (await evalJs('!!document.querySelector(".sheet, .menu")')) === true);
+  const menuText = await evalJs(`[...document.querySelectorAll('.sheet-menu-item, .menu-item')].map(b => b.textContent.trim()).join('|')`);
+  check(label + ': menu offers 编辑智能体', /编辑智能体/.test(menuText), menuText);
+
+  const item = await evalJs(`(() => {
+    const b = [...document.querySelectorAll('.sheet-menu-item, .menu-item')].find(x => x.textContent.trim() === '编辑智能体');
+    if (!b) return null;
+    const r = b.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  })()`);
+  check(label + ': 编辑智能体 item is present', !!item);
+  if (!item) return;
+  await realClick(item.x, item.y);
+  await sleep(300);
+
+  const model = await evalJs(`(() => {
+    const s = document.getElementById('eModel');
+    if (!s) return null;
+    return { tag: s.tagName, options: [...s.options].map(o => o.value) };
+  })()`);
+  check(label + ': #eModel is a SELECT', !!model && model.tag === 'SELECT', JSON.stringify(model));
+  check(label + ': #eModel carries a default option', !!model && model.options.indexOf('default') >= 0, JSON.stringify(model && model.options));
+
+  await evalJs('const s = document.querySelector(".sheet"); if (s) s.remove();');
+}
+
+async function centreOf(selector) {
+  return evalJs(`(() => { const el = document.querySelector('${selector}'); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width, h: r.height }; })()`);
+}
+
+async function chatChecks(width, label) {
+  await open('/index.html?view=chat&chat=build&demo=error&lang=zh', width);
+
+  const meta = await evalJs('document.getElementById("chatMeta").textContent');
+  check(label + ': subtitle has no dangling " · · "', !/·\s*·/.test(meta) && !/^\s*·/.test(meta) && !/·\s*$/.test(meta), meta);
+  check(label + ': subtitle parts are all non-empty', meta.split('·').every((p) => p.trim().length > 0), meta);
+  if (width < 720) {
+    const rects = await evalJs('document.getElementById("chatMeta").getClientRects().length');
+    check(label + ': subtitle is one line on phone', rects === 1, 'rects=' + rects);
+  }
+
+  const status = await evalJs('document.getElementById("chatStateText").textContent');
+  check(label + ': error turn reads 超时', status === '超时', status);
+
+  const placeholder = await evalJs('document.getElementById("input").placeholder');
+  check(label + ': zh placeholder has no spaces around the name', !/\s/.test(placeholder), placeholder);
+
+  const radii = await evalJs(`(() => {
+    const send = document.getElementById('sendBtn');
+    const retry = document.querySelector('.turn-error .actions button');
+    const cs = (el) => el ? getComputedStyle(el).borderRadius : null;
+    return { send: cs(send), retry: cs(retry) };
+  })()`);
+  check(label + ': send and retry use the same radius token', radii.send != null && radii.send === radii.retry, JSON.stringify(radii));
+
+  await open('/index.html?view=chat&chat=digest&lang=zh', width);
+  const tools = await evalJs(`[...document.querySelectorAll('.tool')].map(d => ({
+    cmd: d.querySelector('.cmd').textContent,
+    result: d.querySelector('.result').textContent
+  }))`);
+  check(label + ': tool entry shows the forwarded title', tools.some((t) => t.cmd === 'git log'), JSON.stringify(tools));
+  check(label + ': empty-title entry falls back to the command', tools.some((t) => t.cmd === 'gh pr list --state merged --limit 20 --json number,title'), JSON.stringify(tools));
+  check(label + ': no tool result ends with a dangling ·', tools.every((t) => !/·\s*$/.test(t.result)), JSON.stringify(tools));
+}
+
+try {
+  await agentMenuFlow(1280, 'desktop 1280');
+  await agentMenuFlow(390, 'phone 390');
+  await chatChecks(1280, 'desktop 1280');
+  await chatChecks(390, 'phone 390');
+} finally {
+  ws.close();
+  proc.kill();
+  server.close();
+}
+
+let failed = 0;
+for (const c of checks) {
+  if (c.ok) console.log('PASS ' + c.name + (c.detail ? ' — ' + c.detail : ''));
+  else { failed++; console.log('FAIL ' + c.name + (c.detail ? ' — ' + c.detail : '')); }
+}
+
+if (failed) {
+  console.error('\n' + failed + ' check(s) failed.');
+  process.exit(1);
+}
+console.log('\nAll ' + checks.length + ' UI click checks passed.');

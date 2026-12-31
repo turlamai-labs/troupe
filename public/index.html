@@ -86,7 +86,10 @@
             <span class="avatar accent lg" id="chatAvatar">S</span>
             <div class="who">
               <div class="name" id="chatName">助理</div>
-              <div class="meta"><span id="chatEngine">Claude Code · Opus</span><span id="chatNode" hidden></span><span id="chatMetaDot" aria-hidden="true">·</span><span class="mono" id="chatDir" style="font-family:var(--mono);font-size:12px">~/work/troupe</span></div>
+              <div class="meta-row">
+                <div class="meta"><span id="chatMeta"></span><span class="mono" id="chatDir" style="font-family:var(--mono);font-size:12px">~/work/troupe</span></div>
+                <div class="meta-tags" id="chatMetaTags" hidden></div>
+              </div>
             </div>
             <span class="grow"></span>
             <span class="state" id="chatState"><span class="dot"></span><span id="chatStateText">空闲</span></span>
@@ -96,7 +99,7 @@
           <div class="queue-note" id="queueNote" hidden></div>
           <div class="composer-wrap">
             <div class="composer" id="composer">
-              <textarea id="input" rows="1" data-zh-placeholder="给 助理 发消息" aria-label="消息"></textarea>
+              <textarea id="input" rows="1" data-zh-placeholder="给助理发消息" aria-label="消息"></textarea>
               <div class="row">
                 <span class="to"><span class="avatar accent">S</span><span id="toName">助理</span></span>
                 <span class="hint" id="composerHint"></span>
