@@ -24,7 +24,8 @@
          racket/port
          racket/string
          (only-in "history.rkt" history-rename! history-title current-history-dir)
-         (only-in "agents.rkt" agent-id agent-engine agent-instructions agent-name load-agents default-agents)
+         (only-in "agents.rkt" agent-id agent-engine agent-instructions agent-name
+                  agent-model agent-skills load-agents default-agents)
          (only-in "settings.rkt" setting-ref setting-set!)
          (only-in "chat.rkt" chat-turn! chat-answer!)
          "net.rkt")
@@ -53,7 +54,8 @@
   (define reply "")
   (define result (chat-turn! (agent-engine m) conversation text
                              (lambda (piece) (set! reply (string-append reply piece)))
-                             on-question #f (agent-instructions m) (agent-id m)))
+                             on-question #f (agent-instructions m) (agent-id m)
+                             (agent-model m) (agent-skills m)))
   (hash 'text reply 'stopReason (hash-ref result 'stopReason "")))
 
 (define current-lark-turn (make-parameter lark-default-turn))

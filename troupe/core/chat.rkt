@@ -322,19 +322,24 @@
 ;; in front of the first prompt of a conversation and is recorded once in
 ;; the history, so the owner sees what the engine was told. agent-id
 ;; names the agent whose memory and skills directories the engine is
-;; pointed at (memory.rkt).
-(define (chat-turn! engine-id conversation text on-chunk [on-question #f] [on-tool #f] [instructions ""] [agent-id #f])
+;; pointed at (memory.rkt). model and skills are the agent's model and
+;; enabled skill names; a remote node receives them in its job payload.
+(define (chat-turn! engine-id conversation text on-chunk [on-question #f] [on-tool #f]
+                    [instructions ""] [agent-id #f] [model "default"] [skills '()])
   (unless (non-empty-string? (string-trim text))
     (raise-argument-error 'chat-turn! "non-empty text" text))
   ;; One turn at a time in a conversation; a second caller waits here.
   (call-with-semaphore (conversation-lock conversation)
-                      (lambda () (turn! engine-id conversation text on-chunk on-question on-tool instructions agent-id))))
+                      (lambda () (turn! engine-id conversation text on-chunk on-question on-tool
+                                        instructions agent-id model skills))))
 
-(define (turn! engine-id conversation text on-chunk on-question on-tool instructions agent-id)
+(define (turn! engine-id conversation text on-chunk on-question on-tool instructions
+                agent-id model skills)
   (define claim (current-remote-claim))
   (define remote (and claim (claim engine-id)))
   (if remote
-      (turn-remote! engine-id remote conversation text on-chunk on-question on-tool instructions agent-id)
+      (turn-remote! engine-id remote conversation text on-chunk on-question on-tool
+                     instructions agent-id model skills)
       (turn-local! engine-id conversation text on-chunk on-question on-tool instructions agent-id)))
 
 ;; The instructions and transcript prefix a remote job carries in its
@@ -347,7 +352,8 @@
        (string-append rules "\n\n---\n\n") "")
    (transcript conversation)))
 
-(define (turn-remote! engine-id remote conversation text on-chunk on-question on-tool instructions agent-id)
+(define (turn-remote! engine-id remote conversation text on-chunk on-question on-tool
+                      instructions agent-id model skills)
   (define node-id (hash-ref remote 'id))
   (define local-engine (hash-ref remote 'engine))
   (define announce (current-node-announce))
@@ -366,7 +372,7 @@
                                    (if agent-id (hash-set e 'agent agent-id) e)))
   (define job-id
     ((current-remote-start) node-id local-engine conversation (string-append lead text) rules agent-id
-                            on-chunk on-question on-tool))
+                            model skills on-chunk on-question on-tool))
   (hash-set! running conversation (list 'node job-id))
   (with-handlers ([exn:fail? (lambda (err)
                                (hash-remove! running conversation)

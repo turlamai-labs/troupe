@@ -31,7 +31,8 @@
          (only-in "chat.rkt" current-question-timeout
                   current-remote-claim current-remote-start current-remote-wait
                   current-remote-cancel current-remote-answer)
-         (only-in "history.rkt" history-append! history-summary))
+         (only-in "history.rkt" history-append! history-summary)
+         (only-in "skills.rkt" read-workspace-skill))
 
 (provide node-routes
          node-engine-values
@@ -295,7 +296,7 @@
   (max 1 (- (current-question-timeout) elapsed)))
 
 (define (node-start! node-id local-engine conversation prompt rules agent-id
-                     on-chunk on-question on-tool)
+                     model skills on-chunk on-question on-tool)
   (define job-id (fresh-id "j_"))
   (define job
     (hasheq 'id job-id
@@ -305,6 +306,8 @@
             'text prompt
             'instructions rules
             'agentId agent-id
+            'model (or model "default")
+            'skills (if (list? skills) skills '())
             'status (box 'pending)
             'reply (box "")
             'done-ch (make-async-channel)
@@ -441,13 +444,26 @@
   (response/full status #"Error" (current-seconds) #"application/json; charset=utf-8" '()
                  (list (string->bytes/utf-8 (jsexpr->string (hasheq 'ok #f 'error code 'message message))))))
 
+;; The enabled skills as the node needs them: name plus the skill's
+;; markdown body. A name the library no longer has is skipped.
+(define (job-skill-values job)
+  (filter values
+          (for/list ([name (in-list (hash-ref job 'skills '()))])
+            (define content (read-workspace-skill name))
+            (and content (hasheq 'name name 'content content)))))
+
 (define (job-value job)
+  (define model (hash-ref job 'model "default"))
   (hasheq 'jobId (hash-ref job 'id)
           'conversation (hash-ref job 'conversation)
           'engine (hash-ref job 'engine)
           'text (hash-ref job 'text)
           'instructions (hash-ref job 'instructions "")
-          'agentId (hash-ref job 'agentId #f)))
+          'agentId (hash-ref job 'agentId #f)
+          ;; The engine's default model is an empty selection, not a
+          ;; model id the node has to know about.
+          'model (if (string=? model "default") "" model)
+          'skills (job-skill-values job)))
 
 (define (node-poll! rec engines)
   (call-with-semaphore nodes-lock

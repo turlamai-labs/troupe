@@ -31,6 +31,10 @@
          (only-in "../../troupe/core/import.rkt" import-conversations!)
          (only-in "../../troupe/core/import-client.rkt" import-local!)
          (only-in "../../troupe/engines/status.rkt" engine-statuses)
+         (only-in "../../troupe/engines/registry.rkt" engine-by-id)
+         (only-in "../../troupe/engines/models.rkt" models-for-engine set-engine-model-extensions!)
+         (only-in "../../troupe/core/skills.rkt" list-workspace-skills read-workspace-skill
+                  create-workspace-skill! delete-workspace-skill! exn:fail:skill? exn:fail:skill-code)
          (only-in "../../troupe/core/lark.rkt" lark-status lark-configure! lark-unbind! lark-reload!)
          "../../troupe/core/ops.rkt"
          "../../troupe/core/accounts.rkt"
@@ -75,10 +79,43 @@
   (agents:agent-engine m))
 
 ;; The agent's standing text, or empty for an unknown agent.
+(define (agent-record-by-id id)
+  (for/first ([m (in-list (agents-now))] #:when (equal? (agents:agent-id m) id)) m))
+
 (define (agent-instructions id)
-  (define all (agents-now))
-  (define m (for/first ([m (in-list all)] #:when (equal? (agents:agent-id m) id)) m))
+  (define m (agent-record-by-id id))
   (if m (agents:agent-instructions m) ""))
+
+;; The agent's model and enabled skill names; an unknown id keeps the
+;; engine default and an empty skill list.
+(define (agent-model id)
+  (define m (agent-record-by-id id))
+  (if m (agents:agent-model m) "default"))
+
+(define (agent-skill-names id)
+  (define m (agent-record-by-id id))
+  (if m (agents:agent-skills m) '()))
+
+;; The current account may manage the workspace (owner or admin).
+(define (current-workspace-admin?)
+  (define ws (find-workspace (current-workspace-id)))
+  (and ws (workspace-admin? (current-account) ws)))
+
+;; An engine entry plus the model ids its agents can pick. Node proxies
+;; report no model list here; the node's own engine choice applies.
+(define (engine-with-models entry)
+  (define id (hash-ref entry 'id ""))
+  (if (string-prefix? id "node:")
+      (hash-set entry 'models '())
+      (hash-set entry 'models (models-for-engine id))))
+
+;; Map a skills library refusal to its HTTP status: bad name and duplicate
+;; are a 400, a missing skill is a 404.
+(define (skill-error-response e)
+  (case (exn:fail:skill-code e)
+    [(skill-exists) (error-response 409 (exn-message e) "skill-exists")]
+    [(no-such-skill) (error-response 404 (exn-message e) "no-such-skill")]
+    [else (error-response 400 (exn-message e) "bad-skill-name")]))
 
 ;; ---------- notifications -----------------------------------------------------
 ;; A question from an engine is the one thing worth a desktop
@@ -142,7 +179,9 @@
                         ;; A schedule that names an app: its owner changes the
                         ;; app (a new version), the text is the change request.
                         (apps:application-change! a prompt)
-                        (chat-turn! (agent-engine-id agent) conversation prompt void #f #f (agent-instructions agent) agent)))))
+                        (chat-turn! (agent-engine-id agent) conversation prompt void #f #f
+                                    (agent-instructions agent) agent
+                                    (agent-model agent) (agent-skill-names agent))))))
 
 ;; The installation's files live per account (accounts/<id>/); a layout from before accounts is moved into the default account first, before anything reads a file.
 (void (migrate-legacy-layout!))
@@ -193,7 +232,9 @@
  (current-agent-api-handler
   (make-agent-api
    (lambda (agent conversation prompt)
-     (chat-turn! (agent-engine-id agent) conversation prompt void #f #f (agent-instructions agent) agent))
+     (chat-turn! (agent-engine-id agent) conversation prompt void #f #f
+                  (agent-instructions agent) agent
+                  (agent-model agent) (agent-skill-names agent)))
    (lambda ()
      (map (lambda (m) (hash 'id (agents:agent-id m) 'name (agents:agent-name m) 'description (agents:agent-description m)))
           (agents:active-agents (agents-now))))))
@@ -308,7 +349,38 @@
   ;; the version it reports.
   [(POST "api/engines" #:returns GValue)
    (engines)
-   (hasheq 'ok #t 'engines (append (engine-statuses) (node-engine-values (current-account))))]
+   (hasheq 'ok #t 'engines (map engine-with-models (append (engine-statuses) (node-engine-values (current-account)))))]
+
+  ;; The workspace skills library: shared markdown instructions any agent
+  ;; can enable. Managing it is a workspace admin action; reading it is
+  ;; open to members.
+  [(GET "api/skills" #:returns GValue)
+   (skills)
+   (hasheq 'ok #t 'skills (list-workspace-skills))]
+
+  [(POST "api/skills" #:returns GValue)
+   (skills-create [name GString] [markdown GString])
+   (unless (current-workspace-admin?) (error-response 403 "workspace admin only" "forbidden"))
+   (with-handlers ([exn:fail:skill? skill-error-response])
+     (define skill (create-workspace-skill! name markdown))
+     (hasheq 'ok #t 'skill skill))]
+
+  [(DELETE "api/skills/:name" #:returns GValue)
+   (skills-delete name)
+   (unless (current-workspace-admin?) (error-response 403 "workspace admin only" "forbidden"))
+   (with-handlers ([exn:fail:skill? skill-error-response])
+     (delete-workspace-skill! name)
+     (hasheq 'ok #t))]
+
+  ;; Workspace-added model ids for one base engine; replacing the list is
+  ;; a workspace admin action.
+  [(PUT "api/engines/:id/models" #:returns GValue)
+   (engines-models id [models GValue])
+   (unless (current-workspace-admin?) (error-response 403 "workspace admin only" "forbidden"))
+   (unless (engine-by-id id) (error-response 404 "no such engine" "not-found"))
+   (define clean (filter string? (body-list models 'models)))
+   (set-engine-model-extensions! id clean)
+   (hasheq 'ok #t 'engine id 'models (models-for-engine id))]
 
   ;; MCP servers the owner registered; a new engine session gets them all.
   [(POST "api/connectors" #:returns GValue)
@@ -389,7 +461,8 @@
                 (chat-turn! (agent-engine-id agent) conversation text
                             (lambda (piece) (emit 'chunk (hasheq 'text piece)))
                             (lambda (question) (notify-owner! agent (hash-ref question 'title "")) (emit 'question question))
-                            (lambda (tool) (emit 'tool tool)) (agent-instructions agent) agent))
+                            (lambda (tool) (emit 'tool tool)) (agent-instructions agent) agent
+                            (agent-model agent) (agent-skill-names agent)))
               ;; A delivery member turns a message into a delivery draft. A message
               ;; that is not a delivery (a question, a remark) is answered as an
               ;; ordinary turn instead of failing.
