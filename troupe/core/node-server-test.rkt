@@ -277,7 +277,7 @@
 (check-true (hash-ref (node-event (hash 'type "chunk" 'text "你")) 'ok #f))
 (check-true (hash-ref (node-event (hash 'type "chunk" 'text "好")) 'ok #f))
 (check-true (hash-ref (node-event
-                        (hash 'type "tool" 'tool (hasheq 'id "t1" 'name "git log" 'status "completed")))
+                        (hash 'type "tool" 'tool (hasheq 'toolCallId "t1" 'title "git log" 'kind "execute" 'status "completed")))
                       'ok #f))
 (check-true (hash-ref
             (node-event (hash 'type "question"
@@ -341,6 +341,8 @@
 (check-equal? (hash-ref agent-entry 'stopReason) "end_turn")
 (check-equal? (hash-ref question-entry 'answer) "allow")
 (check-equal? (hash-ref tool-entry 'toolCallId) "t1")
+(check-equal? (hash-ref tool-entry 'title) "git log")
+(check-equal? (hash-ref tool-entry 'kind) "execute")
 
 ;; An event for an unknown job is refused.
 (define ghost (post "/api/node/event" (hash 'nodeId node-id 'jobId "j_ghost" 'type "chunk" 'text "x")
