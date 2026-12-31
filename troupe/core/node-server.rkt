@@ -494,10 +494,12 @@
      (when on-chunk (on-chunk text))]
     [("tool")
      (define tool (hash-ref body 'tool (hasheq)))
+     ;; A node forwards the ACP update as it came: toolCallId, title,
+     ;; kind, status. The id/name spelling is accepted too.
      (define event
        (hasheq 'type "tool"
-               'toolCallId (hash-ref tool 'id "")
-               'title (hash-ref tool 'name "")
+               'toolCallId (or (hash-ref tool 'toolCallId #f) (hash-ref tool 'id ""))
+               'title (or (hash-ref tool 'title #f) (hash-ref tool 'name ""))
                'kind (hash-ref tool 'kind "other")
                'status (hash-ref tool 'status "")))
      (history-append! conversation event)
