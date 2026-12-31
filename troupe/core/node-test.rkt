@@ -17,12 +17,18 @@
          "chat.rkt"
          "connectors.rkt"
          "history.rkt"
-         "node.rkt")
+         "node.rkt"
+         "runtime.rkt")
 
 (define-runtime-path fake-agent "../engines/acp-fake-agent.rkt")
 (define racket-exe (path->string (find-system-path 'exec-file)))
 
 (define work (make-temporary-file "troupe-node-test-~a" 'directory))
+
+;; The local machine probes its own runtimes; Racket runs the tests, so
+;; it must be detected here.
+(check-not-false (hash-ref (detect-runtimes) 'racket #f)
+                  "Racket is detected on the test machine")
 
 ;; ---------- fake server ----------------------------------------------------------------------
 
@@ -286,6 +292,37 @@
                         (hash-ref (car (history-load "nc4")) 'text))
     (node-stop! h7))
   ((third srv7))
+
+  ;; ---------- a skill needing a runtime this node lacks refuses before the engine starts ----
+
+  (define srv9 (make-fake-server))
+  (define st9 (second srv9))
+  (define turned? #f)
+  (hash-set! st9 'next-job
+             (hasheq 'jobId "j9" 'conversation "nc9" 'engine "doubao"
+                     'text "run the cobol skill" 'instructions "" 'agentId #f
+                     'skills (list (hasheq 'name "cobol-skill" 'content "Cobol body."
+                                           'runtime (list "cobol")))))
+  (parameterize ([current-node-runtimes (hasheq 'racket "9.0" 'python #f 'node #f)]
+                 [current-node-run-turn
+                  (lambda (eng conv text oc oq ot instr aid)
+                    (set! turned? #t)
+                    (chat-turn! eng conv text oc oq ot instr aid))])
+    (define h9
+      (start-node! #:server (server-url (first srv9)) #:token "test-token" #:name "test-node"
+                   #:on-status void))
+    (check-true (wait-for (lambda () (pair? (events st9 "error"))))
+                 "the missing-runtime refusal reaches the server as an error")
+    (check-false turned? "the engine never starts for a skill the node cannot run")
+    (define refuse (car (events st9 "error")))
+    (check-equal? (hash-ref refuse 'type) "error")
+    (check-not-false (regexp-match #rx"节点「test-node」缺少 Cobol（技能 cobol-skill 需要它）"
+                                    (hash-ref refuse 'message "")))
+    ;; The job ends normally, not as a timeout: the node goes back to polling.
+    (check-true (wait-for (lambda () (>= (length (hash-ref st9 'polls '())) 2)))
+                 "the refused job frees the node to poll again")
+    (node-stop! h9))
+  ((third srv9))
 
   ;; ---------- a finished job aborts the stuck turn and the node polls again -----------------
 

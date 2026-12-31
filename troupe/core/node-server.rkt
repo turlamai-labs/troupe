@@ -35,7 +35,7 @@
                   current-remote-claim current-remote-start current-remote-wait
                   current-remote-cancel current-remote-answer)
          (only-in "history.rkt" history-append! history-summary)
-         (only-in "skills.rkt" read-workspace-skill))
+         (only-in "skills.rkt" read-workspace-skill read-workspace-skill-runtime))
 
 (provide node-routes
          node-engine-values
@@ -83,6 +83,7 @@
               'name (hash-ref rec 'name)
               'platform (hash-ref rec 'platform)
               'engines (hash-ref rec 'engines)
+              'runtimes (hash-ref rec 'runtimes #f)
               'workspace (hash-ref rec 'workspace default-workspace-id)
               'shared (and (hash-ref rec 'shared #f) #t)
               'lastSeen (hash-ref rec 'lastSeen 0))))
@@ -108,6 +109,16 @@
     (hasheq 'id (or (hash-ref e 'id (hash-ref e 'engineId "")) "")
             'name (or (hash-ref e 'name "") "")
             'installed (and (hash-ref e 'installed #f) #t))))
+
+;; The runtimes a node reports: racket/python/node -> version string or
+;; #f when absent here. An older client sends no runtimes at all; the
+;; normalized value is #f then, which the page reads as unknown.
+(define (normalize-runtimes value)
+  (and (hash? value)
+       (for/hasheq ([r (in-list '(racket python node))])
+         (define v (hash-ref value r #f))
+         (values r (and (string? v) (non-empty-string? (string-trim v))
+                        (string-trim v))))))
 
 ;; Old clients sent "<Platform> · <hostname>"; the stored name is the
 ;; plain hostname, so the leading platform segment is stripped here too.
@@ -154,7 +165,7 @@
 ;; 'workspace-expired or 'node-limit; node-id is #f when refused. An
 ;; existing record (hint, same session or same-name takeover) is reused,
 ;; so re-registration does not count against the node limit.
-(define (node-register! account token name platform engines [hint #f])
+(define (node-register! account token name platform engines runtimes [hint #f])
   (define clean-name (strip-platform-prefix name))
   (define ws (current-workspace-id))
   (define ws-record (find-workspace ws))
@@ -196,6 +207,9 @@
            (hash-set! rec 'name (if existing clean-name (unique-node-name ws clean-name))))
          (hash-set! rec 'platform platform)
          (hash-set! rec 'engines engines)
+         ;; An older client reports no runtimes: keep whatever the record
+         ;; already carried instead of wiping it to unknown.
+         (when runtimes (hash-set! rec 'runtimes runtimes))
          (hash-set! rec 'lastSeen (current-seconds))
          (hash-set! rec 'token token)
          ;; The workspace the registering session belongs to; sharing stays
@@ -259,6 +273,7 @@
           'name (hash-ref rec 'name)
           'platform (hash-ref rec 'platform)
           'engines (hash-ref rec 'engines)
+          'runtimes (hash-ref rec 'runtimes #f)
           'online (node-online? rec)
           'workspace (hash-ref rec 'workspace default-workspace-id)
           'shared (and (hash-ref rec 'shared #f) #t)
@@ -495,7 +510,9 @@
   (filter values
           (for/list ([name (in-list (hash-ref job 'skills '()))])
             (define content (read-workspace-skill name))
-            (and content (hasheq 'name name 'content content)))))
+            (and content (hasheq 'name name
+                                 'content content
+                                 'runtime (read-workspace-skill-runtime name))))))
 
 (define (job-value job)
   (define model (hash-ref job 'model "default"))
@@ -684,13 +701,14 @@
 
 (define-api-routes node-routes
   [(POST "api/node/register" #:returns GValue)
-   (node-register [name GString] [platform GString] [engines GValue] [nodeId GString ""])
+   (node-register [name GString] [platform GString] [engines GValue] [nodeId GString ""] [runtimes (goptional GValue) #f])
    (define token (request-session-token (current-http-request)))
    (if (not token)
        (node-error-response 401 "account-required" "sign in first")
        (let-values ([(outcome node-id)
                      (node-register! (current-account) token name platform
                                      (normalize-engines (symbolize engines))
+                                     (normalize-runtimes (symbolize runtimes))
                                      (if (string=? nodeId "") #f nodeId))])
          (case outcome
            [(workspace-expired) (node-error-response 403 "workspace-expired" "已到期，请联系开通方")]

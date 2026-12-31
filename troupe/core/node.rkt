@@ -18,18 +18,21 @@
          racket/string
          racket/tcp
          "../engines/status.rkt"
-         "chat.rkt")
+         "chat.rkt"
+         "runtime.rkt")
 
 (provide node-login!
          start-node!
          node-status
          node-stop!
-         ;; Test seams: the poll cadences, the cancel hook and the turn
-         ;; call a test can wrap without touching chat.rkt.
+         ;; Test seams: the poll cadences, the cancel hook, the turn
+         ;; call and the reported runtimes a test can override without
+         ;; touching chat.rkt or probing the machine.
          current-node-cancel-interval
          current-node-answer-interval
          current-node-cancel
-         current-node-run-turn)
+         current-node-run-turn
+         current-node-runtimes)
 
 ;; ---------- tunables ------------------------------------------------------------------------
 
@@ -62,6 +65,38 @@
 ;; Hook over chat-turn! so a test can observe the turn options a job
 ;; carried without replacing the engine launcher.
 (define current-node-run-turn (make-parameter chat-turn!))
+
+;; The runtimes this machine reports: a hash racket/python/node -> version
+;; or #f. #f makes the node probe the local machine once; a test injects a
+;; fixed hash to exercise the missing-runtime refusal without it.
+(define current-node-runtimes (make-parameter #f))
+
+;; The runtimes the job's skills need but this node lacks: an alist of
+;; runtime -> skill names. Empty when every required runtime is present.
+(define (missing-runtimes skills runtimes)
+  (for/fold ([missing (hash)])
+            ([s (in-list skills)])
+    (define skill-name (hash-ref s 'name ""))
+    (for/fold ([acc missing])
+              ([r (in-list (or (hash-ref s 'runtime '()) '()))])
+      (if (runtime-version runtimes r)
+          acc
+          (hash-update acc r (lambda (names) (append names (list skill-name))) '())))))
+
+;; 「节点「<name>」缺少 Racket、Python（技能 a、b 需要它们）；在这台电脑上
+;; 安装后重试，或换一个节点」. A single missing runtime and skill uses
+;; the singular 它.
+(define (missing-runtime-message node-name missing)
+  (define known '(racket python node))
+  (define ordered
+    (append (filter-map (lambda (r) (and (hash-ref missing r #f) r)) known)
+            (remove* known (hash-keys missing))))
+  (define labels (map runtime-label ordered))
+  (define skills (remove-duplicates (append-map (lambda (names) (or names '()))
+                                                 (hash-values missing))))
+  (define pronoun (if (> (+ (length ordered) (length skills)) 2) "它们" "它"))
+  (format "节点「~a」缺少 ~a（技能 ~a 需要~a）；在这台电脑上安装后重试，或换一个节点"
+          node-name (string-join labels "、") (string-join skills "、") pronoun))
 
 ;; ---------- platform ------------------------------------------------------------------------
 
@@ -240,6 +275,12 @@
             'name (hash-ref e 'name "")
             'installed (and (hash-ref e 'installed #f) #t))))
 
+;; Runtimes as the server stores them: racket/python/node -> version
+;; string or #f when absent on this machine.
+(define (runtimes-payload runtimes)
+  (for/hasheq ([r (in-list runtime-order)])
+    (values r (runtime-version runtimes r))))
+
 (define (run-node handle server token name)
   (define stop-ch (node-handle-stop-ch handle))
   (define stopped? #f)
@@ -255,6 +296,8 @@
   ;; The job the node is currently running, reported back on the next poll
   ;; so the hub can tell a stale finished job apart from a fresh dispatch.
   (define held-job (box #f))
+  ;; Runtimes reported to the hub and checked against the job's skills.
+  (define runtimes (or (current-node-runtimes) (detect-runtimes)))
 
   ;; One event of a running turn. Failures are best effort: a dropped
   ;; connection must not take the loop down with it. If the hub already
@@ -332,28 +375,38 @@
     (define poller (thread (lambda () (cancel-poller node-id jobId conversation cancel-stop))))
     (define (finish-poller) (async-channel-put cancel-stop #t))
     (define (clear-held) (set-box! held-job #f))
-    (with-handlers ([exn:fail? (lambda (err)
-                                 (event! node-id jobId conversation 'error
-                                         (hasheq 'message (exn-message err)))
-                                 (finish-poller)
-                                 (clear-held))])
-      (define (on-chunk piece)
-        (event! node-id jobId conversation 'chunk (hasheq 'text piece)))
-      (define (on-tool u)
-        (event! node-id jobId conversation 'tool (hasheq 'tool u)))
-      (define (on-question q)
-        (event! node-id jobId conversation 'question (hasheq 'question q))
-        (define option-id (wait-answer node-id jobId))
-        (chat-answer! conversation option-id)
-        option-id)
-      (define result
-        (parameterize ([current-turn-options (hasheq 'model job-model 'skills job-skills)])
-          ((current-node-run-turn) engine conversation text on-chunk on-question
-                                   on-tool instructions agent-id)))
-      (event! node-id jobId conversation 'done
-              (hasheq 'stopReason (hash-ref result 'stopReason ""))))
-    (finish-poller)
-    (clear-held))
+    ;; A skill this node cannot run (a missing Racket/Python/Node) refuses
+    ;; the turn before the engine starts: an error event ends the job the
+    ;; normal way, the hub records it as an error entry and retry works.
+    (define missing (missing-runtimes job-skills runtimes))
+    (if (pair? (hash-keys missing))
+        (begin
+          (event! node-id jobId conversation 'error
+                  (hasheq 'message (missing-runtime-message name missing)))
+          (finish-poller)
+          (clear-held))
+        (with-handlers ([exn:fail? (lambda (err)
+                                     (event! node-id jobId conversation 'error
+                                             (hasheq 'message (exn-message err)))
+                                     (finish-poller)
+                                     (clear-held))])
+          (define (on-chunk piece)
+            (event! node-id jobId conversation 'chunk (hasheq 'text piece)))
+          (define (on-tool u)
+            (event! node-id jobId conversation 'tool (hasheq 'tool u)))
+          (define (on-question q)
+            (event! node-id jobId conversation 'question (hasheq 'question q))
+            (define option-id (wait-answer node-id jobId))
+            (chat-answer! conversation option-id)
+            option-id)
+          (define result
+            (parameterize ([current-turn-options (hasheq 'model job-model 'skills job-skills)])
+              ((current-node-run-turn) engine conversation text on-chunk on-question
+                                       on-tool instructions agent-id)))
+          (event! node-id jobId conversation 'done
+                  (hasheq 'stopReason (hash-ref result 'stopReason "")))
+          (finish-poller)
+          (clear-held))))
 
   ;; `re-registered?` is set right after a registration made from a
   ;; refused poll: a second refusal then means the session itself is
@@ -395,15 +448,15 @@
     (unless (check-stop!)
       (report-state 'connecting "registering with the server")
       (define hint (node-handle-node-id handle))
+      (define base-payload
+        (hasheq 'name name
+                'platform (platform-name)
+                'engines (engines-payload)
+                'runtimes (runtimes-payload runtimes)))
       (define payload
         (if (non-empty-string? (or hint ""))
-            (hasheq 'name name
-                    'platform (platform-name)
-                    'engines (engines-payload)
-                    'nodeId hint)
-            (hasheq 'name name
-                    'platform (platform-name)
-                    'engines (engines-payload))))
+            (hash-set base-payload 'nodeId hint)
+            base-payload))
       (define res (post-json server token "/api/node/register"
                             payload
                             register-timeout))

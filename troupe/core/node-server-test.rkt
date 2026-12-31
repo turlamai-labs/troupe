@@ -105,8 +105,9 @@
 ;; ---------- register the node ----------------------------------------------------
 
 (define engines (list (hasheq 'id "claude-code" 'name "Claude Code" 'installed #t)))
+(define runtimes (hasheq 'racket "9.0" 'python #f 'node "22.23.2"))
 (define register
-  (post "/api/node/register" (hash 'name "MacBook Pro" 'platform "macos" 'engines engines)
+  (post "/api/node/register" (hash 'name "MacBook Pro" 'platform "macos" 'engines engines 'runtimes runtimes)
         (session-headers node-session)))
 (check-true (hash-ref register 'ok #f) (format "~s" register))
 (define node-id (hash-ref register 'nodeId))
@@ -153,6 +154,9 @@
 (check-true (hash-ref node-rec 'online #f))
 (check-equal? (length (hash-ref node-rec 'engines)) 1)
 (check-true (non-empty-string? (hash-ref node-rec 'sessionId "")))
+;; The reported runtimes are stored on the record and listed back.
+(check-equal? (hash-ref node-rec 'runtimes)
+              (hasheq 'racket "9.0" 'python #f 'node "22.23.2"))
 
 ;; The node engine shows up in the engines list with the node fields.
 (define engines-list (post "/api/engines" #f (session-headers session)))
@@ -407,7 +411,7 @@
 
 ;; ---------- job carries the agent's model and enabled skill content -----------
 
-(define skill-md "---\ndescription: Short reports\n---\nWrite short notes.\n")
+(define skill-md "---\ndescription: Short reports\nruntime: python\n---\nWrite short notes.\n")
 (define skill-created
   (post "/api/skills" (hash 'name "writing" 'markdown skill-md) (session-headers session)))
 (check-true (hash-ref skill-created 'ok #f) (format "~s" skill-created))
@@ -428,6 +432,7 @@
 (check-equal? (length job-skills) 1)
 (check-equal? (hash-ref (first job-skills) 'name) "writing")
 (check-equal? (hash-ref (first job-skills) 'content) skill-md)
+(check-equal? (hash-ref (first job-skills) 'runtime) '("python"))
 (void (post "/api/node/event"
       (hash 'nodeId node-id 'jobId (hash-ref job4 'jobId) 'type "done" 'stopReason "end_turn")
       node-headers))
