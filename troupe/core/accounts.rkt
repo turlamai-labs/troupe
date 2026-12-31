@@ -42,7 +42,7 @@
          (only-in "history.rkt" current-history-dir)
          (only-in "memory.rkt" current-agents-dir)
          (only-in "schedules.rkt" current-schedules-file)
-         (only-in "settings.rkt" current-settings-file)
+         (only-in "settings.rkt" current-settings-file current-workspace-instructions-file)
          (only-in "skills.rkt" current-skills-dir)
          (only-in "../engines/models.rkt" current-models-file))
 
@@ -656,7 +656,8 @@
         (cons current-skills-dir (build-path dir "skills"))
         (cons current-models-file (build-path dir "models.json"))
         (cons current-schedules-file (build-path dir "schedules.json"))
-        (cons current-settings-file (build-path dir "settings.json"))))
+        (cons current-settings-file (build-path dir "settings.json"))
+        (cons current-workspace-instructions-file (build-path dir "instructions.md"))))
 
 ;; Nests one parameterize per binding, left to right.
 (define (parameterize-nested bindings thunk)

@@ -33,6 +33,7 @@
          "connectors.rkt"
          "history.rkt"
          "memory.rkt"
+         (only-in "settings.rkt" workspace-instructions)
          "../engines/acp.rkt"
          "../engines/headless.rkt"
          "../engines/registry.rkt"
@@ -470,19 +471,28 @@
        (string-append rules "\n\n---\n\n") "")
    (transcript conversation)))
 
+;; Workspace-wide rules go in front of every agent's own standing text,
+;; separated by a line. With no global text the prefix is empty, so the
+;; rules stay byte-identical to the ones without it.
+(define (workspace-rules-prefix)
+  (define ws (string-trim (workspace-instructions)))
+  (if (non-empty-string? ws) (string-append ws "\n\n---\n\n") ""))
+
 (define (turn-remote! engine-id remote conversation text on-chunk on-question on-tool
                       instructions agent-id model skills)
   (define node-id (hash-ref remote 'id))
   (define local-engine (hash-ref remote 'engine))
   (define announce (current-node-announce))
   (when announce (announce remote))
-  (define rules
+  (define agent-rules
     (string-trim
      (if agent-id
          (string-append (string-trim instructions)
                         (if (non-empty-string? (string-trim instructions)) "\n\n" "")
                         (agent-notice engine-id agent-id))
          instructions)))
+  (define rules
+    (string-trim (string-append (workspace-rules-prefix) agent-rules)))
   (define lead (remote-lead conversation rules))
   (when (non-empty-string? lead)
     (history-append! conversation (hash 'type "instructions" 'text rules 'engine engine-id)))
@@ -535,9 +545,11 @@
   (define inline (and (null? roots) (pair? skills) (inline-skills-block skills)))
   (define rules
     (string-trim
-     (string-join (filter non-empty-string?
-                          (list (string-trim instructions) notice inline))
-                  "\n\n")))
+     (string-append
+      (workspace-rules-prefix)
+      (string-join (filter non-empty-string?
+                           (list (string-trim instructions) notice inline))
+                   "\n\n"))))
   (define told? (for/or ([e (in-list (history-load conversation))])
                   (equal? (hash-ref e 'type #f) "instructions")))
   (define lead (string-append

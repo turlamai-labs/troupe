@@ -2535,6 +2535,7 @@ function renderSettings() {
     }
     renderWorkspaceMembers(c6);
     s6.appendChild(c6);
+    body.appendChild(renderGlobalInstructions());
     body.appendChild(renderSkillLibrary());
     var hintCard = h('div', 'card'); hintCard.style.padding = '0 16px';
     hintCard.appendChild(h('p', 'section-intro', L('节点用你自己的电脑，或另找一台 Linux 机器安装节点（见文档）；中枢服务器只存数据、不跑引擎。', 'Nodes run on your own computer, or another Linux machine with the node installed (see the docs); the hub server stores data only and runs no engines.')));
@@ -2630,19 +2631,20 @@ function canManageWorkspace() {
   if (me && me.role === 'admin') return true;
   return !!(workspace && (workspace.role === 'owner' || workspace.role === 'admin'));
 }
-function applyWorkspaceData(acc, list, currentId) {
+function applyWorkspaceData(acc, list, currentId, instructions) {
   if (acc) me = acc;
   if (Array.isArray(list) && list.length) workspaces = list;
   workspace = workspaces.filter(function (w) { return w.id === currentId; })[0] || workspaces[0] || null;
+  if (workspace) workspace.instructions = (typeof instructions === 'string') ? instructions : (workspace.instructions || '');
   renderWorkspaceButton();
 }
 function refreshWorkspace(after) {
-  if (!live) { applyWorkspaceData(fallbackMe, fallbackWorkspaces, fallbackWorkspaces[0].id); if (after) after(); return; }
+  if (!live) { applyWorkspaceData(fallbackMe, fallbackWorkspaces, fallbackWorkspaces[0].id, ''); if (after) after(); return; }
   apiPost('/api/account/me').then(function (j) {
     var acc = j && j.account, list = j && j.workspaces, cur = j && j.workspace;
     return apiPost('/api/workspaces').then(function (w) {
       if (w && w.ok !== false && Array.isArray(w.workspaces) && w.workspaces.length) list = w.workspaces;
-      applyWorkspaceData(acc, list, cur);
+      applyWorkspaceData(acc, list, cur, w && w.instructions);
     }).catch(function () { applyWorkspaceData(acc, list, cur); });
   }).catch(function () {}).then(function () { if (after) after(); });
 }
@@ -2782,6 +2784,45 @@ function renderWorkspaceMembers(card) {
         refreshWorkspace(renderSettings);
       });
     }));
+}
+// Workspace global instructions: standing text placed ahead of every agent's
+// own instructions. Admins edit; members see it read-only.
+function renderGlobalInstructions() {
+  var admin = canManageWorkspace();
+  var card = h('div', 'card'); card.style.padding = '0 16px';
+  var row = h('div', 'setting engine-model-setting');
+  var txt = h('span', 'txt');
+  txt.appendChild(h('div', 'l', L('全局指令', 'Global instructions')));
+  txt.appendChild(h('div', 'd', L('对所有智能体生效，写在每个智能体的指令之前。', 'Applies to every agent; placed ahead of each agent\'s own instructions.')));
+  row.appendChild(txt);
+  var stack = h('span', 'stack');
+  var area = document.createElement('textarea');
+  area.rows = 6;
+  area.style.width = '100%';
+  area.style.fontFamily = 'var(--mono)';
+  area.placeholder = L('对所有智能体生效，写在每个智能体的指令之前', 'Applies to every agent; written ahead of each agent\'s instructions');
+  area.value = (workspace && workspace.instructions) || '';
+  area.readOnly = !admin;
+  stack.appendChild(area);
+  if (admin) {
+    var save = h('button', 'sm', L('保存', 'Save'));
+    save.addEventListener('click', function () { saveGlobalInstructions(area, save); });
+    stack.appendChild(save);
+  }
+  row.appendChild(stack);
+  card.appendChild(row);
+  return card;
+}
+function saveGlobalInstructions(area, btn) {
+  btn.disabled = true;
+  post('workspaces/instructions', { text: area.value }, function (j) {
+    btn.disabled = false;
+    if (j && j.ok) {
+      if (workspace) workspace.instructions = j.instructions || '';
+      setStatus(L('全局指令已保存', 'Global instructions saved'));
+      renderSettings();
+    } else setStatus(L('保存失败：', 'Could not save: ') + accountError(j), 'error');
+  });
 }
 // Skill library: workspace admins add whole skill directories; members see
 // the list read-only. The editor enables a subset per agent.
@@ -3046,7 +3087,8 @@ function accountError(j) {
     'name-taken': ['这个名字已经被占用', 'That name is taken'],
     'no-such-code': ['开通码不存在、已作废或已被使用', 'This code is unknown, used or revoked'],
     'license-expired': ['服务已到期，用开通码续期后继续使用', 'Your service has expired; redeem a code to continue'],
-    'invalid-args': ['填写的内容不对，检查后再试', 'Check what you filled in and try again']
+    'invalid-args': ['填写的内容不对，检查后再试', 'Check what you filled in and try again'],
+    'too-long': ['全局指令不能超过 64 KB', 'Global instructions are limited to 64 KB']
   };
   if (!j || !j.error) return '';
   var c = codes[j.code];

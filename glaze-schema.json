@@ -297,6 +297,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/workspaces/instructions"
+    },
+    {
+      "method": "POST",
       "path": "/api/workspaces/switch"
     },
     {
