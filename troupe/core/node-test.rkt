@@ -258,6 +258,35 @@
   (node-stop! h3)
   ((third srv3))
 
+  ;; ---------- a job's model and skills reach the turn options ------------------------------
+
+  (define srv7 (make-fake-server))
+  (define st7 (second srv7))
+  (define captured-options #f)
+  (hash-set! st7 'refused #t)
+  (hash-set! st7 'next-job
+             (hasheq 'jobId "j4" 'conversation "nc4" 'engine "doubao"
+                     'text "ping" 'instructions "" 'agentId #f
+                     'model "test-model"
+                     'skills (list (hasheq 'name "greet" 'content "Greet skill body."))))
+  (parameterize ([current-node-run-turn
+                  (lambda (eng conv text oc oq ot instr aid)
+                    (set! captured-options (current-turn-options))
+                    (chat-turn! eng conv text oc oq ot instr aid))])
+    (define h7
+      (start-node! #:server (server-url (first srv7)) #:token "test-token" #:name "test-node"
+                   #:on-status void))
+    (check-true (wait-for (lambda () (pair? (events st7 "done")))) "the injected job reaches done")
+    (check-equal? (hash-ref captured-options 'model) "test-model")
+    (define captured-skill (car (hash-ref captured-options 'skills)))
+    (check-equal? (hash-ref captured-skill 'name) "greet")
+    (check-equal? (hash-ref captured-skill 'content) "Greet skill body.")
+    ;; doubao has no skills directory, so the skill markdown is inlined in the rules.
+    (check-regexp-match #rx"Greet skill body."
+                        (hash-ref (car (history-load "nc4")) 'text))
+    (node-stop! h7))
+  ((third srv7))
+
   ;; ---------- 401 stops the loop ------------------------------------------------------------
 
   (define srv4 (make-fake-server))

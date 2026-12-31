@@ -345,12 +345,31 @@
 ;; mcpServers is an array in the ACP schema. Engines reject the request
 ;; when it is missing (Doubao answers "Invalid params" with
 ;; mcpServers._errors set), so an empty array is sent explicitly.
-(define (acp-new-session c cwd [mcp-servers '()])
-  (hash-ref (acp-request c "session/new"
-                         (hasheq 'cwd (path->string (simplify-path cwd))
-                                 'mcpServers mcp-servers))
-            'sessionId
-            (lambda () (raise (exn:fail "engine gave no session id" (current-continuation-marks))))))
+;; model, when given, goes on session/new for engines that accept it;
+;; a server that rejects the field gets the request again without it,
+;; and keeps its own configured model.
+(define (model-field-rejected? err)
+  (and (exn:fail? err)
+       (regexp-match? #rx"(?i:invalid params|unknown field|unexpected field|additional property|invalid field)"
+                      (exn-message err))))
+
+(define (acp-new-session c cwd [mcp-servers '()] [model #f])
+  (define base (hasheq 'cwd (path->string (simplify-path cwd))
+                       'mcpServers mcp-servers))
+  (define (go params)
+    (hash-ref (acp-request c "session/new" params) 'sessionId
+              (lambda () (raise (exn:fail "engine gave no session id" (current-continuation-marks))))))
+  (if (not model)
+      (go base)
+      (with-handlers ([exn:fail?
+                       (lambda (err)
+                         (if (model-field-rejected? err)
+                             (begin
+                               (eprintf "session/new rejected the model field (~a); retrying without it~n"
+                                        (exn-message err))
+                               (go base))
+                             (raise err)))])
+        (go (hash-set base 'model model)))))
 
 ;; Runs one turn to its end. Progress reaches on-update as it arrives;
 ;; the result is the engine's final value (stopReason and the rest).

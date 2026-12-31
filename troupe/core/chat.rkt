@@ -20,7 +20,8 @@
          current-remote-wait
          current-remote-cancel
          current-remote-answer
-         current-node-announce)
+         current-node-announce
+         current-turn-options)
 
 (require racket/async-channel
          racket/file
@@ -123,10 +124,104 @@
 ;; uses it to emit the first SSE `node` event; local turns call nothing.
 (define current-node-announce (make-parameter #f))
 
-(define sessions (make-hash))       ; (cons engine-id conversation) -> (list conn session-id)
+;; Options the hub attached to the job this turn runs: `model` (a model
+;; id, "" or "default" leaves the engine's own default) and `skills` (a
+;; list of {name, content} task skills). The node sets it around
+;; chat-turn!; desktop, scheduled and other local turns leave it empty,
+;; so they keep the engine default and write no task skills.
+(define current-turn-options (make-parameter (hasheq)))
+
+;; ---------- per-job model and task skills -----------------------------------
+
+;; The model id to hand the engine, or #f for the engine's own default.
+(define (option-model opts)
+  (define m (hash-ref opts 'model ""))
+  (and (string? m) (not (member m '("" "default"))) m))
+
+(define (valid-skill-name? name)
+  (and (string? name)
+       (<= 1 (string-length name) 64)
+       (regexp-match? #rx"^[a-z0-9][a-z0-9-]*$" name)))
+
+;; The job's skills as (name . content) pairs; invalid names are skipped
+;; with a warning, the way a hub record would never ship one.
+(define (task-skills opts)
+  (for/list ([s (in-list (hash-ref opts 'skills '()))])
+    (define name (and (hash? s) (hash-ref s 'name #f)))
+    (define content (and (hash? s) (hash-ref s 'content #f)))
+    (cond
+      [(valid-skill-name? name) (cons name (or (and (string? content) content) ""))]
+      [else (eprintf "troupe: ignoring invalid skill name ~s~n" name) #f])))
+
+;; Relative skill roots under the conversation directory, per engine;
+;; each root is a list of path segments. Engines with no known skills
+;; directory get the skills inlined instead.
+(define (engine-skill-roots engine-id)
+  (case engine-id
+    [("claude-code") '((".claude" "skills"))]
+    [("codex") '((".agents" "skills") (".codex" "skills"))]
+    [else '()]))
+
+;; Every root Troupe writes task skills to, so a stale name can be
+;; cleaned whichever engine wrote it.
+(define all-skill-roots '((".claude" "skills") (".agents" "skills") (".codex" "skills")))
+
+;; Writes each enabled skill's SKILL.md under the engine's roots, and
+;; removes directories an earlier turn of this conversation wrote for a
+;; skill the current job no longer enables. The marker file records the
+;; names last written; skills never leave their own conversation dir.
+(define (materialize-task-skills! conv-dir roots skills)
+  (define marker (build-path conv-dir ".troupe-skills"))
+  (define previous (if (file-exists? marker)
+                        (filter non-empty-string? (file->lines marker))
+                        '()))
+  (define names (map car skills))
+  (for ([name (in-list previous)] #:unless (member name names))
+    (for ([root (in-list all-skill-roots)])
+      (define d (build-path conv-dir (apply build-path root) name))
+      (when (directory-exists? d) (delete-directory/files d))))
+  (for ([pair (in-list skills)])
+    (define name (car pair))
+    (define content (cdr pair))
+    (for ([root (in-list roots)])
+      (define d (build-path conv-dir (apply build-path root) name))
+      (make-directory* d)
+      (display-to-file content (build-path d "SKILL.md") #:exists 'truncate)))
+  (cond
+    [(pair? names)
+     (with-output-to-file marker
+       (lambda () (for ([n names]) (displayln n)))
+       #:exists 'truncate)]
+    [(file-exists? marker) (delete-file marker)])
+  (void))
+
+;; The inline section appended to the standing rules for engines that
+;; have no skills directory Troupe can point at.
+(define (inline-skills-block skills)
+  (string-append "## Skills for this task\n\n"
+                 (string-join
+                  (for/list ([pair (in-list skills)])
+                    (format "### ~a\n\n~a" (car pair) (cdr pair)))
+                  "\n\n")))
+
+;; The sentence that tells the engine where the task skills are. For a
+;; file-based engine it names the conversation directory the node wrote
+;; them to; for an inline engine it points at the section below.
+(define (task-skills-clause engine-id conv-dir)
+  (case engine-id
+    [("claude-code")
+     (define dir (path->string (build-path conv-dir ".claude" "skills")))
+     (format "Your skills for this task are in ~a: each is a folder with a SKILL.md that says when to use it and how. Before a task a skill covers, read that SKILL.md and follow it." dir)]
+    [("codex")
+     (define dir (path->string (build-path conv-dir ".agents" "skills")))
+     (format "Your skills for this task are in ~a (Codex also scans .codex/skills here): each is a folder with a SKILL.md that says when to use it and how. Before a task a skill covers, read that SKILL.md and follow it." dir)]
+    [else
+     "The skills for this task are listed below under “Skills for this task”; read the one that bears on the work before you start."]))
+
+(define sessions (make-hash))       ; (list engine-id conversation model) -> (list conn session-id)
 (define running (make-hash))        ; conversation -> (list conn session-id)
 (define locks (make-hash))          ; conversation -> semaphore, one turn at a time
-(define fresh (make-hash))          ; (cons engine-id conversation) -> #t, session not yet told the record
+(define fresh (make-hash))          ; session key -> #t, session not yet told the record
 ;; Keyed by identity: the conn's mutable fields change during a turn,
 ;; which would move it under an equal?-based hash.
 (define sinks (make-hasheq))
@@ -146,7 +241,7 @@
 ;; opens a new session, which is told the record so far (see transcript).
 (define (chat-forget! conversation)
   (for ([k (in-hash-keys sessions)]
-        #:when (equal? (cdr k) conversation))
+        #:when (equal? (second k) conversation))
     (define entry (hash-ref sessions k))
     (hash-remove! sessions k)
     (unless (eq? (car entry) 'headless) (acp-close (car entry)))))
@@ -215,8 +310,17 @@
                     (or (and e (engine-note e)) (format "~a is not installed on this machine" (or (and e (engine-name e)) id))))
             (current-continuation-marks)))
 
+;; A session is cached per (engine, conversation, model). A cached
+;; session keeps the model it opened with until the conversation's
+;; session is closed (chat-forget!); the model is part of the key, so
+;; switching to another model opens a fresh session instead of reusing
+;; one launched for a different model.
+(define (session-key engine-id conversation model)
+  (list engine-id conversation model))
+
 (define (open-session! engine-id conversation [agent-id #f])
-  (define key (cons engine-id conversation))
+  (define model (option-model (current-turn-options)))
+  (define key (session-key engine-id conversation model))
   (define existing (hash-ref sessions key #f))
   (cond
     [(and existing (eq? (car existing) 'headless)) existing]
@@ -225,15 +329,20 @@
      (define e (engine-by-id engine-id))
      (define cmd (and e ((current-launcher) engine-id)))
      (unless cmd (raise (engine-unavailable engine-id)))
+     ;; The engine's variables plus the agent's: an engine with
+     ;; native memory is pointed at this agent's directory. Claude
+     ;; Code reads the chosen model from ANTHROPIC_MODEL for the
+     ;; session launched with it.
+     (define env (append (engine-environment e)
+                          (if agent-id (agent-environment engine-id agent-id) '())
+                          (if (and model (equal? engine-id "claude-code"))
+                              (list (cons "ANTHROPIC_MODEL" model))
+                              '())))
      (if (equal? (engine-protocol e) "headless")
          ;; A headless engine has no live process between turns; the
          ;; session it resumes is the id of its first reply.
          (let ([entry (list 'headless #f)]) (hash-set! sessions key entry) entry)
-         ;; The engine's variables plus the agent's: an engine with
-         ;; native memory is pointed at this agent's directory.
-         (open-acp-session! e cmd conversation
-                            (append (engine-environment e)
-                                    (if agent-id (agent-environment engine-id agent-id) '())) agent-id))]))
+         (open-acp-session! e cmd conversation env agent-id model))]))
 
 ;; A session that starts in the middle of a conversation (after a
 ;; rewind, a fork or a restart) is told what was said before, so the
@@ -254,8 +363,8 @@
   (if (null? lines) ""
       (string-append "Earlier in this conversation, from the record, so you have the context:" (string-join (cons "" lines) "\n\n") "\n\n---\n\n")))
 
-(define (open-acp-session! e cmd conversation environment agent-id)
-  (define key (cons (engine-id e) conversation))
+(define (open-acp-session! e cmd conversation environment agent-id model)
+  (define key (session-key (engine-id e) conversation model))
   (define c
     (acp-open cmd
               #:environment environment
@@ -308,7 +417,8 @@
                                                 (exn-message err) #\newline)
                                        (loop (cdr remaining)))
                                      (raise err)))])
-                (acp-new-session c (conversation-dir conversation) (car remaining)))))
+                (acp-new-session c (conversation-dir conversation) (car remaining)
+                                 (and (equal? (engine-id e) "codex") model)))))
           (define entry (list c session))
           (hash-set! sessions key entry)
           (hash-set! fresh key #t)
@@ -380,21 +490,36 @@
     (hasheq 'stopReason stop-reason 'text reply)))
 
 (define (turn-local! engine-id conversation text on-chunk on-question on-tool instructions agent-id)
+  ;; Materialize the job's task skills before the session opens: file
+  ;; engines read them from the conversation directory, the others get
+  ;; them inlined in the standing rules.
+  (define opts (current-turn-options))
+  (define skills (filter values (task-skills opts)))
+  (define roots (engine-skill-roots engine-id))
+  (define conv-dir (conversation-dir conversation))
+  (materialize-task-skills! conv-dir roots skills)
   (define entry (open-session! engine-id conversation agent-id))
   (define headless? (eq? (car entry) 'headless))
   (define c (and (not headless?) (car entry)))
   (define sid (cadr entry))
   ;; A session opened just now is told the record first (transcript).
-  (define key (cons engine-id conversation))
+  (define key (session-key engine-id conversation (option-model opts)))
   (define replay (and (not headless?) (hash-ref fresh key #f)))
   (when replay (hash-remove! fresh key))
+  ;; The agent's own notice names its memory and skills directories;
+  ;; when the job carries task skills the skills sentence points at the
+  ;; directory just written (or the inline section below) instead.
+  (define clause (and (pair? skills) (task-skills-clause engine-id conv-dir)))
+  (define notice
+    (if agent-id
+        (agent-notice/skills engine-id agent-id clause)
+        (or clause "")))
+  (define inline (and (null? roots) (pair? skills) (inline-skills-block skills)))
   (define rules
     (string-trim
-     (if agent-id
-         (string-append (string-trim instructions)
-                        (if (non-empty-string? (string-trim instructions)) "\n\n" "")
-                        (agent-notice engine-id agent-id))
-         instructions)))
+     (string-join (filter non-empty-string?
+                          (list (string-trim instructions) notice inline))
+                  "\n\n")))
   (define told? (for/or ([e (in-list (history-load conversation))])
                   (equal? (hash-ref e 'type #f) "instructions")))
   (define lead (string-append
@@ -429,7 +554,8 @@
           (let ([cmd ((current-launcher) engine-id)])
             (unless cmd (raise (engine-unavailable engine-id)))
             (define r (headless-turn! cmd (string-append lead text) (conversation-dir conversation) sid (zcode-mode) (zcode-env) conversation))
-            (hash-set! sessions (cons engine-id conversation) (list 'headless (hash-ref r 'sessionId sid)))
+            (hash-set! sessions (session-key engine-id conversation (option-model opts))
+                       (list 'headless (hash-ref r 'sessionId sid)))
             (set! reply (hash-ref r 'text ""))
             (on-chunk reply)
             r)
