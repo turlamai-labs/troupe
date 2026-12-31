@@ -22,6 +22,7 @@
          racket/list
          racket/set
          racket/string
+         (only-in "../engines/registry.rkt" engine-by-id engine-name engine)
          (only-in web-server/http/response-structs response/full response?)
          (only-in "account-id.rkt" current-account current-workspace-id default-workspace-id)
          (only-in "accounts.rkt" troupe-root session-account session-close! session-close-by-id! session-prefix
@@ -377,8 +378,12 @@
                 #:when (equal? (hash-ref e 'id "") local))
          (hash-ref e 'name ""))))
 
+;; The engine's name as the owner knows it: what the node reported, else
+;; the registry's name, else the bare id. Never a node:… id.
 (define (engine-label rec local)
-  (or (engine-report-name rec local) local))
+  (or (engine-report-name rec local)
+      (let ([e (engine-by-id local)]) (and e (engine-name e)))
+      local))
 
 ;; Visible online nodes of the account, most recently seen first.
 (define (online-nodes account)

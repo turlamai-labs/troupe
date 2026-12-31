@@ -304,7 +304,7 @@ button.more { border: none; background: transparent; padding: 0; cursor: pointer
 .node-card .node-run { font-size: 13px; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
 .node-card .node-run b { color: var(--text); font-weight: 500; }
 .node-card .node-actions { display: flex; gap: var(--space-2); justify-content: flex-end; }
-.node-default { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; padding: var(--space-3) 0 0; }
+.node-default { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; padding: var(--space-3) 0; }
 .node-default > label { flex: 1; min-width: 0; font-size: 13px; }
 .node-default select { min-width: 180px; }
 .sessions-fold { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-1); overflow: hidden; }
@@ -503,6 +503,10 @@ label { font-size: 13px; }
   white-space: nowrap;
 }
 .tag.mono { font-family: var(--mono); font-size: 11px; }
+/* An engine a node can run (on) or lacks (off): colour carries the state. */
+.tag.engine.off { color: var(--muted); border-style: dashed; background: transparent; }
+.tag.engine.on { color: var(--success); border-color: var(--success); }
+.node-engines { display: flex; flex-wrap: wrap; gap: var(--space-1); }
 
 /* ---- conversation ------------------------------------------------------ */
 
