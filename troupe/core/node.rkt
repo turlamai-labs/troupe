@@ -24,11 +24,12 @@
          start-node!
          node-status
          node-stop!
-         ;; Test seams: the poll cadences and the cancel hook a test can
-         ;; wrap without touching chat.rkt.
+         ;; Test seams: the poll cadences, the cancel hook and the turn
+         ;; call a test can wrap without touching chat.rkt.
          current-node-cancel-interval
          current-node-answer-interval
-         current-node-cancel)
+         current-node-cancel
+         current-node-run-turn)
 
 ;; ---------- tunables ------------------------------------------------------------------------
 
@@ -51,6 +52,10 @@
 ;; Hook over chat-cancel! so a test can observe the cancel without
 ;; replacing the engine launcher.
 (define current-node-cancel (make-parameter chat-cancel!))
+
+;; Hook over chat-turn! so a test can observe the turn options a job
+;; carried without replacing the engine launcher.
+(define current-node-run-turn (make-parameter chat-turn!))
 
 ;; ---------- platform ------------------------------------------------------------------------
 
@@ -302,6 +307,11 @@
     (define text (hash-ref job 'text ""))
     (define instructions (hash-ref job 'instructions ""))
     (define agent-id (hash-ref job 'agentId #f))
+    ;; Per-job model and task skills the hub attached to the job. Older
+    ;; hubs send neither; the defaults leave the engine to its own
+    ;; model and write no task skills.
+    (define job-model (hash-ref job 'model ""))
+    (define job-skills (hash-ref job 'skills '()))
     (define cancel-stop (make-async-channel))
     (define poller (thread (lambda () (cancel-poller node-id jobId conversation cancel-stop))))
     (define (finish-poller) (async-channel-put cancel-stop #t))
@@ -317,8 +327,10 @@
         (define option-id (wait-answer node-id jobId))
         (chat-answer! conversation option-id)
         option-id)
-      (define result (chat-turn! engine conversation text on-chunk on-question
-                                 on-tool instructions agent-id))
+      (define result
+        (parameterize ([current-turn-options (hasheq 'model job-model 'skills job-skills)])
+          ((current-node-run-turn) engine conversation text on-chunk on-question
+                                   on-tool instructions agent-id)))
       (event! node-id jobId 'done (hasheq 'stopReason (hash-ref result 'stopReason ""))))
     (finish-poller))
 

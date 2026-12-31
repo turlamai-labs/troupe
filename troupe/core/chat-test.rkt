@@ -160,4 +160,96 @@
   (check-equal? (for/list ([e (in-list (history-load "c7"))] #:when (equal? (hash-ref e 'type) "user")) (hash-ref e 'text))
                 '("a" "b")))
 
+  ;; ---------- per-job model and task skills (node injection) -------------
+
+  (parameterize ([current-workspace work]
+                 [current-history-dir work]
+                 [current-troupe-mcp #f]
+                 [current-connectors-file (build-path work "no-connectors.json")]
+                 [current-launcher
+                  (lambda (id)
+                    (cond [(equal? id "zcode") (list racket-exe (path->string fake-headless))]
+                          [(member id '("claude-code" "codex" "doubao"))
+                           (list racket-exe (path->string fake-agent))]
+                          [else #f]))])
+
+    ;; (a) claude-code: each skill is written under .claude/skills and the
+    ;; standing text names that directory.
+    (parameterize ([current-agents-dir (build-path work "agents")]
+                   [current-turn-options
+                    (hasheq 'model "default"
+                            'skills (list (hasheq 'name "greet" 'content "Greet the user warmly.")))])
+      (chat-turn! "claude-code" "sc1" "hi" void #f #f "Be brief." "writer"))
+    (define sc1-dir (build-path work "sc1"))
+    (define sc1-skill (build-path sc1-dir ".claude" "skills" "greet" "SKILL.md"))
+    (check-true (file-exists? sc1-skill) "the claude-code skill file is written")
+    (check-equal? (file->string sc1-skill) "Greet the user warmly.")
+    (check-false (directory-exists? (build-path sc1-dir ".agents")))
+    (check-false (directory-exists? (build-path sc1-dir ".codex")))
+    (check-regexp-match (regexp-quote (path->string (build-path sc1-dir ".claude" "skills")))
+                        (hash-ref (car (history-load "sc1")) 'text))
+
+    ;; (b) codex writes both .agents/skills and .codex/skills.
+    (parameterize ([current-agents-dir (build-path work "agents")]
+                   [current-turn-options
+                    (hasheq 'skills (list (hasheq 'name "note" 'content "Take notes.")))])
+      (chat-turn! "codex" "sc2" "hi" void #f #f "Be brief." "writer"))
+    (check-true (file-exists? (build-path work "sc2" ".agents" "skills" "note" "SKILL.md")))
+    (check-true (file-exists? (build-path work "sc2" ".codex" "skills" "note" "SKILL.md")))
+    (check-false (directory-exists? (build-path work "sc2" ".claude")))
+
+    ;; (c) an engine without a known skills directory (zcode) inlines the
+    ;; markdown in the rules and writes no skill files.
+    (parameterize ([current-turn-options
+                   (hasheq 'skills (list (hasheq 'name "greet" 'content "Inline greet skill.")))])
+      (chat-turn! "zcode" "sc3" "hi" void))
+    (check-false (directory-exists? (build-path work "sc3" ".claude")))
+    (check-false (directory-exists? (build-path work "sc3" ".agents")))
+    (check-false (directory-exists? (build-path work "sc3" ".codex")))
+    (define sc3-rules (hash-ref (car (history-load "sc3")) 'text))
+    (check-regexp-match #rx"## Skills for this task" sc3-rules)
+    (check-regexp-match #rx"### greet" sc3-rules)
+    (check-regexp-match #rx"Inline greet skill." sc3-rules)
+
+    ;; (d) no options: nothing is written and the notice keeps the agent's
+    ;; own skills directory.
+    (parameterize ([current-agents-dir (build-path work "agents")])
+      (chat-turn! "doubao" "sc4" "hi" void #f #f "Be brief." "writer"))
+    (check-false (file-exists? (build-path work "sc4" ".troupe-skills")))
+    (check-false (directory-exists? (build-path work "sc4" ".claude")))
+    (check-regexp-match (regexp-quote (path->string (build-path work "agents" "writer" "skills")))
+                        (hash-ref (car (history-load "sc4")) 'text))
+
+    ;; (e) claude-code hands the chosen model to the engine through
+    ;; ANTHROPIC_MODEL; the fake agent records its environment.
+    (parameterize ([current-turn-options (hasheq 'model "claude-sonnet-test")])
+      (chat-turn! "claude-code" "sc5" "hi" void))
+    (check-regexp-match #rx"ANTHROPIC_MODEL=claude-sonnet-test"
+                        (file->string (build-path work "sc5" "env.txt")))
+
+    ;; Codex sends the model on session/new; the fake agent records the params.
+    (parameterize ([current-turn-options (hasheq 'model "codex-test")])
+      (chat-turn! "codex" "sc6" "hi" void))
+    (check-equal? (string-trim (file->string (build-path work "sc6" "model.txt"))) "codex-test")
+
+    ;; A skill that drops off the job is removed from the conversation dir.
+    (parameterize ([current-turn-options
+                    (hasheq 'skills (list (hasheq 'name "keep" 'content "keep v1")
+                                          (hasheq 'name "drop" 'content "drop me")))])
+      (chat-turn! "claude-code" "sc7" "one" void))
+    (parameterize ([current-turn-options
+                    (hasheq 'skills (list (hasheq 'name "keep" 'content "keep v2")))])
+      (chat-turn! "claude-code" "sc7" "two" void))
+    (check-equal? (file->string (build-path work "sc7" ".claude" "skills" "keep" "SKILL.md")) "keep v2")
+    (check-false (directory-exists? (build-path work "sc7" ".claude" "skills" "drop")))
+
+    ;; Invalid skill names are skipped with a warning; valid ones survive.
+    (parameterize ([current-turn-options
+                    (hasheq 'skills (list (hasheq 'name "Bad_Name!" 'content "no")
+                                          (hasheq 'name "ok-skill" 'content "ok body")))])
+      (chat-turn! "zcode" "sc8" "hi" void))
+    (define sc8-rules (hash-ref (car (history-load "sc8")) 'text))
+    (check-regexp-match #rx"### ok-skill" sc8-rules)
+    (check-false (regexp-match? #rx"Bad_Name" sc8-rules)))
+
 (delete-directory/files work)
