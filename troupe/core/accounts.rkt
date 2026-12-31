@@ -618,6 +618,8 @@
   (and s (substring (hash-ref s 'token "") 0 12)))
 
 (define (session-close! token)
+  ;; A record loaded from disk carries no token: then there is no session to end.
+  (when (and (string? token) (non-empty-string? token))
   (define h (session-token-hash token))
   (hash-remove! live-tokens h)
   (call-with-semaphore
@@ -625,7 +627,7 @@
    (lambda ()
      (load-sessions)
      (set-box! sessions-box (filter (lambda (s) (not (string=? (hash-ref s 'token "") h))) (unbox sessions-box)))
-     (save-sessions!))))
+     (save-sessions!)))))
 
 ;; Ends every session of an account (after a password change or removal).
 (define (sessions-close-account! id)

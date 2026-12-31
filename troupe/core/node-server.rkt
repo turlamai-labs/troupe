@@ -36,7 +36,8 @@
 (provide node-routes
          node-engine-values
          install-node-hooks!
-         nodes-reload!)
+         nodes-reload!
+         load-nodes)
 
 ;; ---------- constants ----------------------------------------------------------
 
@@ -541,7 +542,10 @@
   (define rec (find-node node-id))
   (if (and rec (node-manage-allowed? rec account))
       (begin
-        (session-close! (hash-ref rec 'token #f))
+        ;; The token lives only in memory: a node record loaded from disk
+        ;; (after a restart) has none, and then there is no session to end.
+ (let ([token (hash-ref rec 'token #f)])
+   (when (non-empty-string? token) (session-close! token)))
         (call-with-semaphore nodes-lock (lambda () (hash-remove! (load-nodes) node-id)))
         (save-nodes!)
         (for ([job (in-list (hash-values jobs))]
