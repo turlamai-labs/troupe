@@ -2284,7 +2284,7 @@ function renderSettings() {
         if (row.current) right = h('span', 'pill idle', L('当前设备', 'This device'));
         else if (otherAccount) right = h('span', 'pill offline', L('无权限', 'No access'));
         else {
-          right = h('button', 'sm', L('下线', 'Sign out'));
+          right = h('button', 'sm', L('下线', 'Sign out')); right.style.color = 'var(--danger)';
           right.addEventListener('click', function () {
             fetch('/api/account/sessions/close', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: row.id }) })
               .then(function (r) { return r.json(); }).then(function (j2) {
@@ -2754,7 +2754,7 @@ function renderAccounts(card) {
       });
     }));
     if (!inWebView) {
-      var out = h('button', 'sm', L('退出登录', 'Sign out'));
+      var out = h('button', 'sm', L('退出登录', 'Sign out')); out.style.color = 'var(--danger)';
       out.addEventListener('click', function () { post('account/logout', {}, function () { location.reload(); }); });
       card.appendChild(settingRow(L('这台设备', 'This device'), L('退出后要重新登录。', 'You sign in again to come back.'), out));
     }
