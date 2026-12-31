@@ -61,6 +61,11 @@ jobs:
       - name: Update trust root contract
         run: raco test tests/update-test.rkt
 
+      # Agent-reply markdown renderer (public/md.js); the Racket test shells
+      # out to Node and skips when Node is absent.
+      - name: Markdown renderer regression
+        run: raco test tests/md-render-test.rkt
+
       - name: Entry modules compile
         run: raco make main.rkt server.rkt verify.rkt app/cli.rkt app/mcp.rkt node.rkt
 
