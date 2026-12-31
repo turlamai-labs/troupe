@@ -304,11 +304,30 @@ async function chatChecks(width, label) {
   check(label + ': no tool result ends with a dangling ·', tools.every((t) => !/·\s*$/.test(t.result)), JSON.stringify(tools));
 }
 
+async function appsChecks(width, label) {
+  await open('/index.html?view=apps&lang=zh', width);
+  const before = await evalJs(`[...document.querySelectorAll('#appsList .row-item .name')].map(n => n.textContent.trim())`);
+  check(label + ': apps list has fixture apps', before.length > 0, JSON.stringify(before));
+
+  // Open the first app page, then go back: opening must not archive it.
+  await evalJs(`(() => { const r = document.querySelector('#appsList .row-item'); if (r) r.click(); })()`);
+  await sleep(200);
+  const openVisible = await evalJs(`!document.getElementById('appsOpenPane').hidden`);
+  check(label + ': tapping an app opens its page', openVisible, '');
+
+  await evalJs(`(() => { const b = document.querySelector('#appHead .back'); if (b) b.click(); })()`);
+  await sleep(200);
+  const after = await evalJs(`[...document.querySelectorAll('#appsList .row-item .name')].map(n => n.textContent.trim())`);
+  check(label + ': opening an app does not archive it (list unchanged)', JSON.stringify(before) === JSON.stringify(after), JSON.stringify({ before, after }));
+}
+
 try {
   await agentMenuFlow(1280, 'desktop 1280');
   await agentMenuFlow(390, 'phone 390');
   await chatChecks(1280, 'desktop 1280');
   await chatChecks(390, 'phone 390');
+  await appsChecks(1280, 'desktop 1280');
+  await appsChecks(390, 'phone 390');
 } finally {
   ws.close();
   proc.kill();

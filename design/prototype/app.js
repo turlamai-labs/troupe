@@ -1220,7 +1220,11 @@ $('draftStart').addEventListener('click', function () {
   var text = $('draftText').value.trim(); if (!text) { $('draftText').focus(); return; }
   var owner = $('draftOwner').value || 'assistant'; var o = agentById(owner);
   if (live) {
-    var name = $('draftName').value.trim() || text.slice(0, 20);
+    // Empty name defaults to 新应用; a collision renumbers 新应用 2, 3 …
+    // The brief stays the description, not the title.
+    var base = $('draftName').value.trim() || L('新应用', 'New app');
+    var name = base; var dup = 2;
+    while (apps.some(function (x) { return S(x.name) === name; })) { name = base + ' ' + dup; dup++; }
     $('draftStart').disabled = true;
     post('apps/create', { name: name, description: text, icon: '', agent: owner, conversation: '', from: '', brief: text }, function (j) {
       $('draftStart').disabled = false;
@@ -1289,8 +1293,13 @@ function renderAppOpen(a) {
     });
     head.appendChild(pop);
   }
-  var more = h('button', 'quiet icon-btn'); more.setAttribute('aria-label', L('更多操作', 'More')); more.appendChild(icon('more')); head.appendChild(more);
-  if (live) {
+  // Archive belongs to the more button's click, not to page render: running
+  // it here on open archived every app the moment its page was shown.
+  var more = h('button', 'quiet icon-btn'); more.type = 'button';
+  more.setAttribute('aria-label', L('更多操作', 'More')); more.appendChild(icon('more'));
+  more.addEventListener('click', function (e) {
+    e.stopPropagation();
+    if (!live) return;
     post('apps/archive', { id: a.id }, function (j) {
       setStatus(j.ok ? S(a.name) + L('已归档，回到列表', ' archived; back to the list') : appErrorText(j.error));
       if (j.ok) setStatusAction(S(a.name) + L('已归档', ' archived'), L('撤销', 'Undo'), function () {
@@ -1298,7 +1307,8 @@ function renderAppOpen(a) {
       });
       current.app = null; if (current.view === 'apps') renderApps();
     });
-  }
+  });
+  head.appendChild(more);
   // Stage note: says where the page runs, in one line.
   var note = $('appNote'); note.textContent = ''; note.hidden = a.state !== 'ready'; note.appendChild(icon('shield'));
   note.appendChild(document.createTextNode(L('这个页面运行在独立环境里，接触不到 Troupe 的登录信息和你的对话。', 'This page runs on its own; it cannot reach your Troupe sign-in or your conversations.')));
