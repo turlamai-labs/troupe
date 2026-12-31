@@ -41,6 +41,7 @@
          node-engine-values
          install-node-hooks!
          nodes-reload!
+         nodes-in-workspace
          load-nodes)
 
 ;; ---------- constants ----------------------------------------------------------

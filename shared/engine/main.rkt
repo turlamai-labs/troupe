@@ -50,6 +50,7 @@
                                                native-request? current-http-request
                                                read-only-response request-workspace-record)
          (only-in "../../troupe/core/node-server.rkt" node-routes node-engine-values install-node-hooks!)
+         (only-in "../../troupe/core/platform-http.rkt" platform-routes)
          (only-in "../../troupe/core/entitlements.rkt" ensure-plans!)
          (only-in "../../troupe/core/platform.rkt" migrate-platform!)
          (only-in "../../troupe/core/client-config.rkt" client-config client-connected? client-node-status current-node
@@ -925,4 +926,4 @@
 
 ;; Every route runs under the request's account (see account-http.rkt): the
 ;; session cookie decides, and the sign-in routes join the table.
-(define api (wrap-routes-for-accounts api-routes node-routes))
+(define api (wrap-routes-for-accounts api-routes (append node-routes platform-routes)))

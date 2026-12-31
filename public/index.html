@@ -79,6 +79,7 @@
     <!-- ===================== 对话 ===================== -->
     <section class="view" id="viewChat">
       <div class="banner" id="offline" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-wifi-off"/></svg><span data-zh="与服务器的连接断开了，正在重连。你发出的消息会在恢复后送达。" data-en="Connection to the server lost, reconnecting. Messages you send are delivered once it is back."></span></div>
+      <div class="banner" id="expiredBanner" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-alert"/></svg><span data-zh="已到期，请联系开通方" data-en="Expired; contact the provider to renew"></span></div>
       <div class="chat" id="chat">
         <div class="chat-main">
           <div class="chat-head">
@@ -232,6 +233,7 @@
           <button type="button" class="nav-item" data-s="access"><span data-zh="访问" data-en="Access"></span></button>
           <button type="button" class="nav-item" data-s="devices"><span data-zh="设备" data-en="Devices"></span></button>
           <button type="button" class="nav-item" data-s="account"><span data-zh="工作区与外观" data-en="Workspace and appearance"></span></button>
+          <button type="button" class="nav-item" data-s="platform" id="navPlatform" hidden><span data-zh="平台管理" data-en="Platform"></span></button>
         </div>
         <div class="settings-body"><div class="inner" id="settingsBody"></div></div>
       </div>
