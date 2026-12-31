@@ -11,6 +11,7 @@
          "connectors.rkt"
          "history.rkt"
          "memory.rkt"
+         (only-in "settings.rkt" current-workspace-instructions-file set-workspace-instructions!)
          racket/runtime-path
          racket/string
          "chat.rkt")
@@ -112,7 +113,27 @@
   (check-regexp-match (regexp-quote (path->string (build-path work "agents" "writer" "skills"))) (hash-ref told 'text))
   (check-equal? (count-instructions "c5") 1)
 
-  (check-equal? (history-conversations) '("c5" "c4" "c2" "c0" "c3" "c1"))
+  ;; Workspace global instructions go in front of the agent's own standing
+  ;; text and its memory/skills notice; with none set, the rules are unchanged.
+  (parameterize ([current-agents-dir (build-path work "agents")]
+                 [current-workspace-instructions-file (build-path work "global.md")])
+    (set-workspace-instructions! "Follow the repo style: write comments in English.")
+    (chat-turn! "doubao" "gc1" "first" void #f #f "Be brief." "writer"))
+  (define gc1-rules (hash-ref (car (history-load "gc1")) 'text))
+  (check-true (string-prefix? gc1-rules "Follow the repo style"))
+  (check-regexp-match #rx"Be brief" gc1-rules)
+  (check-regexp-match (regexp-quote (path->string (build-path work "agents" "writer" "memory"))) gc1-rules)
+  (check-regexp-match #rx"^Follow the repo style[^\n]*\n\n---\n\nBe brief" gc1-rules)
+
+  ;; No global text: the rules start with the agent's own instructions alone.
+  (parameterize ([current-agents-dir (build-path work "agents")]
+                 [current-workspace-instructions-file (build-path work "no-global.md")])
+    (chat-turn! "doubao" "gc2" "first" void #f #f "Be brief." "writer"))
+  (define gc2-rules (hash-ref (car (history-load "gc2")) 'text))
+  (check-regexp-match #rx"^Be brief" gc2-rules)
+  (check-false (regexp-match? #rx"repo style" gc2-rules))
+
+  (check-equal? (history-conversations) '("gc2" "gc1" "c5" "c4" "c2" "c0" "c3" "c1"))
 
   ;; Conversation control. A fork copies the record up to a point into
   ;; a new conversation; a rewind marks what follows a point as not

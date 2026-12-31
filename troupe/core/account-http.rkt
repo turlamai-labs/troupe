@@ -28,7 +28,9 @@
                   workspace-update! workspace-add-member! workspace-remove-member!
                   with-workspace default-workspace-id account-exists?)
          (only-in "entitlements.rkt" workspace-plan-value workspace-expired?
-                  seat-available?))
+                  seat-available?)
+         (only-in "settings.rkt" workspace-instructions set-workspace-instructions!
+                  workspace-instructions-max-bytes))
 
 (provide wrap-routes-for-accounts
          account-routes
@@ -399,6 +401,7 @@
      [else
       (define current (request-workspace req))
       (hasheq 'ok #t 'current current
+              'instructions (workspace-instructions)
               'workspaces
               (map (lambda (w)
                      (workspace-value (find-workspace (hash-ref w 'id "")) id))
@@ -433,6 +436,24 @@
      [else
       (define rec (workspace-update! id name))
       (hasheq 'ok #t 'workspace (workspace-value rec account))])]
+
+  ;; The workspace-wide standing text: owner/admin only; members read it on
+  ;; the workspaces list but cannot change it. An empty text clears the file.
+  [(POST "api/workspaces/instructions" #:returns GValue)
+   (workspaces-instructions [text GString])
+   (define req (current-http-request))
+   (define account (request-account req))
+   (define ws (and account (find-workspace (request-workspace req))))
+   (cond
+     [(not account) (error-response 401 "account required" "account-required")]
+     [(not ws) (error-response 404 "no such workspace" "not-found")]
+     [(not (workspace-admin? account ws))
+      (error-response 403 "仅工作区所有者或管理员可修改" "forbidden")]
+     [(> (bytes-length (string->bytes/utf-8 (or text ""))) workspace-instructions-max-bytes)
+      (error-response 400 "instructions are limited to 64 KB" "too-long")]
+     [else
+      (set-workspace-instructions! text)
+      (hasheq 'ok #t 'instructions (workspace-instructions))])]
 
   ;; Switch the session to another workspace the account belongs to.
   [(POST "api/workspaces/switch" #:returns GValue)

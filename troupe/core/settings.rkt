@@ -12,10 +12,43 @@
 (provide current-settings-file
          settings
          setting-ref
-         setting-set!)
+         setting-set!
+         current-workspace-instructions-file
+         workspace-instructions
+         set-workspace-instructions!
+         workspace-instructions-max-bytes)
 
 (define current-settings-file
   (make-parameter (build-path (find-system-path 'pref-dir) "Troupe" "settings.json")))
+
+;; The workspace-wide standing text, the global AGENTS.md placed in front of
+;; every agent's own instructions. One plain markdown file; absent or empty
+;; means no global rules.
+(define current-workspace-instructions-file
+  (make-parameter (build-path (find-system-path 'pref-dir) "Troupe" "instructions.md")))
+
+;; The cap on stored text: 64 KB of UTF-8. The HTTP route refuses anything
+;; larger before it reaches the file.
+(define workspace-instructions-max-bytes (* 64 1024))
+
+(define (workspace-instructions)
+  (define file (current-workspace-instructions-file))
+  (if (file-exists? file)
+      (with-handlers ([exn:fail? (lambda (_) "")])
+        (file->string file))
+      ""))
+
+(define (set-workspace-instructions! text)
+  (define file (current-workspace-instructions-file))
+  (define t (or (and (string? text) text) ""))
+  (define tmp (path-add-extension file ".tmp"))
+  (if (non-empty-string? (string-trim t))
+      (begin
+        (make-directory* (path-only file))
+        (with-output-to-file tmp #:exists 'replace (lambda () (display t)))
+        (rename-file-or-directory tmp file #t))
+      (when (file-exists? file) (delete-file file)))
+  t)
 
 (define stores (make-hash))
 

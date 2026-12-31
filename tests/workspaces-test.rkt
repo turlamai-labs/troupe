@@ -155,6 +155,26 @@
     (check-false (for/or ([a (in-list (hash-ref default-agents-j 'agents '()))])
                    (string=? (hash-ref a 'name "") "项目代理")))
 
+    ;; Workspace global instructions: the admin writes them; the list carries
+    ;; the text back; a plain member cannot change it; over 64 KB is refused.
+    (define global-text "全局规则：提交信息用英文；改动写进 CHANGELOG。")
+    (define-values (wi-s wi-j) (post "/api/workspaces/instructions" (hash 'text global-text) admin))
+    (check-equal? wi-s "200")
+    (check-equal? (hash-ref wi-j 'instructions) global-text)
+
+    (define-values (wi-list-s wi-list-j) (post "/api/workspaces" (hash) admin))
+    (check-equal? wi-list-s "200")
+    (check-equal? (hash-ref wi-list-j 'instructions) global-text)
+
+    (define-values (wi-deny-s wi-deny-j) (post "/api/workspaces/instructions" (hash 'text "hijack") alice))
+    (check-equal? wi-deny-s "403")
+    (check-equal? (hash-ref wi-deny-j 'code) "forbidden")
+
+    (define-values (wi-big-s wi-big-j)
+      (post "/api/workspaces/instructions" (hash 'text (make-string (+ (* 64 1024) 1) #\a)) admin))
+    (check-equal? wi-big-s "400")
+    (check-equal? (hash-ref wi-big-j 'code) "too-long")
+
     ;; Conversation isolation: a conversation in the project workspace is
     ;; absent back in the default workspace.
     (with-workspace "alice" project-id
