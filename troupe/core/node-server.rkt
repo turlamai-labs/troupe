@@ -28,7 +28,9 @@
          (only-in "accounts.rkt" troupe-root session-account session-close! session-close-by-id! session-prefix
                   account-default-node account-set-default-node!
                   find-workspace workspace-admin?)
-         (only-in "account-http.rkt" request-session-token request-admin current-http-request)
+         (only-in "account-http.rkt" request-session-token request-admin current-http-request
+                  read-only-response)
+         (only-in "entitlements.rkt" workspace-expired? node-available?)
          (only-in "chat.rkt" current-question-timeout
                   current-remote-claim current-remote-start current-remote-wait
                   current-remote-cancel current-remote-answer)
@@ -128,6 +130,12 @@
             (loop (add1 n))
             candidate))))
 
+;; Registered nodes in one workspace, offline records included.
+(define (nodes-in-workspace ws-id)
+  (length (for/list ([rec (in-list (hash-values (load-nodes)))]
+                     #:when (string=? (hash-ref rec 'workspace default-workspace-id) ws-id))
+            #t)))
+
 (define (node-online? rec)
   (> offline-age (- (current-seconds) (hash-ref rec 'lastSeen 0))))
 
@@ -142,9 +150,14 @@
 (define (session-alive? rec account)
   (equal? (session-account (hash-ref rec 'token #f)) account))
 
+;; Registers the node. Returns (values outcome node-id): outcome is 'ok,
+;; 'workspace-expired or 'node-limit; node-id is #f when refused. An
+;; existing record (hint, same session or same-name takeover) is reused,
+;; so re-registration does not count against the node limit.
 (define (node-register! account token name platform engines [hint #f])
   (define clean-name (strip-platform-prefix name))
   (define ws (current-workspace-id))
+  (define ws-record (find-workspace ws))
   (call-with-semaphore nodes-lock
     (lambda ()
       ;; A saved nodeId hint names the record to reuse: the desktop sends
@@ -164,35 +177,42 @@
                    (or (equal? (hash-ref rec 'token #f) token)
                        (equal? (hash-ref rec 'name) clean-name))
                    rec))))
-      (define node-id (or (and existing (hash-ref existing 'nodeId)) (fresh-id "n_")))
-      (define rec (or existing (make-hash (list (cons 'poll-ch (make-async-channel))))))
-      (define previous (and existing (hash-ref existing 'token #f)))
-      (hash-set! rec 'nodeId node-id)
-      (hash-set! rec 'account account)
-      ;; A hint-reused record keeps its user-given name; a fresh record's
-      ;; name is made unique within the workspace. A same-name takeover
-      ;; without a hint still adopts the reported name.
-      (unless hint-rec
-        (hash-set! rec 'name (if existing clean-name (unique-node-name ws clean-name))))
-      (hash-set! rec 'platform platform)
-      (hash-set! rec 'engines engines)
-      (hash-set! rec 'lastSeen (current-seconds))
-      (hash-set! rec 'token token)
-      ;; The workspace the registering session belongs to; sharing stays
-      ;; an opt-in kept across re-registration.
-      (hash-set! rec 'workspace ws)
-      (unless (hash-has-key? rec 'shared) (hash-set! rec 'shared #f))
-      (hash-set! (load-nodes) node-id rec)
-      (save-nodes!)
-      ;; A take-over ends the earlier session and its waiting jobs.
-      (when (and previous (not (equal? previous token)))
-        (session-close! previous)
-        (for ([job (in-list (hash-values jobs))]
-              #:when (and (equal? (hash-ref job 'nodeId) node-id)
-                          (member (unbox (hash-ref job 'status)) '(pending))))
-          (finish-job! job (hasheq 'status 'error 'message "设备重新连接了，请重发"
-                                   'reply (unbox (hash-ref job 'reply))))))
-      node-id)))
+      (cond
+        [(and (not existing) ws-record (workspace-expired? ws-record))
+         (values 'workspace-expired #f)]
+        [(and (not existing) ws-record
+              (not (node-available? ws-record (nodes-in-workspace ws))))
+         (values 'node-limit #f)]
+        [else
+         (define node-id (or (and existing (hash-ref existing 'nodeId)) (fresh-id "n_")))
+         (define rec (or existing (make-hash (list (cons 'poll-ch (make-async-channel))))))
+         (define previous (and existing (hash-ref existing 'token #f)))
+         (hash-set! rec 'nodeId node-id)
+         (hash-set! rec 'account account)
+         ;; A hint-reused record keeps its user-given name; a fresh record's
+         ;; name is made unique within the workspace. A same-name takeover
+         ;; without a hint still adopts the reported name.
+         (unless hint-rec
+           (hash-set! rec 'name (if existing clean-name (unique-node-name ws clean-name))))
+         (hash-set! rec 'platform platform)
+         (hash-set! rec 'engines engines)
+         (hash-set! rec 'lastSeen (current-seconds))
+         (hash-set! rec 'token token)
+         ;; The workspace the registering session belongs to; sharing stays
+         ;; an opt-in kept across re-registration.
+         (hash-set! rec 'workspace ws)
+         (unless (hash-has-key? rec 'shared) (hash-set! rec 'shared #f))
+         (hash-set! (load-nodes) node-id rec)
+         (save-nodes!)
+         ;; A take-over ends the earlier session and its waiting jobs.
+         (when (and previous (not (equal? previous token)))
+           (session-close! previous)
+           (for ([job (in-list (hash-values jobs))]
+                 #:when (and (equal? (hash-ref job 'nodeId) node-id)
+                             (member (unbox (hash-ref job 'status)) '(pending))))
+             (finish-job! job (hasheq 'status 'error 'message "设备重新连接了，请重发"
+                                      'reply (unbox (hash-ref job 'reply))))))
+         (values 'ok node-id)]))))
 
 ;; Conversations with a pending or running job on a node, titles resolved
 ;; from the conversation history.
@@ -227,6 +247,12 @@
   (or (string=? (hash-ref rec 'account "") account)
       (let ([ws (find-workspace (hash-ref rec 'workspace default-workspace-id))])
         (and ws (workspace-admin? account ws)))))
+
+;; Whether the workspace a node belongs to is past its expiry; node
+;; management (rename, share, close) is refused on a read-only workspace.
+(define (node-workspace-expired? rec)
+  (define ws (find-workspace (hash-ref rec 'workspace default-workspace-id)))
+  (and ws (workspace-expired? ws)))
 
 (define (node-record-value rec)
   (hasheq 'nodeId (hash-ref rec 'nodeId)
@@ -449,7 +475,7 @@
 
 (define (node-error-response status code message)
   (response/full status #"Error" (current-seconds) #"application/json; charset=utf-8" '()
-                 (list (string->bytes/utf-8 (jsexpr->string (hasheq 'ok #f 'error code 'message message))))))
+                 (list (string->bytes/utf-8 (jsexpr->string (hasheq 'ok #f 'error message 'code code 'message message))))))
 
 ;; A node still holding a job the hub has already finished (a timeout or a
 ;; user cancel) is told plainly through `job-cancelled` instead of a silent
@@ -662,10 +688,14 @@
    (define token (request-session-token (current-http-request)))
    (if (not token)
        (node-error-response 401 "account-required" "sign in first")
-       (let ([node-id (node-register! (current-account) token name platform
-                                       (normalize-engines (symbolize engines))
-                                       (if (string=? nodeId "") #f nodeId))])
-         (node-json (hasheq 'ok #t 'nodeId node-id 'interval poll-interval))))]
+       (let-values ([(outcome node-id)
+                     (node-register! (current-account) token name platform
+                                     (normalize-engines (symbolize engines))
+                                     (if (string=? nodeId "") #f nodeId))])
+         (case outcome
+           [(workspace-expired) (node-error-response 403 "workspace-expired" "已到期，请联系开通方")]
+           [(node-limit) (node-error-response 403 "node-limit" "节点数已达上限")]
+           [else (node-json (hasheq 'ok #t 'nodeId node-id 'interval poll-interval))])))]
 
   [(POST "api/node/poll" #:returns GValue)
    (node-poll [nodeId GString] [engines GValue] [jobId (goptional GString) ""])
@@ -703,6 +733,8 @@
       (node-error-response 404 "no-such-node" "no such node")]
      [(not (node-manage-allowed? target account))
       (node-error-response 403 "not-allowed" "only the node's owner or a workspace admin can rename it")]
+     [(node-workspace-expired? target)
+      (node-error-response 403 "workspace-expired" "已到期，请联系开通方")]
      [(or (string=? trimmed "") (> (string-length trimmed) node-name-max))
       (node-error-response 400 "bad-name" "name must be 1-40 characters")]
      [else
@@ -729,10 +761,15 @@
 
   [(POST "api/nodes/share" #:returns GValue)
    (nodes-share [nodeId GString] [shared GBool])
-   (define result (node-share! (current-account) nodeId shared))
-   (if result
-       (node-json (hasheq 'ok #t 'node result))
-       (node-error-response 403 "not-owner" "only the node's owner can share it"))]
+   (define target (find-node nodeId))
+   (cond
+     [(and target (node-workspace-expired? target))
+      (node-error-response 403 "workspace-expired" "已到期，请联系开通方")]
+     [else
+      (define result (node-share! (current-account) nodeId shared))
+      (if result
+          (node-json (hasheq 'ok #t 'node result))
+          (node-error-response 403 "not-owner" "only the node's owner can share it"))])]
 
   [(POST "api/nodes/close" #:returns GValue)
    (nodes-close [nodeId GString])
@@ -743,6 +780,8 @@
       (node-error-response 404 "no-such-node" "no such node")]
      [(not (node-manage-allowed? target account))
       (node-error-response 403 "not-allowed" "only the node's owner or a workspace admin can close it")]
+     [(node-workspace-expired? target)
+      (node-error-response 403 "workspace-expired" "已到期，请联系开通方")]
      [else
       (define result (node-close! account nodeId))
       (node-json (hasheq 'ok #t 'nodes result))])])

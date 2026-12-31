@@ -47,9 +47,10 @@
          "../../troupe/core/accounts.rkt"
          "../../troupe/core/account-id.rkt"
          (only-in "../../troupe/core/account-http.rkt" wrap-routes-for-accounts
-                                               native-request? current-http-request)
+                                               native-request? current-http-request
+                                               read-only-response request-workspace-record)
          (only-in "../../troupe/core/node-server.rkt" node-routes node-engine-values install-node-hooks!)
-         (only-in "../../troupe/core/license-http.rkt" license-routes)
+         (only-in "../../troupe/core/entitlements.rkt" ensure-plans!)
          (only-in "../../troupe/core/client-config.rkt" client-config client-connected? client-node-status current-node
                                                   client-connect! client-disconnect! current-client-navigate)
          "../../troupe/core/delivery.rkt"
@@ -107,6 +108,11 @@
 (define (current-workspace-admin?)
   (define ws (find-workspace (current-workspace-id)))
   (and ws (workspace-admin? (current-account) ws)))
+
+;; #f when the current workspace accepts writes, otherwise the 403
+;; workspace-expired response. Read routes do not call this.
+(define (current-read-only)
+  (read-only-response (request-workspace-record (current-http-request))))
 
 ;; An engine entry plus the model ids its agents can pick. Node proxies
 ;; report no model list here; the node's own engine choice applies.
@@ -192,8 +198,9 @@
                                     (agent-instructions agent) agent
                                     (agent-model agent) (agent-skill-names agent))))))
 
-;; The installation's files live per account (accounts/<id>/); a layout from before accounts is moved into the default account first, before anything reads a file.
+;; The installation's files live per account (accounts/<id>/); a layout from before accounts is moved into the default account first, before anything reads a file. Workspaces without a plan pick up the internal default at the same time.
 (void (migrate-legacy-layout!))
+(void (ensure-plans!))
 
 ;; One runner and one list per account and workspace, started the first
 ;; time the account's schedules are read or saved; the runner's thread
@@ -373,10 +380,13 @@
 
   [(POST "api/skills" #:returns GValue)
    (skills-create [name GString] [markdown GString])
-   (unless (current-workspace-admin?) (error-response 403 "workspace admin only" "forbidden"))
-   (with-handlers ([exn:fail:skill? skill-error-response])
-     (define skill (create-workspace-skill! name markdown))
-     (hasheq 'ok #t 'skill skill))]
+   (define gate0 (current-read-only))
+   (if gate0 gate0
+       (begin
+         (unless (current-workspace-admin?) (error-response 403 "workspace admin only" "forbidden"))
+         (with-handlers ([exn:fail:skill? skill-error-response])
+           (define skill (create-workspace-skill! name markdown))
+           (hasheq 'ok #t 'skill skill))))]
 
   ;; One skill's full record: markdown plus every file with its size.
   [(GET "api/skills/:name" #:returns GValue)
@@ -424,10 +434,13 @@
 
   [(DELETE "api/skills/:name" #:returns GValue)
    (skills-delete name)
-   (unless (current-workspace-admin?) (error-response 403 "workspace admin only" "forbidden"))
-   (with-handlers ([exn:fail:skill? skill-error-response])
-     (delete-workspace-skill! name)
-     (hasheq 'ok #t))]
+   (define gate1 (current-read-only))
+   (if gate1 gate1
+       (begin
+         (unless (current-workspace-admin?) (error-response 403 "workspace admin only" "forbidden"))
+         (with-handlers ([exn:fail:skill? skill-error-response])
+           (delete-workspace-skill! name)
+           (hasheq 'ok #t))))]
 
   ;; Workspace-added model ids for one base engine; replacing the list is
   ;; a workspace admin action.
@@ -453,19 +466,23 @@
   ;; editing different agents never overwrite each other.
   [(POST "api/agents/create" #:returns GValue)
    (agents-create [fields GValue])
-   (agent-result (call-operation troupe-operations "agents.create" (create-fields fields)))]
+   (define gate-a (current-read-only))
+   (if gate-a gate-a (agent-result (call-operation troupe-operations "agents.create" (create-fields fields))))]
 
   [(POST "api/agents/update" #:returns GValue)
    (agents-update [fields GValue])
-   (agent-result (call-operation troupe-operations "agents.update" (body-map fields)))]
+   (define gate-b (current-read-only))
+   (if gate-b gate-b (agent-result (call-operation troupe-operations "agents.update" (body-map fields))))]
 
   [(POST "api/agents/archive" #:returns GValue)
    (agents-archive [id GString])
-   (agent-result (call-operation troupe-operations "agents.archive" (hash "id" id)))]
+   (define gate-c (current-read-only))
+   (if gate-c gate-c (agent-result (call-operation troupe-operations "agents.archive" (hash "id" id))))]
 
   [(POST "api/agents/delete" #:returns GValue)
    (agents-delete [id GString])
-   (agent-result (call-operation troupe-operations "agents.delete" (hash "id" id)))]
+   (define gate-d (current-read-only))
+   (if gate-d gate-d (agent-result (call-operation troupe-operations "agents.delete" (hash "id" id))))]
 
   [(POST "api/app/set-appearance" #:returns GValue)
    (app-set-appearance [mode GString "system"])
@@ -496,11 +513,13 @@
   ;; arrives, "done" ends the turn, "error" ends it without a reply.
   [(POST "api/chat" #:returns GValue)
    (chat [agent GString] [conversation GString] [text GString])
+   (define gate-chat (current-read-only))
    (define events (make-async-channel))
    (define snapshot (account-snapshot (current-account) (current-workspace-id)))
    ;; The turn runs under the server's custodian and reports through the
    ;; channel; the connection only relays. When the page goes away the
    ;; relay ends and the turn still finishes and is recorded.
+   (unless gate-chat
    (parameterize ([current-custodian turn-custodian])
      (thread
       (lambda ()
@@ -534,6 +553,8 @@
               (define result
                 (if (delivery-member? agent) (delivery) (plain)))
               (emit 'done (hasheq 'stopReason (hash-ref result 'stopReason "end_turn"))))))))))
+   )
+   (if gate-chat gate-chat
    (streaming-response
     (lambda (out)
       (define (send name data)
@@ -558,7 +579,7 @@
            (with-handlers ([exn:fail? void]) (send (car e) (cdr e)))
            (unless (member (car e) '(done error)) (relay))])))
     #:mime #"text/event-stream"
-    #:headers (list (header #"Cache-Control" #"no-cache")))]
+    #:headers (list (header #"Cache-Control" #"no-cache"))))]
 
   [(POST "api/chat/cancel" #:returns GValue)
    (chat-cancel [conversation GString])
@@ -783,8 +804,11 @@
 
   [(POST "api/settings/save" #:returns GValue)
    (settings-save [key GString] [value GValue])
-   (settings:setting-set! key value)
-   (hasheq 'ok #t 'settings (settings:settings-value))]
+   (define gate-set (current-read-only))
+   (if gate-set gate-set
+       (begin
+         (settings:setting-set! key value)
+         (hasheq 'ok #t 'settings (settings:settings-value))))]
 
   ;; The Lark channel: whether the long connection is up, who is bound
   ;; as the owner and which agent answers. The secret is never returned.
@@ -899,4 +923,4 @@
 
 ;; Every route runs under the request's account (see account-http.rkt): the
 ;; session cookie decides, and the sign-in routes join the table.
-(define api (wrap-routes-for-accounts api-routes (append node-routes license-routes)))
+(define api (wrap-routes-for-accounts api-routes node-routes))
