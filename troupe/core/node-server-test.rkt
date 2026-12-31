@@ -16,13 +16,18 @@
          racket/tcp
          "accounts.rkt"
          (only-in "node-server.rkt" nodes-reload!)
+         (only-in "chat.rkt" current-question-timeout)
          "../../server.rkt")
 
 (define port 8831)
 (define root (make-temporary-file "troupe-node-test~a" 'directory))
 
 (define-values (url shutdown)
-  (parameterize ([troupe-root root])
+  (parameterize ([troupe-root root]
+                 ;; The timeout test below needs the hub's silence cutoff
+                 ;; measured in fractions of a second; every answering turn
+                 ;; finishes well before this.
+                 [current-question-timeout 0.6])
     (troupe-serve! #:port port)))
 (define glaze-token (cadr (regexp-match #px"glaze-token=([a-z0-9]+)" url)))
 (define glaze-cookie (string-append "glaze_token=" glaze-token))
@@ -462,6 +467,45 @@
                       node-headers))
 (check-true (hash-ref answer2 'finished #f))
 (check-false (hash-ref answer2 'optionId #f))
+
+;; ---------- timeout: a silent node's job is cancelled, then job-cancelled -----------
+
+(define conv-t "node-timeout")
+(define-values (chat-tt frames-t) (chat-thread agent-id conv-t "hang silently"))
+(define poll-t (post "/api/node/poll" (hash 'nodeId node-id 'engines engines) node-headers))
+(define job-t (hash-ref poll-t 'job))
+(define job-t-id (hash-ref job-t 'jobId))
+(check-not-false job-t)
+;; One chunk, then silence: the hub times the job out and marks it cancelled.
+(check-true (hash-ref (post "/api/node/event"
+      (hash 'nodeId node-id 'jobId job-t-id 'type "chunk" 'text "x")
+      node-headers) 'ok #f))
+(define err-frame (wait-frame frames-t "error"))
+(check-equal? (and err-frame (car err-frame)) "error")
+
+;; A poll that still reports the held finished job gets job-cancelled, not a
+;; silent 404, so the node stops that turn instead of picking up fresh work.
+(define poll-cancelled
+  (post "/api/node/poll" (hash 'nodeId node-id 'engines engines 'jobId job-t-id)
+        node-headers))
+(check-false (hash-ref poll-cancelled 'ok #f))
+(check-equal? (hash-ref poll-cancelled 'code) "job-cancelled")
+(check-true (hash-ref poll-cancelled 'cancelled #f))
+(check-equal? (hash-ref poll-cancelled 'jobId) job-t-id)
+
+;; The event endpoint answers the same way for a finished job.
+(define ev-cancelled
+  (post "/api/node/event" (hash 'nodeId node-id 'jobId job-t-id 'type "chunk" 'text "y")
+        node-headers))
+(check-false (hash-ref ev-cancelled 'ok #f))
+(check-equal? (hash-ref ev-cancelled 'code) "job-cancelled")
+
+;; The timeout leaves an error entry in the conversation history.
+(define history-t (hash-ref (post "/api/history" (hash 'conversation conv-t)
+                                  (session-headers session))
+                            'events))
+(check-true (for/or ([e (in-list history-t)] #:when (equal? (hash-ref e 'type) "error")) #t))
+(void (thread-wait chat-tt))
 
 ;; ---------- close the node: session gone, record removed -------------------------
 

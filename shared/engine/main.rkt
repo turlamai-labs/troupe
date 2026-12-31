@@ -17,6 +17,7 @@
          net/base64
          file/unzip
          (only-in racket/async-channel make-async-channel async-channel-put async-channel-get)
+         (only-in web-server/http/request-structs header)
          (prefix-in core: "../../troupe/core/version.rkt")
          (prefix-in agents: "../../troupe/core/agents.rkt")
          (only-in "../../troupe/core/chat.rkt" chat-turn! chat-cancel! chat-answer! chat-running? chat-forget!
@@ -224,6 +225,10 @@
 ;; on a slow network, a long silence from the engine) does not take the
 ;; turn down: it finishes and the reply lands in the conversation.
 (define turn-custodian (current-custodian))
+
+;; Idle gap between SSE keepalive comments on the chat stream, well under
+;; the web-server's 60 s response-send timeout.
+(define chat-stream-keepalive-secs 15)
 
 ;; ---------- application pages -------------------------------------------
 ;; One loopback server for the whole app: every application's page is
@@ -529,13 +534,31 @@
               (define result
                 (if (delivery-member? agent) (delivery) (plain)))
               (emit 'done (hasheq 'stopReason (hash-ref result 'stopReason "end_turn"))))))))))
-   (event-stream-response
-    (lambda (send)
+   (streaming-response
+    (lambda (out)
+      (define (send name data)
+        (fprintf out "event: ~a\ndata: ~a\n\n" name (jsexpr->string data))
+        (flush-output out))
+      ;; The web-server kills a connection idle for its response-send
+      ;; timeout (60 s default). A long silent turn would drop the browser
+      ;; stream mid-turn; a comment frame on an idle timer writes something,
+      ;; resetting the lease. This route alone keeps the timer alive; other
+      ;; routes keep the server default.
+      (define (keepalive)
+        (fprintf out ": keepalive\n\n")
+        (flush-output out))
       (let relay ()
-        (define e (async-channel-get events))
-        ;; A page that already left: stop relaying, the turn goes on.
-        (with-handlers ([exn:fail? void]) (send (car e) (cdr e)))
-        (unless (member (car e) '(done error)) (relay)))))]
+        (define e (sync/timeout chat-stream-keepalive-secs events))
+        (cond
+          [(not e)
+           (with-handlers ([exn:fail? void]) (keepalive))
+           (relay)]
+          [else
+           ;; A page that already left: stop relaying, the turn goes on.
+           (with-handlers ([exn:fail? void]) (send (car e) (cdr e)))
+           (unless (member (car e) '(done error)) (relay))])))
+    #:mime #"text/event-stream"
+    #:headers (list (header #"Cache-Control" #"no-cache")))]
 
   [(POST "api/chat/cancel" #:returns GValue)
    (chat-cancel [conversation GString])

@@ -252,4 +252,21 @@
     (check-regexp-match #rx"### ok-skill" sc8-rules)
     (check-false (regexp-match? #rx"Bad_Name" sc8-rules)))
 
+  ;; ---------- a remote user cancel records an aborted entry -------------------
+
+  (parameterize ([current-remote-claim
+                  (lambda (engine-id)
+                    (and (equal? engine-id "node-x")
+                         (hasheq 'id "n1" 'name "Node" 'engine "doubao")))]
+                 [current-remote-start (lambda args "j-remote")]
+                 [current-remote-wait
+                  (lambda (job-id) (hasheq 'reply "partial" 'stopReason "cancelled"))]
+                 [current-remote-cancel (lambda (job-id) #t)]
+                 [current-remote-answer (lambda (conv opt) #f)])
+    (chat-turn! "node-x" "rc1" "hi" void)
+    (define rc1-last (last (history-load "rc1")))
+    (check-equal? (hash-ref rc1-last 'type) "aborted")
+    (check-equal? (hash-ref rc1-last 'stopReason) "cancelled")
+    (check-equal? (hash-ref rc1-last 'text) "partial"))
+
 (delete-directory/files work)

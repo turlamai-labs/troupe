@@ -287,6 +287,35 @@
     (node-stop! h7))
   ((third srv7))
 
+  ;; ---------- a finished job aborts the stuck turn and the node polls again -----------------
+
+  (define srv8 (make-fake-server))
+  (define st8 (second srv8))
+  (define cancels8 null)
+  (hash-set! st8 'next-job (make-job "j8" "nc8" "hang"))
+  ;; The hub has already finished the job (timeout or cancel); the cancel
+  ;; poller reports finished, the same signal as a user cancel.
+  (hash-set! st8 'cancelled #t)
+  (hash-set! st8 'finished #t)
+  (parameterize ([current-node-cancel
+                  (lambda (conv)
+                    (set! cancels8 (cons conv cancels8))
+                    (chat-cancel! conv)
+                    (chat-forget! conv))])
+    (define h8
+      (start-node! #:server (server-url (first srv8)) #:token "test-token" #:name "test-node"
+                   #:on-status void))
+    (check-true (wait-for (lambda () (pair? cancels8))) "the finished job aborts the local turn")
+    (check-equal? (car cancels8) "nc8")
+    ;; The stuck engine session is closed, not left holding the conversation.
+    (check-true (wait-for (lambda () (not (chat-session-alive? "nc8"))))
+                "the fake session is closed")
+    ;; The node goes back to polling: a second poll arrives after the abort.
+    (check-true (wait-for (lambda () (>= (length (hash-ref st8 'polls '())) 2)))
+                "the node polls again after the abort")
+    (node-stop! h8))
+  ((third srv8))
+
   ;; ---------- 401 stops the loop ------------------------------------------------------------
 
   (define srv4 (make-fake-server))
