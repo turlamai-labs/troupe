@@ -28,9 +28,12 @@
                   workspace-update! workspace-add-member! workspace-remove-member!
                   with-workspace default-workspace-id account-exists?)
          (only-in "entitlements.rkt" workspace-plan-value workspace-expired?
-                  seat-available?)
+                  seat-available? code-record code-usable? code-bind!
+                  workspace-set-plan!)
          (only-in "settings.rkt" workspace-instructions set-workspace-instructions!
-                  workspace-instructions-max-bytes))
+                  workspace-instructions-max-bytes)
+         (only-in "platform.rkt" registration-mode set-registration-mode!
+                  platform-admin?))
 
 (provide wrap-routes-for-accounts
          account-routes
@@ -236,6 +239,7 @@
      (hasheq 'ok #t 'account (account->value a) 'claimed (not (null? (accounts-load)))
              'workspace current
              'workspacePlan (and ws (workspace-plan-value ws))
+             'registration (registration-mode)
              'workspaces (account-workspaces id))]))
 
 ;; ---------- routes ----------------------------------------------------------------
@@ -259,8 +263,65 @@
       ;; has (the default directory), so the desktop shell keeps its agents,
       ;; conversations and settings.
       (define a (account-create! (string-trim name) password #:id default-account))
+      ;; The bootstrap owner is the platform admin.
+      (account-set-platform-admin! (hash-ref a 'id) #t)
       (define token (session-open! (hash-ref a 'name) password (request-device-name (current-http-request))))
       (json-response/status 200 (hasheq 'ok #t 'account (account->value a)) (list (session-cookie token)))])]
+
+  ;; Hosted sign-up: the new account gets its own workspace. In "code"
+  ;; mode the activation code must exist, be unused and not revoked, and
+  ;; its plan binds to the new workspace; in "open" mode no code is needed.
+  [(POST "api/account/register" #:returns GValue)
+   (account-register [name GString] [password GString] [code GString ""])
+   (define req (current-http-request))
+   (define trimmed-name (string-trim name))
+   (define trimmed-password (string-trim password))
+   (define trimmed-code (string-trim code))
+   (define mode (registration-mode))
+   (define rec (and (not (equal? mode "open")) (code-record trimmed-code)))
+   (cond
+     [(< (string-length trimmed-name) 1)
+      (error-response 400 "name required" "name-required")]
+     [(< (string-length trimmed-password) 8)
+      (error-response 400 "password too short (8 characters at least)" "weak-password")]
+     [(ormap (lambda (a) (equal? (string-trim (hash-ref a 'name "")) trimmed-name))
+             (accounts-load))
+      (error-response 409 "name already taken" "name-taken")]
+     [(and (not (equal? mode "open")) (zero? (string-length trimmed-code)))
+      (error-response 400 "activation code required" "code-required")]
+     [(and (not (equal? mode "open")) (not rec))
+      (error-response 400 "invalid activation code" "invalid-code")]
+     [(and rec (hash-ref rec 'revoked #f))
+      (error-response 403 "activation code revoked" "code-revoked")]
+     [(and rec (hash-ref rec 'usedBy #f))
+      (error-response 403 "activation code already used" "code-used")]
+     [else
+      (define a (account-create! trimmed-name trimmed-password "member" #:join-default? #f))
+      (define ws (workspace-create! (hash-ref a 'id) trimmed-name))
+      (define ws-id (hash-ref ws 'id))
+      (when rec
+        (define plan (hash-ref rec 'plan (hasheq)))
+        (workspace-set-plan! ws-id (hash-set plan 'code trimmed-code))
+        (code-bind! trimmed-code (hash-ref a 'id) ws-id))
+      (define ws* (find-workspace ws-id))
+      (define token (session-open! trimmed-name trimmed-password (request-device-name req)))
+      (json-response/status 200
+       (hasheq 'ok #t 'account (account->value a)
+               'workspace (workspace-value ws* (hash-ref a 'id)))
+       (list (session-cookie token)))])]
+
+  ;; Platform admin: switch the registration mode. Workspace roles do not
+  ;; grant this; it is the account-level platformAdmin flag.
+  [(POST "api/platform/registration-mode" #:returns GValue)
+   (platform-registration-mode [mode GString])
+   (define req (current-http-request))
+   (define id (request-account req))
+   (cond
+     [(not id) (error-response 401 "account required" "account-required")]
+     [(not (platform-admin? id)) (error-response 403 "platform admin only" "forbidden")]
+     [else
+      (define m (set-registration-mode! mode))
+      (hasheq 'ok #t 'registration m)])]
 
   [(POST "api/account/login" #:returns GValue)
    (account-login [name GString] [password GString])
@@ -563,7 +624,7 @@
 ;; current workspace is gone; the workspace routes enforce their own role
 ;; checks, and the switcher is how a session recovers into another workspace.
 (define exempt-prefixes
-  (list "api/account" "api/accounts" "api/workspaces" "api/entitlements"))
+  (list "api/account" "api/accounts" "api/workspaces" "api/entitlements" "api/platform"))
 
 (define (route-path r)
   (string-join (map (lambda (s) (if (param? s) ":param" s)) (route-segments r)) "/"))

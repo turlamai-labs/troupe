@@ -195,7 +195,7 @@
 ;; from the name and made unique; an installation's first owner takes the
 ;; default directory (`#:id`), so the data the desktop already has stays
 ;; the owner's. The new account joins the default workspace as a member.
-(define (account-create! name password [role #f] #:id [given-id #f])
+(define (account-create! name password [role #f] #:id [given-id #f] #:join-default? [join? #t])
   (define accounts (accounts-load))
   (define base (string-trim (regexp-replace* #rx"[^a-z0-9]+" (string-downcase (string-trim name)) "-") #rx"-"))
   (define base* (if (string=? base "") "account" base))
@@ -212,7 +212,7 @@
                          'created (current-seconds)))
   (accounts-save! (append accounts (list record)))
   (make-directory* (account-dir id))
-  (add-account-to-default-workspace! id)
+  (when join? (add-account-to-default-workspace! id))
   record)
 
 (define (account-set-password! id password)
