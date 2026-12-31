@@ -7,6 +7,7 @@
 <title>Troupe</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='112' fill='%233a52c4'/%3E%3Ccircle cx='256' cy='256' r='58' fill='%23fff'/%3E%3Ccircle cx='256' cy='128' r='34' fill='none' stroke='%23fff' stroke-width='22'/%3E%3Ccircle cx='145' cy='320' r='34' fill='none' stroke='%23fff' stroke-width='22'/%3E%3Ccircle cx='367' cy='320' r='34' fill='none' stroke='%23fff' stroke-width='22'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="shared.css">
+<link rel="stylesheet" href="app.css">
 </head>
 <body>
 <!-- Lucide outline icons (24 box, 1.6 stroke), local sprite. -->
@@ -141,7 +142,8 @@
                 <div class="field"><label data-zh="指令" data-en="Instructions"></label><textarea id="eInstructions" rows="5" style="width:100%;resize:vertical"></textarea></div>
                 <div class="field"><label data-zh="节点" data-en="Node"></label><select id="eNode" style="width:100%"></select></div>
                 <div class="field"><label data-zh="引擎" data-en="Engine"></label><select id="eEngine" style="width:100%"></select></div>
-                <div class="field"><label data-zh="模型" data-en="Model"></label><input id="eModel" type="text" style="width:100%" placeholder="留空用引擎默认"></div>
+                <div class="field"><label for="eModel" data-zh="模型" data-en="Model"></label><select id="eModel" style="width:100%"></select></div>
+                <div class="field"><label data-zh="技能" data-en="Skills"></label><div id="eSkills" class="skill-list"></div></div>
                 <div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" class="quiet sm" id="eCancel"><span data-zh="取消" data-en="Cancel"></span></button><button type="button" class="sm" id="eSave"><span data-zh="保存" data-en="Save"></span></button></div>
               </div>
             </div>
