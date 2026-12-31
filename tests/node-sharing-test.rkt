@@ -11,6 +11,7 @@
          racket/string
          racket/tcp
          "../troupe/core/accounts.rkt"
+         "../troupe/core/node-server.rkt"
          "../server.rkt")
 
 (define port 8862)
@@ -119,6 +120,20 @@
 (define rec-hint (for/or ([n (in-list (hash-ref nodes-hint 'nodes))]
                           #:when (equal? (hash-ref n 'nodeId) node-b)) n))
 (check-equal? (hash-ref rec-hint 'name) "MacBook Pro (2)")
+
+;; A node record loaded from disk carries no token (the token lives only in
+;; memory): closing such an offline node must succeed, not raise.
+(nodes-reload!)
+(define close-offline (post "/api/nodes/close" (hash 'nodeId node-c) (session-headers alice)))
+(check-true (hash-ref close-offline 'ok #f) (format "~s" close-offline))
+(check-false (for/or ([n (in-list (hash-ref close-offline 'nodes))]
+                      #:when (equal? (hash-ref n 'nodeId) node-c)) #t))
+(define close-again (post "/api/nodes/close" (hash 'nodeId node-c) (session-headers alice)))
+(check-equal? (hash-ref close-again 'error) "no-such-node")
+(define close-missing (post "/api/nodes/close" (hash 'nodeId "n_missing") (session-headers alice)))
+(check-equal? (hash-ref close-missing 'error) "no-such-node")
+(define close-online (post "/api/nodes/close" (hash 'nodeId node-a) (session-headers admin)))
+(check-true (hash-ref close-online 'ok #f) (format "~s" close-online))
 
 (delete-directory/files root)
 (shutdown)
