@@ -49,9 +49,15 @@
 (define current-node-cancel-interval (make-parameter 2.0))
 ;; How often the answer poll retries while the owner has not answered.
 (define current-node-answer-interval (make-parameter 1.0))
-;; Hook over chat-cancel! so a test can observe the cancel without
-;; replacing the engine launcher.
-(define current-node-cancel (make-parameter chat-cancel!))
+;; Stops the local engine for a conversation and drops its session: the
+;; ACP session is shut down (process tree killed) or the headless process
+;; killed, so the blocked turn returns within a few seconds. The hook is
+;; over this so a test can observe the cancel without replacing the launcher.
+(define (node-abort! conversation)
+  (chat-cancel! conversation)
+  (chat-forget! conversation))
+
+(define current-node-cancel (make-parameter node-abort!))
 
 ;; Hook over chat-turn! so a test can observe the turn options a job
 ;; carried without replacing the engine launcher.
@@ -246,17 +252,25 @@
   (define (report-state state detail)
     (set-box! (node-handle-status-box handle) (cons state detail))
     ((node-handle-on-status handle) state detail))
+  ;; The job the node is currently running, reported back on the next poll
+  ;; so the hub can tell a stale finished job apart from a fresh dispatch.
+  (define held-job (box #f))
 
-  ;; One event of a running turn. Failures are best effort: a 404 for
-  ;; an unknown or finished job is ignored, a dropped connection must
-  ;; not take the loop down with it.
-  (define (event! node-id jobId type fields)
+  ;; One event of a running turn. Failures are best effort: a dropped
+  ;; connection must not take the loop down with it. If the hub already
+  ;; finished the job (timeout or cancel) it answers `job-cancelled`:
+  ;; stop the local engine right away instead of streaming into a dead job.
+  (define (event! node-id jobId conversation type fields)
     (define type-name (if (string? type) type (symbol->string type)))
     (define payload
       (for/fold ([base (hasheq 'nodeId node-id 'jobId jobId 'type type-name)])
                 ([(k v) (in-hash fields)])
         (hash-set base k v)))
-    (post-json server token "/api/node/event" payload event-timeout)
+    (define res (post-json server token "/api/node/event" payload event-timeout))
+    (define kind (classify res))
+    (when (and (pair? kind) (eq? (car kind) 'ok))
+      (when (equal? (hash-ref (cadr kind) 'code "") "job-cancelled")
+        ((current-node-cancel) conversation)))
     (void))
 
   ;; Long-polls for the owner's answer to the engine's question.
@@ -294,7 +308,8 @@
                                  cancel-timeout))
           (define kind (classify res))
           (when (and (pair? kind) (eq? (car kind) 'ok))
-            (when (hash-ref (cadr kind) 'cancelled #f)
+            (define j (cadr kind))
+            (when (or (hash-ref j 'cancelled #f) (hash-ref j 'finished #f))
               ((current-node-cancel) conversation)))
           (loop)))))
 
@@ -312,18 +327,22 @@
     ;; model and write no task skills.
     (define job-model (hash-ref job 'model ""))
     (define job-skills (hash-ref job 'skills '()))
+    (set-box! held-job jobId)
     (define cancel-stop (make-async-channel))
     (define poller (thread (lambda () (cancel-poller node-id jobId conversation cancel-stop))))
     (define (finish-poller) (async-channel-put cancel-stop #t))
+    (define (clear-held) (set-box! held-job #f))
     (with-handlers ([exn:fail? (lambda (err)
-                                 (event! node-id jobId 'error (hasheq 'message (exn-message err)))
-                                 (finish-poller))])
+                                 (event! node-id jobId conversation 'error
+                                         (hasheq 'message (exn-message err)))
+                                 (finish-poller)
+                                 (clear-held))])
       (define (on-chunk piece)
-        (event! node-id jobId 'chunk (hasheq 'text piece)))
+        (event! node-id jobId conversation 'chunk (hasheq 'text piece)))
       (define (on-tool u)
-        (event! node-id jobId 'tool (hasheq 'tool u)))
+        (event! node-id jobId conversation 'tool (hasheq 'tool u)))
       (define (on-question q)
-        (event! node-id jobId 'question (hasheq 'question q))
+        (event! node-id jobId conversation 'question (hasheq 'question q))
         (define option-id (wait-answer node-id jobId))
         (chat-answer! conversation option-id)
         option-id)
@@ -331,8 +350,10 @@
         (parameterize ([current-turn-options (hasheq 'model job-model 'skills job-skills)])
           ((current-node-run-turn) engine conversation text on-chunk on-question
                                    on-tool instructions agent-id)))
-      (event! node-id jobId 'done (hasheq 'stopReason (hash-ref result 'stopReason ""))))
-    (finish-poller))
+      (event! node-id jobId conversation 'done
+              (hasheq 'stopReason (hash-ref result 'stopReason ""))))
+    (finish-poller)
+    (clear-held))
 
   ;; `re-registered?` is set right after a registration made from a
   ;; refused poll: a second refusal then means the session itself is
@@ -340,9 +361,9 @@
   ;; loop stops instead of taking the node back and forth.
   (define (poll-loop node-id backoff [re-registered? #f])
     (unless (check-stop!)
-      (define res (post-json server token "/api/node/poll"
-                             (hasheq 'nodeId node-id 'engines (engines-payload))
-                             poll-timeout))
+      (define payload (hasheq 'nodeId node-id 'engines (engines-payload)))
+      (when (unbox held-job) (hash-set! payload 'jobId (unbox held-job)))
+      (define res (post-json server token "/api/node/poll" payload poll-timeout))
       (define kind (classify res))
       (cond
         [(eq? kind 'unauthorized)
@@ -357,9 +378,13 @@
         [(and (pair? kind) (eq? (car kind) 'ok))
          (define j (cadr kind))
          (report-state 'online "")
-         (define job (hash-ref j 'job #f))
-         (when job (run-job node-id job))
-         (poll-loop node-id backoff-start)]
+         ;; The held job finished on the hub before the node let go of it:
+         ;; the local turn was aborted, drop it and keep polling.
+         (if (equal? (hash-ref j 'code "") "job-cancelled")
+             (begin (set-box! held-job #f) (poll-loop node-id backoff-start))
+             (let ([job (hash-ref j 'job #f)])
+               (when job (run-job node-id job))
+               (poll-loop node-id backoff-start)))]
         [else
          (report-state 'backoff
                         (format "poll failed (~a); retrying in ~a s" (failure-text res) backoff))

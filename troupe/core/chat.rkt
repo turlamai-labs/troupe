@@ -9,6 +9,7 @@
          chat-cancel!
          chat-answer!
          chat-running?
+         chat-session-alive?
          chat-forget!
          current-workspace
          current-launcher
@@ -236,6 +237,13 @@
   (hash-ref locks conversation))
 
 (define (chat-running? conversation) (hash-has-key? running conversation))
+
+;; Whether the conversation still holds an open engine session. A headless
+;; entry counts as alive between turns; an ACP entry must be a live conn.
+(define (chat-session-alive? conversation)
+  (for/or ([k (in-hash-keys sessions)] #:when (equal? (second k) conversation))
+    (define entry (hash-ref sessions k))
+    (or (eq? (car entry) 'headless) (acp-conn-alive? (car entry)))))
 
 ;; Makes the conversation's engine sessions start over: the next turn
 ;; opens a new session, which is told the record so far (see transcript).
@@ -492,7 +500,11 @@
     (hash-remove! running conversation)
     (define reply (hash-ref outcome 'reply ""))
     (define stop-reason (hash-ref outcome 'stopReason "end_turn"))
-    (history-append! conversation (hash 'type "agent" 'text reply 'stopReason stop-reason))
+    ;; A user cancel ends the turn without an assistant reply: the record
+    ;; keeps an aborted entry as its last event, not an empty agent reply.
+    (if (equal? stop-reason "cancelled")
+        (history-append! conversation (hash 'type "aborted" 'text reply 'stopReason "cancelled"))
+        (history-append! conversation (hash 'type "agent" 'text reply 'stopReason stop-reason)))
     (hasheq 'stopReason stop-reason 'text reply)))
 
 (define (turn-local! engine-id conversation text on-chunk on-question on-tool instructions agent-id)

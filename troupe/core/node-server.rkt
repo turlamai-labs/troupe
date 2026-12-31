@@ -328,7 +328,8 @@
     (define waited (sync/timeout (remaining-timeout job) (hash-ref job 'done-ch)))
     (cond
       [(not waited)
-       (finish-job! job (hasheq 'status 'error 'message "引擎节点在超时时间内没有回应。"
+       (finish-job! job (hasheq 'status 'error 'cancelled #t
+                                'message "引擎节点在超时时间内没有回应。"
                                 'reply (unbox (hash-ref job 'reply))))
        (define outcome (unbox (hash-ref job 'outcome)))
        (raise (exn:fail (hash-ref outcome 'message "") (current-continuation-marks)))]
@@ -344,6 +345,7 @@
        (let ([status (unbox (hash-ref job 'status))])
          (if (member status '(pending running))
              (begin (finish-job! job (hasheq 'status 'cancelled
+                                              'cancelled #t
                                               'stopReason "cancelled"
                                               'reply (unbox (hash-ref job 'reply))))
                     #t)
@@ -444,6 +446,18 @@
   (response/full status #"Error" (current-seconds) #"application/json; charset=utf-8" '()
                  (list (string->bytes/utf-8 (jsexpr->string (hasheq 'ok #f 'error code 'message message))))))
 
+;; A node still holding a job the hub has already finished (a timeout or a
+;; user cancel) is told plainly through `job-cancelled` instead of a silent
+;; 404, so it stops its engine right away and goes back to polling.
+(define (job-cancelled-response job)
+  (define outcome (unbox (hash-ref job 'outcome)))
+  (node-json (hasheq 'ok #f 'error "job-cancelled" 'code "job-cancelled"
+                     'cancelled (hash-ref outcome 'cancelled #f)
+                     'jobId (hash-ref job 'id))))
+
+(define (job-finished? job)
+  (not (member (unbox (hash-ref job 'status)) '(pending running))))
+
 ;; The enabled skills as the node needs them: name plus the skill's
 ;; markdown body. A name the library no longer has is skipped.
 (define (job-skill-values job)
@@ -465,36 +479,44 @@
           'model (if (string=? model "default") "" model)
           'skills (job-skill-values job)))
 
-(define (node-poll! rec engines)
+(define (node-poll! rec engines held-job-id)
   (call-with-semaphore nodes-lock
     (lambda ()
       (hash-set! rec 'engines engines)
       (hash-set! rec 'lastSeen (current-seconds))))
   (save-nodes!)
   (define node-id (hash-ref rec 'nodeId))
-  ;; Pollers wait up to poll-interval; a stale wake from an earlier job is
-  ;; drained here so it cannot short-circuit a still-waiting next dispatch.
-  (define deadline (+ (current-seconds) poll-interval))
-  (define (pending? job)
-    (and job
-         (equal? (hash-ref job 'nodeId) node-id)
-         (eq? (unbox (hash-ref job 'status)) 'pending)))
-  ;; A wake value left over from a finished job is drained and skipped;
-  ;; only a still-pending job is handed to the node.
-  (define (next)
-    (or (pending-job node-id)
-        (let ([remaining (- deadline (current-seconds))])
-          (and (> remaining 0)
-               (let ([wake (sync/timeout remaining (hash-ref rec 'poll-ch))])
-                 (and wake (lookup-job wake)))))))
-  (let loop ([job (next)])
-    (cond
-      [(pending? job)
-       (set-box! (hash-ref job 'status) 'running)
-       (node-json (hasheq 'ok #t 'job (job-value job)))]
-      [(> (current-seconds) deadline)
-       (node-json (hasheq 'ok #t 'job #f))]
-      [else (loop (next))])))
+  ;; The node reports the job it still thinks it holds. If that job already
+  ;; finished on the hub, answer job-cancelled so the node stops that turn
+  ;; instead of picking up a new one while the stale engine is still running.
+  (define held (and (non-empty-string? (or held-job-id "")) (lookup-job held-job-id)))
+  (cond
+    [(and held (equal? (hash-ref held 'nodeId) node-id) (job-finished? held))
+     (job-cancelled-response held)]
+    [else
+     ;; Pollers wait up to poll-interval; a stale wake from an earlier job is
+     ;; drained here so it cannot short-circuit a still-waiting next dispatch.
+     (define deadline (+ (current-seconds) poll-interval))
+     (define (pending? job)
+       (and job
+            (equal? (hash-ref job 'nodeId) node-id)
+            (eq? (unbox (hash-ref job 'status)) 'pending)))
+     ;; A wake value left over from a finished job is drained and skipped;
+     ;; only a still-pending job is handed to the node.
+     (define (next)
+       (or (pending-job node-id)
+           (let ([remaining (- deadline (current-seconds))])
+             (and (> remaining 0)
+                  (let ([wake (sync/timeout remaining (hash-ref rec 'poll-ch))])
+                    (and wake (lookup-job wake)))))))
+     (let loop ([job (next)])
+       (cond
+         [(pending? job)
+          (set-box! (hash-ref job 'status) 'running)
+          (node-json (hasheq 'ok #t 'job (job-value job)))]
+         [(> (current-seconds) deadline)
+          (node-json (hasheq 'ok #t 'job #f))]
+         [else (loop (next))]))]))
 
 (define (node-event! job body)
   (define conversation (hash-ref job 'conversation))
@@ -591,13 +613,15 @@
   (define node-id (hash-ref body 'nodeId ""))
   (define job-id (hash-ref body 'jobId ""))
   (define rec (node-auth-response account node-id))
-  (if (response? rec)
-      rec
-      (let ([job (lookup-job job-id)])
-        (if (or (not job) (not (equal? (hash-ref job 'nodeId) node-id))
-                (not (member (unbox (hash-ref job 'status)) '(pending running))))
-            (node-error-response 404 "no-such-job" "no such job")
-            (or (node-event! job body) (node-json (hasheq 'ok #t)))))))
+  (cond
+    [(response? rec) rec]
+    [else
+     (define job (lookup-job job-id))
+     (cond
+       [(or (not job) (not (equal? (hash-ref job 'nodeId) node-id)))
+        (node-error-response 404 "no-such-job" "no such job")]
+       [(job-finished? job) (job-cancelled-response job)]
+       [else (or (node-event! job body) (node-json (hasheq 'ok #t)))])]))
 
 (define (node-job-response account node-id job-id)
   (define rec (node-auth-response account node-id))
@@ -639,9 +663,9 @@
          (node-json (hasheq 'ok #t 'nodeId node-id 'interval poll-interval))))]
 
   [(POST "api/node/poll" #:returns GValue)
-   (node-poll [nodeId GString] [engines GValue])
+   (node-poll [nodeId GString] [engines GValue] [jobId (goptional GString) ""])
    (define rec (node-auth-response (current-account) nodeId))
-   (if (response? rec) rec (node-poll! rec (normalize-engines (symbolize engines))))]
+   (if (response? rec) rec (node-poll! rec (normalize-engines (symbolize engines)) jobId))]
 
   [(POST "api/node/event" #:returns GValue)
    (node-event)
@@ -656,7 +680,8 @@
    (node-cancel [nodeId GString] [jobId GString])
    (define job (node-job-response (current-account) nodeId jobId))
    (if (response? job) job
-       (node-json (hasheq 'ok #t 'cancelled (eq? (unbox (hash-ref job 'status)) 'cancelled))))]
+       (let ([finished? (job-finished? job)])
+         (node-json (hasheq 'ok #t 'cancelled finished? 'finished finished?))))]
 
   [(POST "api/nodes" #:returns GValue)
    (nodes)

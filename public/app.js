@@ -807,6 +807,9 @@ function renderThread() {
       if (it.done) ho.appendChild(h('span', 'pill idle', L('已回复', 'replied')));
       box.appendChild(ho);
     } else if (it.type === 'decision') box.appendChild(elDecision(it));
+    else if (it.type === 'aborted') {
+      box.appendChild(h('div', 'queue-note', L('这一轮已停止', 'This turn was stopped') + (S(it.text) ? '：' + S(it.text) : '')));
+    }
     else if (it.type === 'error') {
       var e = h('div', 'turn-error'); var t = h('div', 't'); t.appendChild(icon('alert')); t.appendChild(document.createTextNode(S(it.title)));
       e.appendChild(t); e.appendChild(h('p', null, S(it.text)));
@@ -855,6 +858,32 @@ function retry() {
 // server-sent events: chunk / done / error). The file:// preview has no
 // shell and keeps the fixture turn below.
 var liveAbort = null;
+// Poll timer kept while a dropped stream is followed up through history,
+// so a long turn is not lost when the browser SSE connection closes early.
+var recoveryTimer = null;
+function stopRecovery() { if (recoveryTimer) { clearTimeout(recoveryTimer); recoveryTimer = null; } }
+// A turn has reached its stored final entry: an agent reply, an error, or
+// an abort. Questions and partial chunks do not end it.
+function historyTurnFinal(events) {
+  var last = events[events.length - 1];
+  return !!last && ['agent', 'error', 'aborted'].indexOf(last.type) >= 0;
+}
+// The stream ended before a final frame: keep polling history until the
+// turn's final entry lands, then re-render from what the Core recorded.
+function recoverFromEarlyStream(c) {
+  if (recoveryTimer || !live) return;
+  var tick = function () {
+    fetch('/api/history', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ conversation: c.id }) })
+    .then(function (r) { return r.json(); })
+    .then(function (j) {
+      if (historyTurnFinal(j.events || [])) { recoveryTimer = null; loadHistory(c.id); finishTurn(c); }
+      else { recoveryTimer = setTimeout(tick, 10000); }
+    })
+    .catch(function () { recoveryTimer = setTimeout(tick, 10000); });
+  };
+  recoveryTimer = setTimeout(tick, 10000);
+}
 
 // Stored conversations: inside the shell the sidebar lists what the Core
 // kept (POST /api/conversations) instead of the fixtures. A conversation
@@ -878,6 +907,7 @@ function fromEvent(e) {
   var t = function (s) { return { zh: s, en: s }; };
   if (e.type === 'user') return { type: 'user', text: t(e.text) };
   if (e.type === 'agent') return { type: 'agent', text: t(e.text || '') };
+  if (e.type === 'aborted') return { type: 'aborted', text: t(e.text || '') };
   if (e.type === 'instructions') return { type: 'instructions', text: t(e.text || '') };
   if (e.type === 'card') return { type: 'card', app: e.app || '', tool: e.tool || '', card: e.card || {} };
   if (e.type === 'tool') return { type: 'tool', id: e.toolCallId, cmd: e.title || e.kind, state: e.status === 'completed' ? 'done' : e.status === 'failed' ? 'fail' : 'done', ms: '' };
@@ -1006,8 +1036,11 @@ function sendLive(text) {
   $('input').value = ''; autosize();
   var reply = { type: 'agent', text: { zh: '', en: '' } };
   threads[c.id].push(reply);
+  stopRecovery();
   var buf = '', controller = new AbortController(); liveAbort = controller;
+  var finalSeen = false;
   function fail(message) {
+    finalSeen = true;
     threads[c.id] = threads[c.id].filter(function (it) { return it !== reply; });
     threads[c.id].push({ type: 'error', title: { zh: '引擎没有回答', en: 'The engine did not answer' }, text: { zh: message, en: message } });
     finishTurn(c);
@@ -1015,7 +1048,7 @@ function sendLive(text) {
   fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ agent: a.id, conversation: c.id, text: text }), signal: controller.signal })
   .then(function (r) {
-    if (!r.ok) throw new Error('HTTP ' + r.status);
+    if (!r.ok) { fail('HTTP ' + r.status); return; }
     var reader = r.body.getReader(), dec = new TextDecoder(), pending = '';
     function frame(block) {
       var name = (block.match(/^event: (.*)$/m) || [])[1], data = (block.match(/^data: (.*)$/m) || [])[1];
@@ -1023,14 +1056,20 @@ function sendLive(text) {
       var j = JSON.parse(data);
       if (name === 'chunk') { buf += j.text; reply.text = { zh: buf, en: buf }; renderThread(); }
       else if (name === 'node') { convNodeLabel[c.id] = j.name || (j.id ? nodeName(j.id) : ''); renderChatHead(); }
-      else if (name === 'done') finishTurn(c);
+      else if (name === 'done') { finalSeen = true; finishTurn(c); }
       else if (name === 'question') askLive(c, j);
       else if (name === 'tool') toolLive(c, j);
       else if (name === 'error') fail(j.message || 'engine error');
     }
     function pump() {
       return reader.read().then(function (res) {
-        if (res.done) { finishTurn(c); return; }
+        if (res.done) {
+          // Stream closed without a final frame: the turn may still be
+          // running server-side. Follow it through history instead of
+          // ending the thread here.
+          if (finalSeen) finishTurn(c); else recoverFromEarlyStream(c);
+          return;
+        }
         pending += dec.decode(res.value, { stream: true });
         var parts = pending.split('\n\n'); pending = parts.pop();
         parts.forEach(frame); renderThread(); return pump();
@@ -1039,12 +1078,10 @@ function sendLive(text) {
     return pump();
   })
   .catch(function (e) {
-    if (e.name !== 'AbortError') {
-      fail(e.message);
-      // Stream dropped: refetch history so a partially streamed reply is
-      // completed from what the server stored.
-      setTimeout(resyncAfterReconnect, 300);
-    }
+    if (e.name === 'AbortError') return;
+    if (finalSeen) { finishTurn(c); return; }
+    // Connection dropped mid-turn: poll history until the final entry lands.
+    recoverFromEarlyStream(c);
   });
   renderThread(); renderChatHead(); renderRecent();
 }
@@ -1119,6 +1156,7 @@ function stop() {
   if (live && liveAbort) {
     var lc = convById(current.chat);
     liveAbort.abort(); liveAbort = null;
+    stopRecovery();
     fetch('/api/chat/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversation: lc.id }) });
     setStatus(L('已停止这一轮', 'Turn stopped')); finishTurn(lc); return;
   }
