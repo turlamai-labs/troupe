@@ -1278,11 +1278,13 @@ $('mTalk').addEventListener('click', function () {
 // Each change is one operation on the Core side (agents.update); the
 // page never sends the whole roster. The edit form only exists inside
 // the shell.
-// Engines the edit form offers: what this Troupe reports (its own engines
-// and, on a server, those of connected nodes), else the built-in list.
+// Engines the edit form offers: what this Troupe reports, by plain engine
+// id. The server's engine list also carries one entry per node engine
+// (node:<id>:<engine>); those are never a choice here, the node is chosen
+// apart and composeEngine builds the full id. Else the built-in list.
 function engineChoices() {
   if (!liveEngines) return engines;
-  var ids = Object.keys(liveEngines);
+  var ids = Object.keys(liveEngines).filter(function (id) { return id.indexOf(':') < 0; });
   return ids.length ? ids.map(function (id) { return { id: id, name: liveEngines[id].name || engineName(id) }; }) : engines;
 }
 // Engines for a node choice: the chosen node's reported engines, else the
@@ -2329,6 +2331,17 @@ function renderSettings() {
       top.appendChild(h('span', 'grow'));
       top.appendChild(h('span', node.online ? 'pill idle' : 'pill offline', node.online ? L('在线', 'Online') : L('离线', 'Offline')));
       card.appendChild(top);
+      // Which engines this node can run, so the owner knows before picking
+      // an engine for an agent. Installed ones are on, the rest dimmed.
+      if (Array.isArray(node.engines) && node.engines.length) {
+        var eng = h('div', 'node-engines');
+        node.engines.forEach(function (e) {
+          var t = tag(e.name || e.id); t.classList.add('engine'); t.classList.add(e.installed ? 'on' : 'off');
+          t.title = e.installed ? L('这台节点能运行', 'Runs on this node') : L('这台节点没有装', 'Not installed on this node');
+          eng.appendChild(t);
+        });
+        card.appendChild(eng);
+      }
       // A node owned by another workspace member shows who owns it; own
       // nodes can be shared with the rest of the workspace.
       if (node.owner && !node.mine) {
@@ -2428,7 +2441,19 @@ function renderSettings() {
               .catch(function (e) { setStatus(L('下线失败：' + errorReason(e.message), 'Could not sign out: ' + errorReason(e.message))); });
           });
         }
-        var name = row.account ? (row.account.name + ' · ' + (row.device || '')) : (row.device || L('未知设备', 'Unknown device'));
+        // "Edge on Windows" (the server reads the user agent) reads the natural
+    // way round in Chinese; a part that is missing is left out, never
+    // printed as undefined.
+    function deviceLabel(device) {
+      var d = String(device || '').trim();
+      if (!d) return '';
+      var m = /^(.+?)\s+on\s+(.+)$/.exec(d);
+      if (!m) return d;
+      return lang === 'zh' ? m[2] + ' 上的 ' + m[1] : m[1] + ' on ' + m[2];
+    }
+    var who = row.name || (row.account && typeof row.account === 'object' ? row.account.name : '');
+    var dev = deviceLabel(row.device);
+    var name = [who, dev].filter(Boolean).join(' · ') || L('未知设备', 'Unknown device');
         var desc = row.last ? L('最近使用 ', 'Last used ') + relWhen(row.last) : L('最近使用时间未知', 'Last use unknown');
         var rowEl = h('div', 'session-row');
         var txt = h('span', 'txt'); txt.appendChild(h('div', 'l1', name)); txt.appendChild(h('div', 'l2', desc));
