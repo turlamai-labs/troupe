@@ -26,12 +26,24 @@
 
 `runtimes` 可选：节点探测本机可用的运行时，`{racket:"<版本>"|false, python:"<版本>"|false, node:"<版本>"|false}`。程序在 PATH 上能找到、且 `--version` 能在短超时内答出版本号才算可用；节点不安装任何东西。旧客户端不带这个字段，中枢把它当作未知，不清空已有记录。
 
-### POST /api/node/poll {nodeId, engines:[{id,name,installed}], jobId?}
-长轮询。更新 lastSeen 与 engines。`jobId` 可选：节点把它当前仍在跑的任务带上。有任务立即返回；无任务最多等 25 秒。响应
+### POST /api/node/poll {nodeId, engines:[{id,name,installed}], jobId?, skillHashes?}
+长轮询。更新 lastSeen 与 engines。`jobId` 可选：节点把它当前仍在跑的任务带上。`skillHashes` 可选：节点把本地已缓存的技能按 `{name: hash}` 上报，中枢据此跳过未改动技能的文件重发（见下文「任务技能目录」）。有任务立即返回；无任务最多等 25 秒。响应
 - `{ok:true, job:null}`（无任务）
-- `{ok:true, job:{jobId, conversation, engine:"<本地 engineId>", text, instructions, agentId|null, skills:[{name, content, runtime:[...]}]}}`。`runtime` 是该技能需要的运行时（racket/python/node，也可能含更新客户端才认识的名字），由中枢在组任务时算好：技能 SKILL.md 前端 `runtime:` 声明优先；缺省时按 `scripts/` 下的文件后缀推断（`.rkt`→racket，`.py`→python，`.js`/`.mjs`→node）。
+- `{ok:true, job:{jobId, conversation, engine:"<本地 engineId>", text, instructions, agentId|null, model, vault, skills:[{name, hash, files?, runtime:[...]}]}}`。`runtime` 是该技能需要的运行时（racket/python/node，也可能含更新客户端才认识的名字），由中枢在组任务时算好：技能 SKILL.md 前端 `runtime:` 声明优先；缺省时按 `scripts/` 下的文件后缀推断（`.rkt`→racket，`.py`→python，`.js`/`.mjs`→node）。`hash`/`files` 见下文「任务技能目录」。
 - `{ok:false, code:"job-cancelled", jobId, cancelled:true}`：`jobId` 对应的任务在中枢已经结束（超时或被用户取消），节点却还拿着它。节点收到后必须结束本地回合并回到轮询，不要再认领新任务。
 nodeId 不属于当前账号 → 404 `no such node`。
+
+### 任务技能目录
+
+任务里的 `skills` 把启用的技能整个目录打包随任务下发，而不是只带 SKILL.md 文本：
+- 每条 `{name, hash, files}`：`hash` 是对排序后的 `(path, content)` 文件对算的 SHA-256 十六进制；`files` 为目录条目列表，文本文件 `{path, content}`，二进制 `{path, binary:true, base64}`。`path` 为相对路径，禁止 `..`、绝对路径、盘符或冒号。
+- 节点轮询时上报 `skillHashes: {name: hash}`；中枢对哈希一致的技能只回 `{name, hash}`（不带 `files`）。节点把技能解压缓存到节点工作根的 `skills/<name>-<hash>/` 下，命中缓存就复用；任务条目既无 `files` 又无缓存时跳过并告警。
+- 回合开始时按引擎把缓存目录复制进对话目录：claude-code 写 `.claude/skills/<name>/`；codex 写 `.agents/skills/<name>/` 与 `.codex/skills/<name>/`；相对路径保持不变。本轮不再启用的旧技能仍按 `.troupe-skills` 标记清理。
+- 占位符在落地副本里替换：`{skills_root}` 换成该引擎技能根的绝对路径（codex 用 `.agents/skills`）；`{vault}` 换成任务的 `vault` 字段（未设置时为空，文件里出现 `{vault}` 就追加一条规则提示未设置笔记目录）；`{secrets_ini}` 由节点本地解析（环境变量 `TROUPE_SECRETS_INI`，否则节点状态目录下的 `secrets.ini`），解析不到就保留占位并追加规则提示。密钥内容从不进入任务。
+- 不识别技能目录的引擎只内联 SKILL.md 文本（脚本、引用、资源不复制），内联文本注明文件本应落地的位置。
+- 每个解压目录写一段 `AGENTS.md` 说明技能名、根绝对路径、脚本 cwd 与同级技能位置；技能自带 AGENTS.md 时片段改名 `AGENTS-troupe.md`。
+
+`vault` 取自工作区设置 `workspace.vault`（通用设置存储，按账号/工作区保存）；任务里的 `vault` 为空字符串表示未设置。
 
 ### POST /api/node/event {nodeId, jobId, type, ...}
 回合事件回流。`type` 取：

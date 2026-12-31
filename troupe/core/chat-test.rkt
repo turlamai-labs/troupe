@@ -5,7 +5,8 @@
 ;; engine's stop reason, an engine that cannot run yet is refused before
 ;; any process starts, and cancelling with nothing running is a no-op.
 
-(require rackunit
+(require net/base64
+         rackunit
          racket/file
          racket/list
          "connectors.rkt"
@@ -271,7 +272,101 @@
       (chat-turn! "zcode" "sc8" "hi" void))
     (define sc8-rules (hash-ref (car (history-load "sc8")) 'text))
     (check-regexp-match #rx"### ok-skill" sc8-rules)
-    (check-false (regexp-match? #rx"Bad_Name" sc8-rules)))
+    (check-false (regexp-match? #rx"Bad_Name" sc8-rules))
+
+    ;; ---------- whole skill directories: unpack, cache, placeholders ----------
+
+
+    (define skill-cache (build-path work "skill-cache"))
+    (define bin-bytes (bytes 1 2 3 4 255))
+    (define demo-files
+      (list (hasheq 'path "SKILL.md"
+                    'content "Root: {skills_root}\nVault: {vault}\nSecrets: {secrets_ini}\n")
+            (hasheq 'path "AGENTS.md" 'content "# Own skill doc\n")
+            (hasheq 'path "scripts/run.rkt"
+                    'content "#lang racket/base\n(printf \"~a ~a\\n\" \"{vault}\" \"{skills_root}\")\n")
+            (hasheq 'path "references/notes.md"
+                    'content "notes point at ../demo/scripts/run.rkt\n")
+            (hasheq 'path "assets/icon.bin" 'binary #t
+                    'base64 (bytes->string/utf-8 (base64-encode bin-bytes)))))
+
+    ;; (f) claude-code unpacks the nested directory; placeholders resolve
+    ;; against this conversation's skill root; the fragment goes beside the
+    ;; skill's own AGENTS.md, and the node caches one copy per name and hash.
+    (parameterize ([current-skill-cache-dir skill-cache]
+                   [current-turn-options
+                    (hasheq 'skills (list (hasheq 'name "demo" 'hash "abc123" 'files demo-files))
+                            'vault "D:/Notes" 'secretsIni "C:/troupe/secrets.ini")])
+      (chat-turn! "claude-code" "sd1" "hi" void))
+    (define sd1-skill (build-path work "sd1" ".claude" "skills" "demo"))
+    (check-true (file-exists? (build-path sd1-skill "SKILL.md")))
+    (check-true (file-exists? (build-path sd1-skill "scripts" "run.rkt")))
+    (check-true (file-exists? (build-path sd1-skill "references" "notes.md")))
+    (check-equal? (file->bytes (build-path sd1-skill "assets" "icon.bin")) bin-bytes)
+    (define sd1-root (path->string (build-path work "sd1" ".claude" "skills")))
+    (define sd1-md (file->string (build-path sd1-skill "SKILL.md")))
+    (check-equal? sd1-md (format "Root: ~a\nVault: D:/Notes\nSecrets: C:/troupe/secrets.ini\n" sd1-root))
+    (check-false (string-contains? sd1-md "{skills_root}"))
+    (check-false (string-contains? sd1-md "{vault}"))
+    (check-false (string-contains? sd1-md "{secrets_ini}"))
+    (define sd1-rkt (file->string (build-path sd1-skill "scripts" "run.rkt")))
+    (check-true (string-contains? sd1-rkt "D:/Notes"))
+    (check-true (string-contains? sd1-rkt sd1-root))
+    (check-equal? (file->string (build-path sd1-skill "AGENTS.md")) "# Own skill doc\n")
+    (check-true (file-exists? (build-path sd1-skill "AGENTS-troupe.md")))
+    (define cached-demo (build-path skill-cache "demo-abc123"))
+    (check-true (directory-exists? cached-demo) "the node caches the unpacked directory")
+
+    ;; (g) the next turn omits files for the unchanged skill: the cached
+    ;; directory is reused, no second cache copy is unpacked.
+    (parameterize ([current-skill-cache-dir skill-cache]
+                   [current-turn-options
+                    (hasheq 'skills (list (hasheq 'name "demo" 'hash "abc123"))
+                            'vault "D:/Notes" 'secretsIni "C:/troupe/secrets.ini")])
+      (chat-turn! "claude-code" "sd1" "again" void))
+    (check-true (file-exists? (build-path sd1-skill "scripts" "run.rkt")))
+    (check-equal? (length (directory-list skill-cache)) 1 "the cache holds one copy")
+
+    ;; (h) codex copies the directory to both skill roots; its root is the
+    ;; .agents/skills directory.
+    (parameterize ([current-skill-cache-dir skill-cache]
+                   [current-turn-options
+                    (hasheq 'skills (list (hasheq 'name "demo" 'hash "abc123" 'files demo-files))
+                            'vault "D:/Notes" 'secretsIni #f)])
+      (chat-turn! "codex" "sd2" "hi" void))
+    (check-true (file-exists? (build-path work "sd2" ".agents" "skills" "demo" "SKILL.md")))
+    (check-true (file-exists? (build-path work "sd2" ".codex" "skills" "demo" "SKILL.md")))
+    (define sd2-md (file->string (build-path work "sd2" ".agents" "skills" "demo" "SKILL.md")))
+    (check-true (string-contains? sd2-md (path->string (build-path work "sd2" ".agents" "skills"))))
+
+    ;; (i) an unset vault and an unresolved secrets.ini leave their notice
+    ;; in the standing rules; the secrets placeholder stays in place.
+    (parameterize ([current-skill-cache-dir skill-cache]
+                   [current-turn-options
+                    (hasheq 'skills (list (hasheq 'name "probe" 'hash "h2"
+                                       'files (list (hasheq 'path "SKILL.md"
+                                                 'content "vault {vault} secrets {secrets_ini}\n"))))
+                            'vault "" 'secretsIni #f)])
+      (chat-turn! "claude-code" "sd3" "hi" void))
+    (define sd3-rules (hash-ref (car (history-load "sd3")) 'text))
+    (check-true (string-contains? sd3-rules "这个技能引用了 {vault}，但工作区没有设置笔记目录"))
+    (check-true (string-contains? sd3-rules "节点没有配置 secrets.ini，技能里的 {secrets_ini} 未替换"))
+    (define sd3-md (file->string (build-path work "sd3" ".claude" "skills" "probe" "SKILL.md")))
+    (check-false (string-contains? sd3-md "{vault}"))
+    (check-true (string-contains? sd3-md "{secrets_ini}"))
+
+    ;; (j) an engine without a skills directory inlines the cached SKILL.md
+    ;; text and copies no files.
+    (parameterize ([current-skill-cache-dir skill-cache]
+                   [current-turn-options
+                    (hasheq 'skills (list (hasheq 'name "demo" 'hash "abc123" 'files demo-files))
+                            'vault "D:/Notes" 'secretsIni #f)])
+      (chat-turn! "zcode" "sd4" "hi" void))
+    (check-false (directory-exists? (build-path work "sd4" ".claude")))
+    (check-false (directory-exists? (build-path work "sd4" ".agents")))
+    (define sd4-rules (hash-ref (car (history-load "sd4")) 'text))
+    (check-regexp-match #rx"### demo" sd4-rules)
+    (check-regexp-match #rx"only the SKILL.md text" sd4-rules))
 
   ;; ---------- a remote user cancel records an aborted entry -------------------
 

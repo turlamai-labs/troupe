@@ -274,7 +274,10 @@
              (hasheq 'jobId "j4" 'conversation "nc4" 'engine "doubao"
                      'text "ping" 'instructions "" 'agentId #f
                      'model "test-model"
-                     'skills (list (hasheq 'name "greet" 'content "Greet skill body."))))
+                     'vault "D:/Notes"
+                     'skills (list (hasheq 'name "greet" 'hash "h1"
+                                       'files (list (hasheq 'path "SKILL.md"
+                                                 'content "Greet skill body."))))))
   (parameterize ([current-node-run-turn
                   (lambda (eng conv text oc oq ot instr aid)
                     (set! captured-options (current-turn-options))
@@ -284,9 +287,19 @@
                    #:on-status void))
     (check-true (wait-for (lambda () (pair? (events st7 "done")))) "the injected job reaches done")
     (check-equal? (hash-ref captured-options 'model) "test-model")
+    (check-equal? (hash-ref captured-options 'vault) "D:/Notes")
+    (check-false (hash-ref captured-options 'secretsIni #f) "no secrets.ini configured")
     (define captured-skill (car (hash-ref captured-options 'skills)))
     (check-equal? (hash-ref captured-skill 'name) "greet")
-    (check-equal? (hash-ref captured-skill 'content) "Greet skill body.")
+    (check-equal? (hash-ref captured-skill 'hash) "h1")
+    (check-equal? (hash-ref (car (hash-ref captured-skill 'files)) 'content) "Greet skill body.")
+    ;; A poll after the job reports the cached skill hash so the hub can
+    ;; skip files.
+    (define (reported-hashes)
+      (for/or ([p (in-list (hash-ref st7 'polls '()))])
+        (hash-ref p 'skillHashes #f)))
+    (check-true (wait-for reported-hashes) "the next poll reports the cached hash")
+    (check-equal? (reported-hashes) (hasheq 'greet "h1"))
     ;; doubao has no skills directory, so the skill markdown is inlined in the rules.
     (check-regexp-match #rx"Greet skill body."
                         (hash-ref (car (history-load "nc4")) 'text))

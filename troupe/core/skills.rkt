@@ -22,6 +22,7 @@
          read-workspace-skill-record
          read-workspace-skill-files
          read-workspace-skill-runtime
+         read-workspace-skill-dispatch
          create-workspace-skill!
          create-workspace-skill-entries!
          rename-workspace-skill!
@@ -31,13 +32,19 @@
          exn:fail:skill?
          exn:fail:skill-code)
 
-(require racket/file
+(require crypto
+         (only-in crypto/libcrypto libcrypto-factory)
+         racket/file
          racket/list
          racket/match
          racket/path
          racket/set
          racket/string
          net/base64)
+
+;; The digest factory is pinned to libcrypto (as the updater does): the
+;; default factory loads gmp, which is not on every host.
+(crypto-factories (list libcrypto-factory))
 
 (define skill-file "SKILL.md")
 
@@ -260,6 +267,31 @@
                           (skill-entry-value dir (car p)))])
            (sort entries (lambda (a b)
                            (string<? (hash-ref a 'path) (hash-ref b 'path))))))))
+
+;; SHA-256 hex digest over the sorted (path, file bytes) pairs, so a skill
+;; that did not change gets the same hash across turns and the node can keep
+;; its cached copy instead of receiving the files again.
+(define (skill-files-hash dir)
+  (define out (open-output-bytes))
+  (for ([p (in-list (walk-skill-dir dir))])
+    (display (string->bytes/utf-8 (car p)) out)
+    (display #"\0" out)
+    (display (file->bytes (apply build-path dir (string-split (car p) "/"))) out)
+    (display #"\0" out))
+  (bytes->hex-string (digest 'sha256 (get-output-bytes out))))
+
+;; The dispatch record the hub puts on a job: name, content hash and the
+;; whole file list. The node caches one directory per `<name>-<hash>` and
+;; asks the hub to omit files it already holds. #f when the name is unknown.
+(define (read-workspace-skill-dispatch name)
+  (with-handlers ([exn:fail:skill? (lambda (e) (raise e))]
+                  [exn:fail? (lambda (_) #f)])
+    (define dir (skill-dir name))
+    (define file (build-path dir skill-file))
+    (and (file-exists? file)
+         (hasheq 'name name
+                 'hash (skill-files-hash dir)
+                 'files (read-workspace-skill-files name)))))
 
 ;; ---------- creation ---------------------------------------------------------------
 
