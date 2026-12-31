@@ -209,11 +209,15 @@ var threads = {
   digest: [
     { type: 'user', text: { zh: '看一下昨天合进 main 的 PR，整理一份日报。', en: 'Look at the PRs merged into main yesterday and write a digest.' } },
     { type: 'agent', text: { zh: '好，我先列出昨天的提交和合并记录。', en: 'Sure. First the commits and merges from yesterday.' } },
-    { type: 'tool', title: 'git log', cmd: 'git log --since=yesterday --oneline main', state: 'done', ms: '0.4s',
+    // Consecutive thinking/status notes collapse into one summary row.
+    { type: 'tool', kind: 'think', title: '继续处理任务中', state: 'done' },
+    { type: 'tool', kind: 'think', title: '继续处理任务中', state: 'done' },
+    { type: 'tool', kind: 'think', title: '继续处理任务中', state: 'done' },
+    { type: 'tool', kind: 'execute', title: 'git log', cmd: 'git log --since=yesterday --oneline main', state: 'done', ms: '0.4s',
       out: 'a1f2c9e release: 0.3.0 to staging\n9b8c7d1 fix: settings file falls back to defaults\n7c6d5e4 feat: signed update feed' },
-    { type: 'tool', title: '', cmd: 'gh pr list --state merged --limit 20 --json number,title', state: 'done', ms: '1.1s',
+    { type: 'tool', kind: 'search', title: '', cmd: 'gh pr list --state merged --limit 20 --json number,title', state: 'done', ms: '1.1s',
       out: '[{"number":412,"title":"Signed update feed"},{"number":409,"title":"Settings fallback"}]' },
-    { type: 'tool', title: '', cmd: 'notes/digest-2026-12-24.md', state: 'done', ms: '' },
+    { type: 'tool', kind: 'read', title: '', cmd: 'notes/digest-2026-12-24.md', state: 'done', ms: '' },
     { type: 'handoff', to: 'reviewer', text: { zh: '请 <b>Reviewer</b> 复核 #412 没过的测试', en: 'Asked <b>Reviewer</b> to check the failing test in #412' }, done: true },
     { type: 'agent', text: { zh: '#412 的集成测试没过。Reviewer 跑了一遍，是测试夹具过期，不是代码问题，已经一起修掉了。', en: 'The integration test in #412 failed. Reviewer reran it: the fixture was stale, not the code, and it is fixed now.' } },
     { type: 'decision', kind: 'ask', answered: '带上，写清楚建议', q: { zh: '日报里要不要写上 #412 测试失败的原因和建议？', en: 'Should the digest say why the #412 test failed and what to do?' }, options: ['带上，写清楚建议', '只写结果'] },
@@ -658,9 +662,11 @@ function renderChatHead() {
   var resolved = convNodeLabel[c.id];
   var split = splitEngine(a.engineId);
   var nodePart = '';
-  if (resolved) nodePart = L('在 ' + resolved, 'on ' + resolved);
+  // The node name stands alone in zh (no leading "在 " or space); English
+  // keeps the "on " preposition.
+  if (resolved) nodePart = L(resolved, 'on ' + resolved);
   else if (split.node === 'auto') nodePart = L('自动', 'Auto');
-  else if (split.node !== 'local') nodePart = L('在 ' + nodeName(split.node), 'on ' + nodeName(split.node));
+  else if (split.node !== 'local') nodePart = L(nodeName(split.node), 'on ' + nodeName(split.node));
   var enginePart = a.engine || '';
   var modelPart = modelLabel(a.model) || '';
   var approvalPart = a.approval ? S(a.approval) : '';
@@ -719,10 +725,30 @@ function renderChatHead() {
 }
 var queueNoteText = '';
 
+// Kinds that are the engine thinking out loud or a status note, not an
+// inspectable tool call. Consecutive entries of this kind collapse into one
+// summary row; real calls (read / search / execute / …) keep their own card.
+var THOUGHT_KINDS = { think: 1, thinking: 1, note: 1, progress: 1, status: 1, message: 1, comment: 1, plan: 1 };
+function isThought(it) {
+  if (it.thought) return true;
+  var k = String(it.kind || '').toLowerCase();
+  if (THOUGHT_KINDS[k]) return true;
+  var title = String(it.title || it.cmd || it.kind || '');
+  // A continuation/status phrase with no executable command reads as thought.
+  return /继续处理|思考中|正在思考|进度|thinking|working|status/i.test(title) &&
+    !/^(read|file|open|search|grep|find|glob|list|execute|run|bash|write|edit|web|fetch)/i.test(k);
+}
+function toolIconFor(it) {
+  var k = String(it.kind || '').toLowerCase();
+  if (/read|file|open/.test(k)) return 'read';
+  if (/search|grep|find|glob|list|web|fetch/.test(k)) return 'search';
+  if (isThought(it)) return 'think';
+  return 'terminal';
+}
 function elTool(it) {
   var d = h('details', 'tool');
   var s = document.createElement('summary');
-  s.appendChild(icon('terminal'));
+  s.appendChild(icon(toolIconFor(it)));
   // The hub forwards the node's tool title (#91); fall back to the kind
   // (command) when no title was sent.
   var title = it.title || it.cmd || it.kind || '';
@@ -736,6 +762,21 @@ function elTool(it) {
   s.appendChild(r);
   d.appendChild(s);
   if (it.out) d.appendChild(h('pre', null, it.out));
+  return d;
+}
+// A collapsed run of consecutive thinking/status notes: one summary line that
+// expands on tap to list each note.
+function elThoughts(group) {
+  var d = h('details', 'thoughts');
+  var s = document.createElement('summary');
+  s.appendChild(icon('think'));
+  s.appendChild(h('span', 'cmd', L('思考中', 'Thinking') + ' ×' + group.length));
+  var list = h('div', 'thought-list');
+  group.forEach(function (it) {
+    list.appendChild(h('div', 'thought-item', S(it.title || it.cmd || it.kind || '')));
+  });
+  d.appendChild(s);
+  d.appendChild(list);
   return d;
 }
 // A card an application answered a tool call with: data the app gave,
@@ -829,10 +870,21 @@ function answer(node, it, label, value) {
 function renderThread() {
   var box = $('thread'); box.textContent = '';
   var a = chatAgent(), lastWho = null;
-  threads[current.chat].forEach(function (it) {
-    if (it.type === 'user') { box.appendChild(elMsg('user', S(it.text), null)); if (live && it.idx !== undefined) box.lastChild.appendChild(elTurnActs(it)); lastWho = 'user'; return; }
-    if (it.type === 'agent') { box.appendChild(elMsg('agent', S(it.text), lastWho === 'user' ? a : null)); lastWho = 'agent'; return; }
+  var items = threads[current.chat];
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i];
+    if (it.type === 'user') { box.appendChild(elMsg('user', S(it.text), null)); if (live && it.idx !== undefined) box.lastChild.appendChild(elTurnActs(it)); lastWho = 'user'; continue; }
+    if (it.type === 'agent') { box.appendChild(elMsg('agent', S(it.text), lastWho === 'user' ? a : null)); lastWho = 'agent'; continue; }
     lastWho = it.type;
+    // Collapse a consecutive run of thinking/status notes into one summary;
+    // real tool calls stay individual cards.
+    if (it.type === 'tool' && isThought(it)) {
+      var group = [];
+      while (i < items.length && items[i].type === 'tool' && isThought(items[i])) { group.push(items[i]); i++; }
+      box.appendChild(elThoughts(group));
+      i--;
+      continue;
+    }
     if (it.type === 'tool') box.appendChild(elTool(it));
     else if (it.type === 'queued') box.appendChild(elQueued(it));
     else if (it.type === 'card') box.appendChild(elCard(it));
@@ -856,7 +908,7 @@ function renderThread() {
       var lb = h('button', 'quiet sm', L('查看日志', 'View log'));
       acts.appendChild(rb); acts.appendChild(lb); e.appendChild(acts); box.appendChild(e);
     }
-  });
+  }
   var tr = $('transcript'); tr.scrollTop = tr.scrollHeight;
 }
 function elMsg(who, text, showName) {

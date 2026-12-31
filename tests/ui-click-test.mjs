@@ -219,15 +219,30 @@ async function centreOf(selector) {
 }
 
 async function chatChecks(width, label) {
+  // Error turn: subtitle, header/pill fit, placeholder, send/retry radius.
   await open('/index.html?view=chat&chat=build&demo=error&lang=zh', width);
 
   const meta = await evalJs('document.getElementById("chatMeta").textContent');
   check(label + ': subtitle has no dangling " · · "', !/·\s*·/.test(meta) && !/^\s*·/.test(meta) && !/·\s*$/.test(meta), meta);
   check(label + ': subtitle parts are all non-empty', meta.split('·').every((p) => p.trim().length > 0), meta);
+  // The node label stands alone in zh: no leading "在 " or space before it.
+  check(label + ': subtitle node label has no leading 在', !/·\s*在/.test(meta) && !/^在\s/.test(meta), meta);
   if (width < 720) {
     const rects = await evalJs('document.getElementById("chatMeta").getClientRects().length');
     check(label + ': subtitle is one line on phone', rects === 1, 'rects=' + rects);
   }
+
+  // The model/approval pill row must stay inside the header, never on the
+  // bottom divider.
+  const headFit = await evalJs(`(() => {
+    const head = document.querySelector('.chat-head');
+    const tags = document.getElementById('chatMetaTags');
+    const h = head.getBoundingClientRect();
+    if (!tags || tags.hidden) return { inside: true, tagsBottom: null, headBottom: h.bottom };
+    const t = tags.getBoundingClientRect();
+    return { inside: t.bottom <= h.bottom + 1, tagsBottom: t.bottom, headBottom: h.bottom };
+  })()`);
+  check(label + ': meta pill row does not straddle the header divider', !!headFit.inside, JSON.stringify(headFit));
 
   const status = await evalJs('document.getElementById("chatStateText").textContent');
   check(label + ': error turn reads 超时', status === '超时', status);
@@ -243,7 +258,43 @@ async function chatChecks(width, label) {
   })()`);
   check(label + ': send and retry use the same radius token', radii.send != null && radii.send === radii.retry, JSON.stringify(radii));
 
+  const bubble = await evalJs(`(() => {
+    const b = document.querySelector('.msg.user .body');
+    return b ? getComputedStyle(b).borderRadius : null;
+  })()`);
+  check(label + ': user bubble uses the bubble radius token', bubble === '18px', bubble);
+
+  // Working turn: the status pill is accent blue (not idle grey); send and
+  // stop share the control height and radius.
+  await open('/index.html?view=chat&chat=digest&demo=working&lang=zh', width);
+  const working = await evalJs(`(() => {
+    const state = document.getElementById('chatState');
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--accent)'; document.body.appendChild(probe);
+    const accent = getComputedStyle(probe).color; probe.remove();
+    return { cls: state.className, text: document.getElementById('chatStateText').textContent, color: getComputedStyle(state).color, accent };
+  })()`);
+  check(label + ': working turn reads 工作中', working.text === '工作中', working.text);
+  check(label + ': working pill is accent blue, not idle grey', /working/.test(working.cls) && working.color === working.accent, JSON.stringify(working));
+
+  const controls = await evalJs(`(() => {
+    const send = document.getElementById('sendBtn');
+    const stop = document.getElementById('stopBtn');
+    const cs = (el) => el ? { r: getComputedStyle(el).borderRadius, h: getComputedStyle(el).height } : null;
+    return { send: cs(send), stop: cs(stop) };
+  })()`);
+  check(label + ': send and stop share height and control radius',
+    controls.send && controls.stop && controls.send.h === controls.stop.h && controls.send.r === controls.stop.r,
+    JSON.stringify(controls));
+
+  // Digest: collapsed thoughts, real tool cards keep their own rows.
   await open('/index.html?view=chat&chat=digest&lang=zh', width);
+  const thoughts = await evalJs(`(() => {
+    const t = document.querySelector('.thoughts summary .cmd');
+    return t ? t.textContent.trim() : null;
+  })()`);
+  check(label + ': consecutive thoughts collapse into one ×N row', thoughts === '思考中 ×3', thoughts);
+
   const tools = await evalJs(`[...document.querySelectorAll('.tool')].map(d => ({
     cmd: d.querySelector('.cmd').textContent,
     result: d.querySelector('.result').textContent

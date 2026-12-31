@@ -52,6 +52,8 @@
   --radius-control: 10px;
   --radius-pill: 999px;
   --radius-card: 16px;
+  /* Owner message bubble: a soft chat tile, slightly rounder than a card. */
+  --radius-bubble: 18px;
   --radius-sm: var(--radius-control);
   --radius-md: var(--radius-control);
   --radius-lg: var(--radius-card);
@@ -528,8 +530,10 @@ label { font-size: 13px; }
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  height: 56px;
-  padding: 0 max(var(--space-6), calc((100% - var(--reading-w)) / 2));
+  min-height: 56px;
+  /* Vertical padding lets the phone pill row grow the header instead of
+     straddling the bottom divider; the border always sits below the content. */
+  padding: var(--space-1) max(var(--space-6), calc((100% - var(--reading-w)) / 2));
   border-bottom: 1px solid var(--border);
   flex: none;
 }
@@ -543,6 +547,8 @@ label { font-size: 13px; }
 .meta-tags { display: none; }
 .chat-head .grow { flex: 1; }
 .chat-head .state { font-size: 13px; color: var(--muted); display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+/* A running turn reads blue (accent), not idle grey; the dot pulses. */
+.chat-head .state.working { color: var(--accent); }
 .chat-head .state.needs { color: var(--warning); }
 .chat-head .state.failed { color: var(--error); }
 .chat-head .state .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
@@ -591,8 +597,11 @@ label { font-size: 13px; }
 .msg .body.md .task { list-style: none; margin-left: -1.4em; }
 .msg .body.md .task input { margin-right: var(--space-1); accent-color: var(--accent); }
 .msg.user { align-items: flex-end; }
-.msg.user .body { background: var(--user-bubble); padding: var(--space-2) var(--space-3); border-radius: var(--radius-card); max-width: 85%; }
+.msg.user .body { background: var(--user-bubble); padding: var(--space-2) var(--space-3); border-radius: var(--radius-bubble); max-width: 85%; }
 .msg.user .acts { display: flex; gap: var(--space-1); opacity: 0; transition: opacity 0.15s; }
+/* Rewind / fork actions sit under the owner's own message: keep them at
+   readable text contrast instead of the low-contrast muted quiet tone. */
+.msg.user .acts button { color: var(--text); }
 .msg.user:hover .acts, .msg.user .acts:focus-within { opacity: 1; }
 @media (hover: none) { .msg.user .acts { opacity: 1; } }
 .queued { display: flex; align-items: center; gap: 4px; align-self: flex-end; max-width: 85%; padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3); border: 1px dashed var(--border); border-radius: var(--radius-card); color: var(--muted); font-size: 13px; }
@@ -620,6 +629,20 @@ label { font-size: 13px; }
 .tool summary .result { font-size: 12px; color: var(--success); white-space: nowrap; }
 .tool summary .result.fail { color: var(--error); }
 .tool summary .result.running { color: var(--accent); }
+/* Collapsed run of consecutive thinking/status notes: one summary line that
+   expands on tap to list each note. Real tool calls keep their own card. */
+.thoughts { border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-1); }
+.thoughts summary {
+  list-style: none;
+  display: flex; align-items: center; gap: var(--space-2);
+  height: 32px; padding: 0 var(--space-2) 0 var(--space-3);
+  font-size: 12px; color: var(--muted); cursor: pointer;
+}
+.thoughts summary::-webkit-details-marker { display: none; }
+.thoughts summary svg { width: 14px; height: 14px; flex: none; }
+.thoughts summary .cmd { flex: 1; min-width: 0; }
+.thoughts .thought-list { display: flex; flex-direction: column; gap: var(--space-1); padding: 0 var(--space-3) var(--space-2); }
+.thoughts .thought-item { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tool pre {
   margin: 0;
   padding: var(--space-2) var(--space-3);
@@ -740,9 +763,11 @@ label { font-size: 13px; }
 .composer .row .to { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: var(--space-2); }
 .composer .row .to .avatar { width: 16px; height: 16px; font-size: 11px; }
 .composer.blocked textarea { opacity: 0.6; }
-.send { width: 36px; height: 36px; padding: 0; }
+/* Send and stop share the control height and radius token; the send button
+   is a square control, not a round capsule. */
+.send { width: var(--control-h); height: var(--control-h); padding: 0; border-radius: var(--radius-control); }
 .send svg { width: 16px; height: 16px; }
-.stop { width: auto; padding: 0 var(--space-3); color: var(--error); }
+.stop { width: auto; height: var(--control-h); padding: 0 var(--space-3); color: var(--error); border-radius: var(--radius-control); }
 .stop svg { fill: currentColor; stroke: none; width: 12px; height: 12px; }
 .queue-note { font-size: 12px; color: var(--muted); text-align: center; max-width: var(--reading-w); margin: var(--space-2) auto 0; }
 
@@ -1036,7 +1061,7 @@ input, select, textarea { accent-color: var(--accent); }
   .sidebar { width: 100%; border-right: none; }
   .sidebar.pushed { display: none; }
   .main.root-hidden { display: none; }
-  .chat-head { height: 52px; padding: 0 var(--space-2) 0 var(--space-2); gap: var(--space-2); }
+  .chat-head { min-height: 52px; padding: var(--space-1) var(--space-2); gap: var(--space-2); }
   .chat-head .back { display: inline-flex; }
   .chat-head #chatDir, .chat-head .meta > [aria-hidden] { display: none; }
   .meta-tags { display: flex; gap: var(--space-1); flex-wrap: wrap; }
