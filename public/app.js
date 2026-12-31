@@ -2300,8 +2300,11 @@ function saveEngineModels(rec, area, btn) {
     .catch(function (e) { btn.disabled = false; setStatus(L('保存失败：' + errorReason(e.message), 'Could not save: ' + errorReason(e.message)), 'error'); });
 }
 function renderSettings() {
-  var TAB_TITLES = { engines: L('引擎', 'Engines'), connectors: L('连接', 'Connectors'), channels: L('渠道', 'Channels'), notify: L('通知', 'Notifications'), access: L('访问', 'Access'), devices: L('设备', 'Devices'), account: L('工作区与外观', 'Workspace and appearance') };
+  var TAB_TITLES = { engines: L('引擎', 'Engines'), connectors: L('连接', 'Connectors'), channels: L('渠道', 'Channels'), notify: L('通知', 'Notifications'), access: L('访问', 'Access'), devices: L('设备', 'Devices'), account: L('工作区与外观', 'Workspace and appearance'), platform: L('平台管理', 'Platform') };
   $('settingsTitle').textContent = TAB_TITLES[settingsTab] || '';
+  // The platform admin tab only exists for account-level platform admins.
+  var navPlatform = $('navPlatform');
+  if (navPlatform) navPlatform.hidden = !(me && me.platformAdmin);
   // Manage tabs are chosen in the sidebar; the inner tabs only cover account-side pages.
   var manage = /^(engines|connectors|channels)$/.test(settingsTab);
   $('settingsNav').hidden = manage;
@@ -2578,6 +2581,8 @@ function renderSettings() {
     }
     s7.appendChild(c7);
     body.appendChild(s7);
+  } else if (settingsTab === 'platform') {
+    renderPlatformAdmin(body);
   } else {
     var s6 = section(L('工作区', 'Workspace'));
     var c6 = h('div', 'card'); c6.style.padding = '0 16px';
@@ -2649,7 +2654,8 @@ $('langToggle').addEventListener('click', function () { lang = lang === 'zh' ? '
 // members added to workspaces. A browser signs in with a session cookie; the
 // desktop shell is the owner and never signs in. When a route answers
 // 401 account-required, the sign-in sheet comes up over the page.
-var me = null; // the signed-in account: { id, name, role }
+var me = null; // the signed-in account: { id, name, role, platformAdmin }
+var liveRegistrationMode = 'code'; // platform setting: "code" | "open"
 
 // ---- workspaces -----------------------------------------------------------------------
 // The account reaches one workspace at a time. The sidebar button names it
@@ -2690,11 +2696,20 @@ function applyWorkspaceData(acc, list, currentId, instructions) {
   workspace = workspaces.filter(function (w) { return w.id === currentId; })[0] || workspaces[0] || null;
   if (workspace) workspace.instructions = (typeof instructions === 'string') ? instructions : (workspace.instructions || '');
   renderWorkspaceButton();
+  syncExpiredBanner();
+}
+// Show the expired notice on the chat page when the current workspace is
+// past its deadline. Read-only enforcement lives in the core; this is the
+// page's mirror of that state.
+function syncExpiredBanner() {
+  var banner = $('expiredBanner'); if (!banner) return;
+  banner.hidden = !(workspace && workspace.plan && workspace.plan.expired);
 }
 function refreshWorkspace(after) {
   if (!live) { applyWorkspaceData(fallbackMe, fallbackWorkspaces, fallbackWorkspaces[0].id, ''); if (after) after(); return; }
   apiPost('/api/account/me').then(function (j) {
     var acc = j && j.account, list = j && j.workspaces, cur = j && j.workspace;
+    if (j && j.registration) liveRegistrationMode = j.registration;
     return apiPost('/api/workspaces').then(function (w) {
       if (w && w.ok !== false && Array.isArray(w.workspaces) && w.workspaces.length) list = w.workspaces;
       applyWorkspaceData(acc, list, cur, w && w.instructions);
@@ -2802,6 +2817,16 @@ function saveWorkspaceName(name) {
 function renderWorkspaceMembers(card) {
   if (!workspace) return;
   var members = workspace.members || [];
+  var plan = workspace.plan || {};
+  var seatUsed = plan.seatsUsed != null ? plan.seatsUsed : members.length;
+  var nodeUsed = plan.nodesUsed != null ? plan.nodesUsed : liveNodes.length;
+  if (plan.expired) {
+    card.appendChild(settingRow(L('已到期', 'Expired'), L('已到期，请联系开通方', 'Expired; contact the provider to renew'), pill('failed', L('已到期', 'Expired'))));
+  }
+  var usageWrap = h('div', 'usage-wrap');
+  usageWrap.appendChild(usageBar(seatUsed, plan.seats));
+  usageWrap.appendChild(usageBar(nodeUsed, plan.nodes));
+  card.appendChild(settingRow(L('套餐用量', 'Plan usage'), planSummary(plan), usageWrap));
   if (!canManageWorkspace()) {
     var count = workspace ? (workspace.memberCount || members.length) : members.length;
     card.appendChild(settingRow(L('成员', 'Members'), L('成员 ' + count + ' 人', count + (count === 1 ? ' member' : ' members')), null));
@@ -3138,8 +3163,14 @@ function accountError(j) {
     'forbidden': ['只有管理员能做这件事', 'Only the admin can do that'],
     'protected': ['管理员账户不能移除', 'The admin account cannot be removed'],
     'name-taken': ['这个名字已经被占用', 'That name is taken'],
-    'no-such-code': ['开通码不存在、已作废或已被使用', 'This code is unknown, used or revoked'],
-    'license-expired': ['服务已到期，用开通码续期后继续使用', 'Your service has expired; redeem a code to continue'],
+    'code-required': ['请填写开通码', 'An activation code is required'],
+    'invalid-code': ['开通码不存在', 'This activation code is unknown'],
+    'code-revoked': ['开通码已作废', 'This activation code was revoked'],
+    'code-used': ['开通码已被使用', 'This activation code has already been used'],
+    'seat-limit': ['工作区成员数已达上限', 'The workspace is at its member seat limit'],
+    'node-limit': ['节点数已达上限', 'The workspace is at its node limit'],
+    'workspace-expired': ['已到期，请联系开通方', 'Expired; contact the provider to renew'],
+    'invalid-count': ['批量数量要在 1 到 50 之间', 'Batch count must be between 1 and 50'],
     'invalid-args': ['填写的内容不对，检查后再试', 'Check what you filled in and try again'],
     'too-long': ['全局指令不能超过 64 KB', 'Global instructions are limited to 64 KB']
   };
@@ -3150,7 +3181,13 @@ function accountError(j) {
 // One row of a settings card, outside renderSettings: label and note on the
 // left, the control on the right.
 function settingRow(label, desc, control) {
-  var r = h('div', 'setting'); var t = h('span', 'txt'); t.appendChild(h('div', 'l', label)); if (desc) t.appendChild(h('div', null, desc)); r.appendChild(t); if (control) r.appendChild(control); return r;
+  var r = h('div', 'setting'); var t = h('span', 'txt');
+  var l = h('div', 'l');
+  if (label instanceof Node) l.appendChild(label); else l.textContent = label;
+  t.appendChild(l);
+  if (desc) { var d = h('div', null); if (desc instanceof Node) d.appendChild(desc); else d.textContent = desc; t.appendChild(d); }
+  r.appendChild(t); if (control) r.appendChild(control);
+  return r;
 }
 function passwordField(labelText, id) {
   var f = h('div', 'field'); var lab = h('label', null, labelText); lab.setAttribute('for', id);
@@ -3179,62 +3216,189 @@ function apiPost(path, body) {
   return rawFetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
     .then(function (r) { return r.text().then(function (t) { var j; try { j = JSON.parse(t); } catch (e) { throw new Error(path + ' -> ' + r.status + ' ' + t.slice(0, 60)); } j._status = r.status; return j; }); });
 }
-// The admin's activation codes: generate one with a validity period, see
-// who redeemed which, and revoke one before it is used.
-function renderLicenseCodes(card) {
-  var box = card.querySelector('.license-codes');
-  if (!box) { box = h('div', 'license-codes'); card.appendChild(box); }
-  box.textContent = '';
-  var days = textField(L('有效期天数', 'Valid days'), 'licDays');
-  days.querySelector('input').type = 'number';
-  days.querySelector('input').min = '1';
-  days.querySelector('input').max = '3650';
-  days.querySelector('input').value = '30';
-  var note = textField(L('备注', 'Note'), 'licNote');
-  box.appendChild(formRow([days, note], L('生成', 'Generate'),
-    L('凭开通码开通账号，有效期从开通时算起；支付以后接在生成这一步。', 'A code opens an account; the validity starts at redemption. Payment plugs into this step later.'),
+// ---------- platform admin ------------------------------------------------
+// Plan expiry as a short label: an epoch second count, or "never".
+function planExpiryText(expiresAt) {
+  if (!expiresAt) return L('永不过期', 'Never');
+  var t = new Date(expiresAt * 1000);
+  var mm = String(t.getMonth() + 1).padStart(2, '0'), dd = String(t.getDate()).padStart(2, '0');
+  return t.getFullYear() + '-' + mm + '-' + dd;
+}
+// Seats / nodes / expiry summary for a plan object.
+function planSummary(plan) {
+  if (!plan) return '';
+  var seats = plan.seats === 0 ? L('不限', 'unlimited') : plan.seats;
+  var nodes = plan.nodes === 0 ? L('不限', 'unlimited') : plan.nodes;
+  return L('席位 ', 'Seats ') + seats + ' · ' + L('节点 ', 'Nodes ') + nodes +
+    ' · ' + planExpiryText(plan.expiresAt);
+}
+// A usage bar shown once a limit is at least 80% used. `limit` 0 is
+// unlimited and never shows a bar.
+function usageBar(used, limit) {
+  var box = h('div', 'usage');
+  if (!limit) return box;
+  var ratio = used / limit;
+  if (ratio < 0.8) return box;
+  if (ratio >= 1) box.classList.add('hot');
+  var row = h('div', 'u-row');
+  row.appendChild(h('span', null, L('已用 ', 'Used ') + used + ' / ' + limit));
+  var bar = h('div', 'bar');
+  var fill = h('i'); fill.style.width = Math.min(100, Math.round(ratio * 100)) + '%';
+  bar.appendChild(fill);
+  box.appendChild(row); box.appendChild(bar);
+  return box;
+}
+function numField(labelText, id, value, min) {
+  var f = h('div', 'field'); var lab = h('label', null, labelText); lab.setAttribute('for', id);
+  var i = document.createElement('input'); i.type = 'number'; i.id = id; i.min = String(min == null ? 0 : min);
+  i.value = String(value == null ? 0 : value); i.style.minWidth = '120px';
+  f.appendChild(lab); f.appendChild(i); return f;
+}
+// The platform admin tab: registration mode, code generation, the code list,
+// and per-workspace plan adjustment.
+function renderPlatformAdmin(body) {
+  if (!(me && me.platformAdmin)) { body.appendChild(settingRow(L('仅平台管理员可见', 'Visible to platform admins only'), null, null)); return; }
+
+  // Registration mode: code (default) requires an activation code to
+  // sign up; open lets anyone register.
+  var sMode = settingsSection(L('注册方式', 'Registration'), L('新成员开通账号时是否需要开通码。', 'Whether a new sign-up needs an activation code.'));
+  var cMode = h('div', 'card'); cMode.style.padding = '0 16px';
+  var modeSeg = h('div', 'seg');
+  [['code', L('凭开通码', 'With code')], ['open', L('开放注册', 'Open')]].forEach(function (o) {
+    var b = h('button', '', o[1]);
+    b.setAttribute('aria-selected', (liveRegistrationMode === 'code' || (!liveRegistrationMode && o[0] === 'code')) ? 'true' : 'false');
+    b.addEventListener('click', function () {
+      post('platform/registration-mode', { mode: o[0] }, function (j) {
+        if (j && j.ok) { liveRegistrationMode = j.registration; setStatus(L('注册方式已保存', 'Registration mode saved')); renderPlatformAdmin(body); }
+        else setStatus(L('保存失败：', 'Could not save: ') + accountError(j), 'error');
+      });
+    });
+    modeSeg.appendChild(b);
+  });
+  cMode.appendChild(settingRow(L('开通码要求', 'Activation code'), L('默认凭开通码注册。', 'Code registration is the default.'), modeSeg));
+  sMode.appendChild(cMode); body.appendChild(sMode);
+
+  // Codes: generate one or a batch, then list with status and usage.
+  var sCodes = settingsSection(L('开通码', 'Activation codes'), L('生成开通码发给新成员；码开通后绑定到该成员的工作区。', 'Mint codes to hand out; a code binds to the member\'s workspace on redemption.'));
+  var cCodes = h('div', 'card'); cCodes.style.padding = '0 16px';
+  var fName = textField(L('套餐名', 'Plan name'), 'plnName'); fName.querySelector('input').value = '团队';
+  var fSeats = numField(L('席位（0 不限）', 'Seats (0 = unlimited)'), 'plnSeats', 5);
+  var fNodes = numField(L('节点（0 不限）', 'Nodes (0 = unlimited)'), 'plnNodes', 2);
+  var fDays = numField(L('有效期天数（0 不过期）', 'Days (0 = never)'), 'plnDays', 30);
+  var fNote = textField(L('备注', 'Note'), 'plnNote');
+  var fCount = numField(L('批量数量', 'Batch count'), 'plnCount', 1, 1);
+  cCodes.appendChild(formRow([fName, fSeats, fNodes, fDays, fNote, fCount], L('生成', 'Generate'),
+    L('席位、节点为上限；有效期从开通时算起。批量一次最多 50 个。', 'Seats and nodes are limits; validity starts at redemption. Up to 50 per batch.'),
     function (done, btn) {
-      var d = parseInt(days.querySelector('input').value, 10);
-      if (!d || d < 1 || d > 3650) { done(L('天数在 1 到 3650 之间', 'Days must be between 1 and 3650')); return; }
+      var seats = Math.max(0, parseInt(fSeats.querySelector('input').value, 10) || 0);
+      var nodes = Math.max(0, parseInt(fNodes.querySelector('input').value, 10) || 0);
+      var days = Math.max(0, parseInt(fDays.querySelector('input').value, 10) || 0);
+      var count = parseInt(fCount.querySelector('input').value, 10) || 1;
+      if (count < 1 || count > 50) { done(L('批量数量在 1 到 50 之间', 'Batch count must be between 1 and 50')); return; }
+      var payload = { name: fName.querySelector('input').value.trim(), seats: seats, nodes: nodes,
+        days: days, note: fNote.querySelector('input').value.trim() };
       btn.disabled = true;
-      post('license/codes/create', { days: d, note: note.querySelector('input').value, count: 1 }, function (j) {
+      var route = count > 1 ? 'platform/codes/batch' : 'platform/codes';
+      if (count > 1) payload.count = count;
+      post(route, payload, function (j) {
         btn.disabled = false;
         if (!j.ok) { done(accountError(j)); return; }
-        setStatus(L('已生成开通码', 'Code generated')); renderLicenseCodes(card);
+        setStatus(count > 1 ? L('已生成 ' + count + ' 个开通码', 'Generated ' + count + ' codes') : L('已生成开通码', 'Code generated'));
+        loadCodes(cCodes);
       });
     }));
-  apiPost('/api/license/codes').then(function (j) {
-    if (!j.ok) return;
-    (j.codes || []).forEach(function (c) {
-      var right = h('span'); right.style.cssText = 'display:inline-flex;gap:8px';
+  var codeList = h('div', 'platform-codes'); cCodes.appendChild(codeList);
+  sCodes.appendChild(cCodes); body.appendChild(sCodes);
+  loadCodes(cCodes);
+
+  // Workspaces: every workspace with its plan and current usage; the admin
+  // can adjust limits and extend the expiry here.
+  var sWs = settingsSection(L('工作区套餐', 'Workspace plans'), L('调整成员席位、节点上限，或顺延到期时间；延期后立即恢复可用。', 'Adjust seat and node limits, or extend the expiry; an extension restores the workspace at once.'));
+  var cWs = h('div', 'card'); cWs.style.padding = '0 16px';
+  var wsList = h('div', 'platform-workspaces'); cWs.appendChild(wsList);
+  sWs.appendChild(cWs); body.appendChild(sWs);
+  loadWorkspaces(wsList);
+}
+function loadCodes(card) {
+  var box = card.querySelector('.platform-codes'); if (!box) return;
+  box.textContent = '';
+  apiPost('/api/platform/codes/list').then(function (j) {
+    if (!j.ok) { box.appendChild(settingRow(L('读取开通码失败', 'Could not read codes'), accountError(j), null)); return; }
+    var codes = j.codes || [];
+    if (!codes.length) { box.appendChild(settingRow(L('还没有开通码', 'No codes yet'), null, null)); return; }
+    codes.forEach(function (c) {
+      var right = h('span'); right.style.cssText = 'display:inline-flex;gap:8px;align-items:center';
       var copy = h('button', 'sm', L('复制', 'Copy'));
       copy.addEventListener('click', function () {
         if (navigator.clipboard && navigator.clipboard.writeText) {
           navigator.clipboard.writeText(c.code).then(function () { setStatus(L('已复制开通码', 'Code copied')); }).catch(function () { setStatus(c.code); });
         } else { setStatus(c.code); }
       });
-      var state, desc = L('有效期 ', 'Valid for ') + c.days + L(' 天', ' days');
-      if (c.revoked) { state = pill('offline', L('已作废', 'Revoked')); }
-      else if (c.redeemedBy) {
-        state = pill('idle', L('已开通', 'Redeemed'));
-        desc += ' · ' + L('已开通', 'by ') + (c.redeemedName || c.redeemedBy) + (c.redeemedAt ? ' ' + relWhen(c.redeemedAt) : '');
-      } else { state = pill('idle', L('未使用', 'Open')); }
-      if (!c.revoked && !c.redeemedBy) {
-        var revoke = h('button', 'sm', L('作废', 'Revoke'));
+      var state;
+      if (c.status === 'revoked') state = pill('offline', L('已作废', 'Revoked'));
+      else if (c.status === 'used') state = pill('idle', L('已开通', 'Redeemed'));
+      else state = pill('idle', L('未使用', 'Open'));
+      var desc = planSummary(c.plan);
+      if (c.status === 'used') desc += ' · ' + L('开通给 ', 'by ') + (c.usedBy || '') + (c.workspace ? ' / ' + c.workspace : '');
+      if (c.note) desc += ' · ' + c.note;
+      if (c.status === 'unused') {
+        var revoke = h('button', 'sm', L('作废', 'Revoke')); revoke.style.color = 'var(--danger)';
         revoke.addEventListener('click', function () {
           if (!window.confirm(L('作废开通码 ' + c.code + '？', 'Revoke code ' + c.code + '?'))) return;
-          post('license/codes/revoke', { code: c.code }, function (r) {
-            if (!r.ok) { setStatus(accountError(r)); return; }
-            setStatus(L('开通码已作废', 'Code revoked')); renderLicenseCodes(card);
+          post('platform/codes/revoke', { code: c.code }, function (r) {
+            if (!r.ok) { setStatus(accountError(r), 'error'); return; }
+            setStatus(L('开通码已作废', 'Code revoked')); loadCodes(card);
           });
         });
         right.appendChild(revoke);
       }
-      right.appendChild(state);
-      right.appendChild(copy);
+      right.appendChild(state); right.appendChild(copy);
       box.appendChild(settingRow(tag(c.code, true), desc, right));
     });
-  }).catch(function (e) { setStatus(L('读取开通码失败：' + errorReason(e.message), 'Could not read codes: ' + errorReason(e.message))); });
+  }).catch(function (e) { box.appendChild(settingRow(L('读取开通码失败：', 'Could not read codes: ') + errorReason(e.message), null, null)); });
+}
+function loadWorkspaces(box) {
+  box.textContent = '';
+  apiPost('/api/platform/workspaces').then(function (j) {
+    if (!j.ok) { box.appendChild(settingRow(L('读取工作区失败', 'Could not read workspaces'), accountError(j), null)); return; }
+    var rows = j.workspaces || [];
+    if (!rows.length) { box.appendChild(settingRow(L('还没有工作区', 'No workspaces yet'), null, null)); return; }
+    rows.forEach(function (ws) {
+      var plan = ws.plan || {};
+      var right = h('span'); right.style.cssText = 'display:inline-flex;gap:8px;align-items:center';
+      var adjust = h('button', 'sm', L('调整套餐', 'Adjust'));
+      adjust.addEventListener('click', function () { openPlanAdjust(ws); });
+      right.appendChild(adjust);
+      var desc = (ws.ownerName || ws.owner || '') + ' · ' + planSummary(plan);
+      if (plan.expired) { var ex = pill('failed', L('已到期', 'Expired')); right.appendChild(ex); }
+      box.appendChild(settingRow(ws.name, desc, right));
+    });
+  }).catch(function (e) { box.appendChild(settingRow(L('读取工作区失败：', 'Could not read workspaces: ') + errorReason(e.message), null, null)); });
+}
+// Sheet to adjust one workspace's plan: limits and an optional extension.
+function openPlanAdjust(ws) {
+  var plan = ws.plan || {};
+  var body = h('div');
+  var fName = textField(L('套餐名（可留空保留）', 'Plan name (blank to keep)'), 'adjName');
+  fName.querySelector('input').value = plan.name || '';
+  var fSeats = numField(L('席位（0 不限）', 'Seats (0 = unlimited)'), 'adjSeats', plan.seats || 0);
+  var fNodes = numField(L('节点（0 不限）', 'Nodes (0 = unlimited)'), 'adjNodes', plan.nodes || 0);
+  var fDays = numField(L('顺延天数', 'Extend days'), 'adjDays', 0);
+  body.appendChild(fName); body.appendChild(fSeats); body.appendChild(fNodes); body.appendChild(fDays);
+  var msg = h('div'); msg.style.color = 'var(--error)'; msg.style.fontSize = '13px'; body.appendChild(msg);
+  openSheet({ title: L('调整套餐 · ', 'Adjust plan · ') + ws.name, body: body, actions: [
+    { label: L('取消', 'Cancel'), fn: function () {} },
+    { label: L('保存', 'Save'), primary: true, fn: function () {
+      var payload = { id: ws.id, name: fName.querySelector('input').value.trim(),
+        seats: Math.max(0, parseInt(fSeats.querySelector('input').value, 10) || 0),
+        nodes: Math.max(0, parseInt(fNodes.querySelector('input').value, 10) || 0),
+        extendDays: Math.max(0, parseInt(fDays.querySelector('input').value, 10) || 0) };
+      post('platform/workspaces/plan', payload, function (j) {
+        if (j && j.ok) { setStatus(L('套餐已保存', 'Plan saved')); renderSettings(); }
+        else { msg.textContent = accountError(j); }
+      });
+    } }
+  ]});
 }
 function renderAccounts(card) {
   var fill = function (acc, claimed) {
@@ -3277,20 +3441,17 @@ function renderAccounts(card) {
       out.addEventListener('click', function () { post('account/logout', {}, function () { location.reload(); }); });
       card.appendChild(settingRow(L('这台设备', 'This device'), L('退出后要重新登录。', 'You sign in again to come back.'), out));
     }
-    if (me.role !== 'admin') return;
-    if (live) renderLicenseCodes(card);
   };
   if (!live) { fill(fallbackMe, true); return; }
   var loading = h('div', 'setting', L('读取中…', 'Loading…')); card.appendChild(loading);
   apiPost('/api/account/me').then(function (j) {
     loading.remove();
-    if (!j.ok) { requireLogin(j.expired ? 'renew' : 'login'); return; }
+    if (!j.ok) { requireLogin('login'); return; }
     fill(j.account, !!j.claimed);
   }).catch(function (e) { loading.remove(); setStatus(L('账户信息读不到：', 'Could not read the account: ') + (e && errorReason(e.message) ? errorReason(e.message) : e)); });
 }
 // The sign-in sheet: shown over the page until the session is back.
-// mode: 'login' (name + password), 'redeem' (open an account with a code),
-// 'renew' (extend an expired account with a code).
+// mode: 'login' (name + password) or 'redeem' (register a new account).
 function requireLogin(mode) {
   var existing = $('login');
   if (existing) existing.remove();
@@ -3329,40 +3490,32 @@ function requireLogin(mode) {
       var pw = field('password', L('密码', 'Password'), 'loginPw', 'current-password');
       fields.textContent = ''; fields.appendChild(n); fields.appendChild(pw);
       action.textContent = L('登录', 'Sign in');
-      link.textContent = L('有开通码？开通账号', 'Have a code? Open an account');
+      link.textContent = liveRegistrationMode === 'open'
+        ? L('注册新账号', 'Create an account')
+        : L('有开通码？注册账号', 'Have a code? Create an account');
       link.onclick = function () { views.redeem(); };
       action.onclick = function () {
         answer('/api/account/login', { name: n.querySelector('input').value, password: pw.querySelector('input').value }, action,
-          function () { location.reload(); },
-          function (j) { if (j.code === 'license-expired') views.renew(accountError(j)); else err.textContent = accountError(j); });
+          function () { location.reload(); });
       };
     },
     redeem: function () {
-      title.textContent = L('开通账号', 'Open an account');
-      sub.textContent = L('凭开通码注册；开通后用名字和密码登录。', 'Register with a code; then sign in with your name and password.');
+      title.textContent = L('注册账号', 'Create an account');
+      sub.textContent = liveRegistrationMode === 'open'
+        ? L('填写名字和密码注册；开放注册不需要开通码。', 'Fill in a name and password; open registration needs no code.')
+        : L('凭开通码注册；注册后进入你自己的工作区。', 'Register with a code; you get your own workspace.');
       var c = field('text', L('开通码', 'Activation code'), 'redeemCode');
+      if (liveRegistrationMode === 'open') c.style.display = 'none';
       var n = field('text', L('名字', 'Name'), 'redeemName');
       var pw = field('password', L('密码（至少 8 个字符）', 'Password (8 characters at least)'), 'redeemPw', 'new-password');
       fields.textContent = ''; fields.appendChild(c); fields.appendChild(n); fields.appendChild(pw);
-      action.textContent = L('开通账号', 'Open account');
+      action.textContent = L('注册', 'Register');
       link.textContent = L('返回登录', 'Back to sign in');
       link.onclick = function () { views.login(); };
       action.onclick = function () {
-        answer('/api/license/redeem', { code: c.querySelector('input').value.trim(), name: n.querySelector('input').value, password: pw.querySelector('input').value }, action,
-          function () { location.reload(); });
-      };
-    },
-    renew: function (message) {
-      title.textContent = L('续期服务', 'Renew your service');
-      sub.textContent = message || L('服务已到期，输入新的开通码延长有效期。', 'Your service has expired. Enter a new code to extend it.');
-      var c = field('text', L('开通码', 'Activation code'), 'renewCode');
-      fields.textContent = ''; fields.appendChild(c);
-      action.textContent = L('续期', 'Renew');
-      link.textContent = L('返回登录', 'Back to sign in');
-      link.onclick = function () { views.login(); };
-      action.onclick = function () {
-        answer('/api/license/renew', { code: c.querySelector('input').value.trim() }, action,
-          function () { location.reload(); });
+        answer('/api/account/register',
+          { code: c.querySelector('input').value.trim(), name: n.querySelector('input').value, password: pw.querySelector('input').value },
+          action, function () { location.reload(); });
       };
     }
   };
@@ -3403,11 +3556,6 @@ document.addEventListener('contextmenu', function (e) {
   // Workspace list and current workspace for the sidebar switcher and the
   // workspace settings tab; fixtures stand in when the Core is offline.
   refreshWorkspace(function () { if (current.view === 'settings') renderSettings(); });
-  // An expired session still reaches /api/account/me: say so and offer a
-  // renewal code instead of a generic sign-in prompt.
-  apiPost('/api/account/me').then(function (j) {
-    if (j && j.expired) setStatusAction(accountError(j), L('开通码续期', 'Redeem code'), function () { requireLogin('renew'); });
-  }).catch(function () {});
   // Phone: without an explicit page the sidebar is the landing screen.
   if (current.narrow && !(q && (q.get('view') || q.get('chat')))) { current.open = false; syncLayout(); }
   if (q && q.get('panel') === '1') { var art = threads[current.chat].filter(function (i) { return i.type === 'artifact'; })[0]; if (art) openDetail(art.name); }
