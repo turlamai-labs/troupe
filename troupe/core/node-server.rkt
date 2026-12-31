@@ -35,7 +35,9 @@
                   current-remote-claim current-remote-start current-remote-wait
                   current-remote-cancel current-remote-answer)
          (only-in "history.rkt" history-append! history-summary)
-         (only-in "skills.rkt" read-workspace-skill read-workspace-skill-runtime))
+         (only-in "settings.rkt" setting-ref)
+         (only-in "skills.rkt" read-workspace-skill read-workspace-skill-runtime
+                  read-workspace-skill-dispatch))
 
 (provide node-routes
          node-engine-values
@@ -504,17 +506,34 @@
 (define (job-finished? job)
   (not (member (unbox (hash-ref job 'status)) '(pending running))))
 
-;; The enabled skills as the node needs them: name plus the skill's
-;; markdown body. A name the library no longer has is skipped.
-(define (job-skill-values job)
+;; The enabled skills as the node needs them: name, content hash and the
+;; whole file list. A name the library no longer has is skipped. `known`
+;; maps the skill names the node already holds to the hash it cached; an
+;; entry whose hash matches goes out without files, so an unchanged skill
+;; is not resent every turn.
+(define (job-skill-values job known)
+  ;; The poll body arrives symbolized, so accept keys either way.
+  (define known-str
+    (for/hash ([(k v) (in-hash known)])
+      (values (if (symbol? k) (symbol->string k) k) v)))
+  (define (dispatch name)
+    (define entry (read-workspace-skill-dispatch name))
+    (define runtime (read-workspace-skill-runtime name))
+    (and entry
+         (let* ([hash (hash-ref entry 'hash)]
+                [base (hasheq 'name name 'hash hash 'runtime runtime)])
+           (if (equal? (hash-ref known-str name #f) hash)
+               base
+               (hash-set base 'files (hash-ref entry 'files))))))
   (filter values
           (for/list ([name (in-list (hash-ref job 'skills '()))])
-            (define content (read-workspace-skill name))
-            (and content (hasheq 'name name
-                                 'content content
-                                 'runtime (read-workspace-skill-runtime name))))))
+            (dispatch name))))
 
-(define (job-value job)
+;; The notes directory the owner set for the workspace; empty when unset.
+;; The node substitutes `{vault}` in the unpacked skill files with it.
+(define (job-vault) (or (setting-ref "workspace.vault" "") ""))
+
+(define (job-value job known)
   (define model (hash-ref job 'model "default"))
   (hasheq 'jobId (hash-ref job 'id)
           'conversation (hash-ref job 'conversation)
@@ -525,9 +544,10 @@
           ;; The engine's default model is an empty selection, not a
           ;; model id the node has to know about.
           'model (if (string=? model "default") "" model)
-          'skills (job-skill-values job)))
+          'vault (job-vault)
+          'skills (job-skill-values job known)))
 
-(define (node-poll! rec engines held-job-id)
+(define (node-poll! rec engines held-job-id known)
   (call-with-semaphore nodes-lock
     (lambda ()
       (hash-set! rec 'engines engines)
@@ -561,7 +581,7 @@
        (cond
          [(pending? job)
           (set-box! (hash-ref job 'status) 'running)
-          (node-json (hasheq 'ok #t 'job (job-value job)))]
+          (node-json (hasheq 'ok #t 'job (job-value job known)))]
          [(> (current-seconds) deadline)
           (node-json (hasheq 'ok #t 'job #f))]
          [else (loop (next))]))]))
@@ -716,9 +736,12 @@
            [else (node-json (hasheq 'ok #t 'nodeId node-id 'interval poll-interval))])))]
 
   [(POST "api/node/poll" #:returns GValue)
-   (node-poll [nodeId GString] [engines GValue] [jobId (goptional GString) ""])
+   (node-poll [nodeId GString] [engines GValue] [jobId (goptional GString) ""]
+              [skillHashes (goptional GValue) (hasheq)])
    (define rec (node-auth-response (current-account) nodeId))
-   (if (response? rec) rec (node-poll! rec (normalize-engines (symbolize engines)) jobId))]
+   (if (response? rec) rec
+       (node-poll! rec (normalize-engines (symbolize engines)) jobId
+                   (symbolize skillHashes)))]
 
   [(POST "api/node/event" #:returns GValue)
    (node-event)

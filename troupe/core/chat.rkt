@@ -22,9 +22,11 @@
          current-remote-cancel
          current-remote-answer
          current-node-announce
-         current-turn-options)
+         current-turn-options
+         current-skill-cache-dir)
 
-(require racket/async-channel
+(require net/base64
+         racket/async-channel
          racket/file
          racket/list
          racket/path
@@ -127,8 +129,10 @@
 (define current-node-announce (make-parameter #f))
 
 ;; Options the hub attached to the job this turn runs: `model` (a model
-;; id, "" or "default" leaves the engine's own default) and `skills` (a
-;; list of {name, content} task skills). The node sets it around
+;; id, "" or "default" leaves the engine's own default), `skills` (a list
+;; of dispatch entries: {name, hash, files?} or the older {name, content}),
+;; `vault` (workspace notes directory, "" when unset) and `secretsIni`
+;; (resolved on the node, #f when unavailable). The node sets it around
 ;; chat-turn!; desktop, scheduled and other local turns leave it empty,
 ;; so they keep the engine default and write no task skills.
 (define current-turn-options (make-parameter (hasheq)))
@@ -145,15 +149,24 @@
        (<= 1 (string-length name) 64)
        (regexp-match? #rx"^[a-z0-9][a-z0-9-]*$" name)))
 
-;; The job's skills as (name . content) pairs; invalid names are skipped
-;; with a warning, the way a hub record would never ship one.
-(define (task-skills opts)
-  (for/list ([s (in-list (hash-ref opts 'skills '()))])
-    (define name (and (hash? s) (hash-ref s 'name #f)))
-    (define content (and (hash? s) (hash-ref s 'content #f)))
-    (cond
-      [(valid-skill-name? name) (cons name (or (and (string? content) content) ""))]
-      [else (eprintf "troupe: ignoring invalid skill name ~s~n" name) #f])))
+;; One dispatched skill: `name`, the content `hash` the node cached under,
+;; the `files` list (#f when the node already holds a copy) and the legacy
+;; inline `content` body an older hub sent alone.
+(struct skill-entry (name hash files md) #:transparent)
+
+;; The job's skills as parsed entries; invalid names are skipped with a
+;; warning, the way a hub record would never ship one.
+(define (turn-skill-entries opts)
+  (filter values
+          (for/list ([s (in-list (hash-ref opts 'skills '()))])
+            (define name (and (hash? s) (hash-ref s 'name #f)))
+            (cond
+              [(valid-skill-name? name)
+               (skill-entry name
+                            (hash-ref s 'hash #f)
+                            (hash-ref s 'files #f)
+                            (hash-ref s 'content #f))]
+              [else (eprintf "troupe: ignoring invalid skill name ~s~n" name) #f]))))
 
 ;; Relative skill roots under the conversation directory, per engine;
 ;; each root is a list of path segments. Engines with no known skills
@@ -168,43 +181,194 @@
 ;; cleaned whichever engine wrote it.
 (define all-skill-roots '((".claude" "skills") (".agents" "skills") (".codex" "skills")))
 
-;; Writes each enabled skill's SKILL.md under the engine's roots, and
-;; removes directories an earlier turn of this conversation wrote for a
-;; skill the current job no longer enables. The marker file records the
-;; names last written; skills never leave their own conversation dir.
-(define (materialize-task-skills! conv-dir roots skills)
+;; Where unpacked skill directories are cached between turns:
+;; `<cache-root>/<name>-<hash>/`. A parameter so tests point it at a temp
+;; dir; the default sits next to the conversation work directories.
+(define current-skill-cache-dir (make-parameter #f))
+
+(define (skill-cache-root)
+  (or (current-skill-cache-dir)
+      (build-path (path-only (current-workspace)) "skill-cache")))
+
+;; A relative entry path inside a skill directory: `/`-separated, no drive,
+;; no leading slash, no `.` or `..` segment, no colon. #f when it escapes.
+(define (safe-skill-rel-path raw)
+  (define s (string-trim (or (and (string? raw) raw) "")))
+  (cond
+    [(string=? s "") #f]
+    [(string-prefix? s "/") #f]
+    [(regexp-match? #rx"^[A-Za-z]:" s) #f]
+    [else
+     (define parts (string-split (string-replace s "\\" "/") "/"))
+     (and (for/and ([seg (in-list parts)])
+            (not (or (string=? seg "") (string=? seg ".") (string=? seg "..")
+                     (string-contains? seg ":"))))
+          (string-join parts "/"))]))
+
+;; One dispatch entry as raw bytes: UTF-8 text, else the base64 payload.
+(define (entry-bytes e)
+  (if (hash-ref e 'binary #f)
+      (base64-decode (string->bytes/utf-8 (hash-ref e 'base64 "")))
+      (string->bytes/utf-8 (hash-ref e 'content ""))))
+
+;; Writes one skill's dispatch files into `dir`, skipping unsafe paths.
+(define (write-skill-files! dir files)
+  (for ([e (in-list files)])
+    (define rel (safe-skill-rel-path (hash-ref e 'path "")))
+    (when rel
+      (define target (apply build-path dir (string-split rel "/")))
+      (make-directory* (path-only target))
+      (display-to-file (entry-bytes e) target #:exists 'replace))))
+
+;; The cached directory an entry unpacks into, one per name and hash.
+(define (cache-dir-for entry)
+  (define tag (or (skill-entry-hash entry) "inline"))
+  (build-path (skill-cache-root) (format "~a-~a" (skill-entry-name entry) tag)))
+
+;; Resolves where the entry's files live on disk: unpack the dispatch
+;; files into the cache when the job carried them, else reuse the cached
+;; directory when it is already there. #f when neither holds files.
+(define (resolve-skill-source entry)
+  (define files (skill-entry-files entry))
+  (define cache (cache-dir-for entry))
+  (cond
+    [(list? files)
+     (make-directory* cache)
+     (write-skill-files! cache files)
+     cache]
+    [(directory-exists? cache) cache]
+    [else #f]))
+
+;; Copies an unpacked skill directory over a target, keeping relative
+;; paths; symlinks are not expected, regular files are copied byte for byte.
+(define (copy-skill-dir! src dst)
+  (define (walk path rel)
+    (cond
+      [(directory-exists? path)
+       (for ([e (in-list (directory-list path))])
+         (walk (build-path path e) (append rel (list (path->string e)))))]
+      [(file-exists? path)
+       (define target (apply build-path dst rel))
+       (make-directory* (path-only target))
+       (copy-file path target #t)]))
+  (walk src '()))
+
+;; A byte string is text when it has no NUL and decodes strict UTF-8.
+(define (text-bytes? b)
+  (and (not (for/or ([byte (in-bytes b)]) (zero? byte)))
+       (with-handlers ([exn:fail? (lambda (_) #f)])
+         (bytes->string/utf-8 b #f) #t)))
+
+;; Replaces the placeholders in one text file. `status` records whether
+;; `{vault}` / `{secrets_ini}` appeared, so the turn can add a notice when
+;; one is unavailable. Binary files are left untouched.
+(define (resolve-file-placeholders! file skills-root vault secrets-ini status)
+  (define b (file->bytes file))
+  (when (text-bytes? b)
+    (define text (bytes->string/utf-8 b))
+    (when (string-contains? text "{vault}") (hash-set! status 'vault #t))
+    (when (string-contains? text "{secrets_ini}") (hash-set! status 'secrets #t))
+    (define substituted
+      (string-replace
+       (string-replace
+        (string-replace text "{skills_root}" skills-root)
+        "{vault}" vault)
+       "{secrets_ini}" (or secrets-ini "{secrets_ini}")))
+    (unless (equal? substituted text)
+      (display-to-file substituted file #:exists 'replace))))
+
+(define (resolve-placeholders! dir skills-root vault secrets-ini)
+  (define status (make-hash))
+  (define (walk path)
+    (cond
+      [(directory-exists? path)
+       (for ([e (in-list (directory-list path))]) (walk (build-path path e)))]
+      [(file-exists? path)
+       (resolve-file-placeholders! path skills-root vault secrets-ini status)]))
+  (walk dir)
+  status)
+
+;; The Troupe fragment written into each unpacked skill directory: what
+;; the directory is, its root, and the working directory scripts run in.
+;; When the skill ships its own AGENTS.md, the fragment goes beside it as
+;; AGENTS-troupe.md instead of overwriting.
+(define (write-fragment! dir name root)
+  (define own? (file-exists? (build-path dir "AGENTS.md")))
+  (define target (build-path dir (if own? "AGENTS-troupe.md" "AGENTS.md")))
+  (define text
+    (format "# ~a\n\nThis directory is the Troupe skill `~a`. Its root is ~a. Scripts run with the working directory set to this directory; sibling skills live under the same parent root (~a).\n"
+            name name (path->string dir) (path->string root)))
+  (display-to-file text target #:exists 'replace))
+
+;; Unpacks the enabled skills under the engine's roots and removes
+;; directories an earlier turn wrote for a skill the current job no
+;; longer enables. The marker file records the names last written; skills
+;; never leave their own conversation dir. Returns standing-rule notices
+;; for placeholders that could not be resolved.
+(define (materialize-task-skills! conv-dir roots entries vault secrets-ini)
   (define marker (build-path conv-dir ".troupe-skills"))
   (define previous (if (file-exists? marker)
                         (filter non-empty-string? (file->lines marker))
                         '()))
-  (define names (map car skills))
+  (define names (map skill-entry-name entries))
   (for ([name (in-list previous)] #:unless (member name names))
     (for ([root (in-list all-skill-roots)])
       (define d (build-path conv-dir (apply build-path root) name))
       (when (directory-exists? d) (delete-directory/files d))))
-  (for ([pair (in-list skills)])
-    (define name (car pair))
-    (define content (cdr pair))
+  (define notices (make-hash))
+  (define root-path (and (pair? roots) (path->string (apply build-path conv-dir (car roots)))))
+  (for ([entry (in-list entries)])
+    (define name (skill-entry-name entry))
+    (define source (resolve-skill-source entry))
     (for ([root (in-list roots)])
       (define d (build-path conv-dir (apply build-path root) name))
-      (make-directory* d)
-      (display-to-file content (build-path d "SKILL.md") #:exists 'truncate)))
+      (when (directory-exists? d) (delete-directory/files d))
+      (cond
+        [source
+         (copy-skill-dir! source d)
+         (define status (resolve-placeholders! d root-path vault secrets-ini))
+         (when (hash-ref status 'vault #f) (hash-set! notices 'vault #t))
+         (when (and (hash-ref status 'secrets #f) (not secrets-ini))
+           (hash-set! notices 'secrets #t))
+         (write-fragment! d name (apply build-path conv-dir (car roots)))]
+        [(skill-entry-md entry)
+         (make-directory* d)
+         (display-to-file (skill-entry-md entry) (build-path d "SKILL.md") #:exists 'replace)]
+        [else
+         (eprintf "troupe: skill ~a has no files the node holds; skipped~n" name)])))
   (cond
     [(pair? names)
      (with-output-to-file marker
        (lambda () (for ([n names]) (displayln n)))
        #:exists 'truncate)]
     [(file-exists? marker) (delete-file marker)])
-  (void))
+  (filter values
+          (list (and (hash-ref notices 'vault #f)
+                     "这个技能引用了 {vault}，但工作区没有设置笔记目录")
+                (and (hash-ref notices 'secrets #f)
+                     "节点没有配置 secrets.ini，技能里的 {secrets_ini} 未替换"))))
+
+;; The SKILL.md body an inline engine is shown: the legacy body the job
+;; carried, else the cached SKILL.md.
+(define (skill-md-text entry source)
+  (or (skill-entry-md entry)
+      (and source
+           (let ([f (build-path source "SKILL.md")])
+             (and (file-exists? f) (file->string f))))
+      ""))
 
 ;; The inline section appended to the standing rules for engines that
-;; have no skills directory Troupe can point at.
-(define (inline-skills-block skills)
+;; have no skills directory Troupe can point at. Only the SKILL.md text
+;; goes there: scripts, references and assets cannot run in place.
+(define (inline-skills-block entries)
   (string-append "## Skills for this task\n\n"
                  (string-join
-                  (for/list ([pair (in-list skills)])
-                    (format "### ~a\n\n~a" (car pair) (cdr pair)))
-                  "\n\n")))
+                  (for/list ([entry (in-list entries)])
+                    (define source (resolve-skill-source entry))
+                    (format "### ~a\n\n~a" (skill-entry-name entry)
+                            (skill-md-text entry source)))
+                  "\n\n")
+                 "\n\n_Note: this engine runs without a skills directory, so only the SKILL.md text above is available; the skill's scripts, references and assets are not copied here._"))
 
 ;; The sentence that tells the engine where the task skills are. For a
 ;; file-based engine it names the conversation directory the node wrote
@@ -522,10 +686,12 @@
   ;; engines read them from the conversation directory, the others get
   ;; them inlined in the standing rules.
   (define opts (current-turn-options))
-  (define skills (filter values (task-skills opts)))
+  (define entries (turn-skill-entries opts))
   (define roots (engine-skill-roots engine-id))
   (define conv-dir (conversation-dir conversation))
-  (materialize-task-skills! conv-dir roots skills)
+  (define vault (or (hash-ref opts 'vault "") ""))
+  (define secrets-ini (hash-ref opts 'secretsIni #f))
+  (define notices (materialize-task-skills! conv-dir roots entries vault secrets-ini))
   (define entry (open-session! engine-id conversation agent-id))
   (define headless? (eq? (car entry) 'headless))
   (define c (and (not headless?) (car entry)))
@@ -537,18 +703,19 @@
   ;; The agent's own notice names its memory and skills directories;
   ;; when the job carries task skills the skills sentence points at the
   ;; directory just written (or the inline section below) instead.
-  (define clause (and (pair? skills) (task-skills-clause engine-id conv-dir)))
+  (define clause (and (pair? entries) (task-skills-clause engine-id conv-dir)))
   (define notice
     (if agent-id
         (agent-notice/skills engine-id agent-id clause)
         (or clause "")))
-  (define inline (and (null? roots) (pair? skills) (inline-skills-block skills)))
+  (define inline (and (null? roots) (pair? entries) (inline-skills-block entries)))
   (define rules
     (string-trim
      (string-append
       (workspace-rules-prefix)
       (string-join (filter non-empty-string?
-                           (list (string-trim instructions) notice inline))
+                           (list (string-trim instructions) notice inline
+                                 (string-join notices "\n")))
                    "\n\n"))))
   (define told? (for/or ([e (in-list (history-load conversation))])
                   (equal? (hash-ref e 'type #f) "instructions")))

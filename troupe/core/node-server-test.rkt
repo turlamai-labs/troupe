@@ -409,7 +409,7 @@
       node-headers))
 (void (thread-wait chat-t3))
 
-;; ---------- job carries the agent's model and enabled skill content -----------
+;; ---------- job carries the agent's model, whole skill directories and vault --
 
 (define skill-md "---\ndescription: Short reports\nruntime: python\n---\nWrite short notes.\n")
 (define skill-created
@@ -422,21 +422,68 @@
         (session-headers session)))
 (check-true (hash-ref model-update 'ok #f) (format "~s" model-update))
 
+;; First dispatch: the node reports no cached skills, so the job carries
+;; the whole file list and the content hash. No vault is set yet.
 (define conv4 "node-c4")
 (define-values (chat-t4 frames4) (chat-thread agent-id conv4 "带上技能"))
 (define poll4 (post "/api/node/poll" (hash 'nodeId node-id 'engines engines) node-headers))
 (define job4 (hash-ref poll4 'job))
 (check-not-false job4)
 (check-equal? (hash-ref job4 'model) "sonnet")
+(check-equal? (hash-ref job4 'vault) "")
 (define job-skills (hash-ref job4 'skills))
 (check-equal? (length job-skills) 1)
-(check-equal? (hash-ref (first job-skills) 'name) "writing")
-(check-equal? (hash-ref (first job-skills) 'content) skill-md)
-(check-equal? (hash-ref (first job-skills) 'runtime) '("python"))
+(define skill-dispatch (first job-skills))
+(check-equal? (hash-ref skill-dispatch 'name) "writing")
+(check-equal? (hash-ref skill-dispatch 'runtime) '("python"))
+(define skill-hash (hash-ref skill-dispatch 'hash))
+(check-true (non-empty-string? skill-hash))
+(define skill-files (hash-ref skill-dispatch 'files))
+(check-equal? (length skill-files) 1)
+(check-equal? (hash-ref (first skill-files) 'path) "SKILL.md")
+(check-equal? (hash-ref (first skill-files) 'content) skill-md)
 (void (post "/api/node/event"
       (hash 'nodeId node-id 'jobId (hash-ref job4 'jobId) 'type "done" 'stopReason "end_turn")
       node-headers))
 (void (thread-wait chat-t4))
+
+;; The next poll reports the cached hash: the matching entry goes out
+;; without its files.
+(define conv5 "node-c5")
+(define-values (chat-t5 frames5) (chat-thread agent-id conv5 "再来一轮"))
+(define poll5
+  (post "/api/node/poll"
+        (hash 'nodeId node-id 'engines engines
+              'skillHashes (hash 'writing skill-hash))
+        node-headers))
+(define job5 (hash-ref poll5 'job))
+(check-not-false job5)
+(define cached-skill (first (hash-ref job5 'skills)))
+(check-equal? (hash-ref cached-skill 'name) "writing")
+(check-equal? (hash-ref cached-skill 'hash) skill-hash)
+(check-false (hash-ref cached-skill 'files #f) "unchanged skill omits its files")
+(void (post "/api/node/event"
+      (hash 'nodeId node-id 'jobId (hash-ref job5 'jobId) 'type "done" 'stopReason "end_turn")
+      node-headers))
+(void (thread-wait chat-t5))
+
+;; A different hash means the node's copy is stale: files are resent.
+(define conv6 "node-c6")
+(define-values (chat-t6 frames6) (chat-thread agent-id conv6 "刷新技能"))
+(define poll6
+  (post "/api/node/poll"
+        (hash 'nodeId node-id 'engines engines
+              'skillHashes (hash 'writing "stale-hash"))
+        node-headers))
+(define job6 (hash-ref poll6 'job))
+(check-not-false job6)
+(check-equal? (hash-ref (first (hash-ref job6 'skills)) 'hash) skill-hash)
+(check-true (pair? (hash-ref (first (hash-ref job6 'skills)) 'files)))
+(void (post "/api/node/event"
+      (hash 'nodeId node-id 'jobId (hash-ref job6 'jobId) 'type "done" 'stopReason "end_turn")
+      node-headers))
+(void (thread-wait chat-t6))
+
 
 ;; ---------- cancel: the remote turn ends immediately ----------------------------
 

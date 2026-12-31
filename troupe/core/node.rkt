@@ -12,6 +12,7 @@
          net/url
          openssl
          racket/async-channel
+         racket/file
          racket/format
          racket/list
          racket/port
@@ -97,6 +98,24 @@
   (define pronoun (if (> (+ (length ordered) (length skills)) 2) "它们" "它"))
   (format "节点「~a」缺少 ~a（技能 ~a 需要~a）；在这台电脑上安装后重试，或换一个节点"
           node-name (string-join labels "、") (string-join skills "、") pronoun))
+;; The node's state directory: TROUPE_ROOT when set, else the platform
+;; preferences folder, the same place client.json lives.
+(define (node-state-dir)
+  (define env (getenv "TROUPE_ROOT"))
+  (if (and env (non-empty-string? (string-trim env)))
+      (string-trim env)
+      (build-path (find-system-path 'pref-dir) "Troupe")))
+
+;; Resolves the secrets.ini path the unpacked skills reference: the
+;; TROUPE_SECRETS_INI environment var first, then a secrets.ini next to
+;; client.json. #f when neither exists; the placeholder is then left in
+;; place. Secret contents never travel in a job.
+(define (resolve-secrets-ini)
+  (define env (getenv "TROUPE_SECRETS_INI"))
+  (cond [(and env (non-empty-string? (string-trim env))) (string-trim env)]
+        [else
+         (define beside (build-path (node-state-dir) "secrets.ini"))
+         (and (file-exists? beside) (path->string beside))]))
 
 ;; ---------- platform ------------------------------------------------------------------------
 
@@ -298,6 +317,9 @@
   (define held-job (box #f))
   ;; Runtimes reported to the hub and checked against the job's skills.
   (define runtimes (or (current-node-runtimes) (detect-runtimes)))
+  ;; Skill names the node holds a cached copy of, mapped to the hash that
+  ;; cache carries. Reported on poll so the hub omits unchanged skill files.
+  (define known-skills (make-hash))
 
   ;; One event of a running turn. Failures are best effort: a dropped
   ;; connection must not take the loop down with it. If the hub already
@@ -367,9 +389,21 @@
     (define agent-id (hash-ref job 'agentId #f))
     ;; Per-job model and task skills the hub attached to the job. Older
     ;; hubs send neither; the defaults leave the engine to its own
-    ;; model and write no task skills.
+    ;; model and write no task skills. `vault` is the workspace notes
+    ;; directory; `secretsIni` is resolved here on the node, never sent
+    ;; by the hub.
     (define job-model (hash-ref job 'model ""))
     (define job-skills (hash-ref job 'skills '()))
+    (define job-vault (or (hash-ref job 'vault "") ""))
+    (define job-secrets (resolve-secrets-ini))
+    ;; Record what this node now holds a cached copy of, so the next poll
+    ;; lets the hub skip files for an unchanged skill. An entry the hub
+    ;; sent without files was already cached from an earlier turn; its
+    ;; previous hash stands.
+    (for ([s (in-list job-skills)])
+      (define nm (and (hash? s) (hash-ref s 'name #f)))
+      (define h (and (hash? s) (hash-ref s 'hash #f)))
+      (when (and nm h (hash-ref s 'files #f)) (hash-set! known-skills nm h)))
     (set-box! held-job jobId)
     (define cancel-stop (make-async-channel))
     (define poller (thread (lambda () (cancel-poller node-id jobId conversation cancel-stop))))
@@ -400,7 +434,9 @@
             (chat-answer! conversation option-id)
             option-id)
           (define result
-            (parameterize ([current-turn-options (hasheq 'model job-model 'skills job-skills)])
+            (parameterize ([current-turn-options
+                            (hasheq 'model job-model 'skills job-skills
+                                    'vault job-vault 'secretsIni job-secrets)])
               ((current-node-run-turn) engine conversation text on-chunk on-question
                                        on-tool instructions agent-id)))
           (event! node-id jobId conversation 'done
@@ -414,8 +450,14 @@
   ;; loop stops instead of taking the node back and forth.
   (define (poll-loop node-id backoff [re-registered? #f])
     (unless (check-stop!)
-      (define payload (hasheq 'nodeId node-id 'engines (engines-payload)))
+      (define payload (make-hasheq))
+      (hash-set! payload 'nodeId node-id)
+      (hash-set! payload 'engines (engines-payload))
       (when (unbox held-job) (hash-set! payload 'jobId (unbox held-job)))
+      (when (> (hash-count known-skills) 0)
+        (hash-set! payload 'skillHashes
+                   (for/hash ([(nm h) (in-hash known-skills)])
+                     (values (string->symbol nm) h))))
       (define res (post-json server token "/api/node/poll" payload poll-timeout))
       (define kind (classify res))
       (cond
