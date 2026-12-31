@@ -21,12 +21,14 @@
          "accounts.rkt")
 (require (only-in "accounts.rkt" session-account session-record session-workspace
                   session-set-workspace! sessions-of-account session-close-by-id!
-                  account-snapshot restore-snapshot account-expired?
+                  account-snapshot restore-snapshot
                   account-record account-name account-ids accounts-load
                   find-workspace workspace-members workspace-member-role
                   workspace-admin? account-workspaces workspace-create!
                   workspace-update! workspace-add-member! workspace-remove-member!
-                  with-workspace default-workspace-id account-exists?))
+                  with-workspace default-workspace-id account-exists?)
+         (only-in "entitlements.rkt" workspace-plan-value workspace-expired?
+                  seat-available?))
 
 (provide wrap-routes-for-accounts
          account-routes
@@ -38,6 +40,9 @@
          session-cookie
          account->value
          json-response/status
+         read-only-response
+         request-workspace-record
+         seat-limit-response
          current-http-request)
 
 ;; The raw request of the route being served, for the sign-in routes that
@@ -80,12 +85,8 @@
 (define (request-account req)
   (define token (request-session-token req))
   (define from-session (and token (session-account token)))
-  ;; A session of an expired account is not signed in: the protected
-  ;; routes ask for sign-in again. The renewal route resolves the session
-  ;; directly instead of going through this gate.
   (define account
-    (or (and from-session (account-exists? from-session)
-             (not (account-expired? from-session)) from-session)
+    (or (and from-session (account-exists? from-session) from-session)
         (and (or (native-request? req) (null? (accounts-load)))
              default-account)))
   ;; A request that a session carried counts as use of that session, so
@@ -188,7 +189,8 @@
 
 (define (account->value a)
   (hasheq 'id (hash-ref a 'id) 'name (hash-ref a 'name) 'role (hash-ref a 'role "member")
-          'created (hash-ref a 'created 0) 'expires (hash-ref a 'expires #f)))
+          'created (hash-ref a 'created 0)
+          'platformAdmin (and (hash-ref a 'platformAdmin #f) #t)))
 
 ;; ---------- workspace JSON ---------------------------------------------------------
 
@@ -205,7 +207,8 @@
   (define role (workspace-member-role account ws))
   (define base (hasheq 'id (hash-ref ws 'id "")
                        'name (hash-ref ws 'name "")
-                       'role (or role "member")))
+                       'role (or role "member")
+                       'plan (workspace-plan-value ws)))
   (if (workspace-admin? account ws)
       (hash-set base 'members (map member-value (workspace-members ws)))
       (hash-set base 'memberCount (length (workspace-members ws)))))
@@ -223,20 +226,14 @@
   (define id (request-account req))
   (cond
     [(not id)
-     ;; An expired session still identifies its account so the page can
-     ;; say the service expired and offer a renewal code, instead of a
-     ;; generic sign-in prompt.
-     (define token (request-session-token req))
-     (define sid (and token (session-account token)))
-     (define a (and sid (account-record sid)))
-     (if (and a (account-expired? sid))
-         (hasheq 'ok #f 'error "license-expired" 'account (account->value a) 'expired #t)
-         (hasheq 'ok #f 'error "account-required"))]
+     (hasheq 'ok #f 'error "account-required")]
     [else
      (define a (or (account-record id) (hasheq 'id id 'name "Owner" 'role "admin" 'created 0)))
      (define current (request-workspace req))
+     (define ws (find-workspace current))
      (hasheq 'ok #t 'account (account->value a) 'claimed (not (null? (accounts-load)))
              'workspace current
+             'workspacePlan (and ws (workspace-plan-value ws))
              'workspaces (account-workspaces id))]))
 
 ;; ---------- routes ----------------------------------------------------------------
@@ -268,13 +265,9 @@
    (define token (session-open! name password (request-device-name (current-http-request))))
    (if token
        (let ([a (account-record (session-account token))])
-         (cond
-           [(account-expired? (hash-ref a 'id))
-            (error-response 403 "license expired; redeem a code to continue" "license-expired")]
-           [else
-            (json-response/status 200 (hasheq 'ok #t 'account (account->value a))
-                                  (list (session-cookie token)
-                                        (header #"X-Troupe-Session" (string->bytes/utf-8 token))))]))
+         (json-response/status 200 (hasheq 'ok #t 'account (account->value a))
+                               (list (session-cookie token)
+                                     (header #"X-Troupe-Session" (string->bytes/utf-8 token)))))
        (error-response 401 "wrong name or password" "bad-credentials"))]
 
   [(POST "api/account/logout" #:returns GValue)
@@ -302,9 +295,13 @@
   ;; The admin invites: a new member gets a name and a first password.
   [(POST "api/accounts/create" #:returns GValue)
    (accounts-create [name GString] [password GString])
-   (define admin (request-admin (current-http-request)))
+   (define req (current-http-request))
+   (define admin (request-admin req))
+   (define ws (find-workspace default-workspace-id))
    (cond
      [(not admin) (error-response 403 "admin only" "forbidden")]
+     [(read-only-response ws)]
+     [(seat-limit-response ws)]
      [(< (string-length (string-trim password)) 8)
       (error-response 400 "password too short (8 characters at least)" "weak-password")]
      [else (hasheq 'ok #t 'account (account->value (account-create! (string-trim name) password)) 'accounts (accounts-value))])]
@@ -432,6 +429,7 @@
      [(not ws) (error-response 404 "no such workspace" "not-found")]
      [(not (workspace-admin? account ws))
       (error-response 403 "仅工作区所有者或管理员可修改" "forbidden")]
+     [(read-only-response ws)]
      [else
       (define rec (workspace-update! id name))
       (hasheq 'ok #t 'workspace (workspace-value rec account))])]
@@ -478,7 +476,9 @@
      [(not ws) (error-response 404 "no such workspace" "not-found")]
      [(not (workspace-admin? actor ws))
       (error-response 403 "仅工作区所有者或管理员可管理成员" "forbidden")]
+     [(read-only-response ws)]
      [(not target) (error-response 404 "账户不存在" "not-found")]
+     [(and (not (workspace-member-role target ws)) (seat-limit-response ws))]
      [else
       (define rec (workspace-add-member! id target role))
       (hasheq 'ok #t 'members (map member-value (workspace-members rec)))])]
@@ -495,6 +495,7 @@
      [(not ws) (error-response 404 "no such workspace" "not-found")]
      [(not (workspace-admin? actor ws))
       (error-response 403 "仅工作区所有者或管理员可管理成员" "forbidden")]
+     [(read-only-response ws)]
      [(not target) (error-response 404 "账户不存在" "not-found")]
      [else
       (define rec (workspace-remove-member! id target))
@@ -509,6 +510,23 @@
        (let ([a (account-record id)])
          (and a (string=? (hash-ref a 'role "member") "admin") id))))
 
+;; A workspace past its expiry is read-only: sign-in, history and export
+;; still work, every write is refused with workspace-expired. Returns the
+;; 403 response when the workspace is expired, else #f.
+(define (read-only-response ws)
+  (and (workspace-expired? ws)
+       (error-response 403 "已到期，请联系开通方" "workspace-expired")))
+
+;; The record of the workspace the request runs in, or #f.
+(define (request-workspace-record req)
+  (find-workspace (request-workspace req)))
+
+;; Refusal when the workspace's member seats are full. Returns the 403
+;; response, else #f.
+(define (seat-limit-response ws)
+  (and (not (seat-available? ws))
+       (error-response 403 "工作区成员数已达上限" "seat-limit")))
+
 (define (accounts-value)
   (map account->value (accounts-load)))
 
@@ -518,16 +536,13 @@
 ;; sign-in routes.
 (define open-paths
   (list "api/health" "api/app/meta" "api/engines" "api/account/me" "api/account/claim"
-        "api/account/login" "api/account/logout"
-        ;; redeem opens an account without a session; renew stays reachable
-        ;; for a session whose account has expired.
-        "api/license/redeem" "api/license/renew"))
+        "api/account/login" "api/account/logout" "api/account/register"))
 
 ;; Account-level and workspace routes stay reachable even when the session's
 ;; current workspace is gone; the workspace routes enforce their own role
 ;; checks, and the switcher is how a session recovers into another workspace.
 (define exempt-prefixes
-  (list "api/account" "api/accounts" "api/workspaces" "api/license"))
+  (list "api/account" "api/accounts" "api/workspaces" "api/entitlements"))
 
 (define (route-path r)
   (string-join (map (lambda (s) (if (param? s) ":param" s)) (route-segments r)) "/"))
@@ -538,7 +553,7 @@
 
 ;; Rebuilds every route so its handler runs under the request's account
 ;; and workspace. `extra` holds route tables from neighbouring modules
-;; (the license routes), appended the same way account-routes are.
+;; (the node routes), appended the same way account-routes are.
 (define (wrap-routes-for-accounts routes [extra '()])
   (define make-route
     (struct-type-make-constructor (let-values ([(t _) (struct-info (first (append routes account-routes extra)))]) t)))

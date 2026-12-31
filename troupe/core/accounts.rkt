@@ -73,11 +73,10 @@
          account-create!
          account-set-password!
          account-remove!
-         account-expires
-         account-set-expiry!
-         account-expired?
          account-default-node
          account-set-default-node!
+         account-platform-admin?
+         account-set-platform-admin!
          password-hash
          password-matches?
          sessions-close-account!
@@ -233,15 +232,15 @@
     (delete-directory/files (account-dir id)))
   id)
 
-;; The account's validity deadline (epoch seconds), or #f when it does
-;; not expire.
-(define (account-expires id)
+;; Platform admin: an account-level flag, not a workspace role. Only
+;; platform admins mint codes and adjust workspace plans.
+(define (account-platform-admin? id)
   (define a (account-record id))
-  (and a (hash-ref a 'expires #f)))
+  (and a (hash-ref a 'platformAdmin #f)))
 
-(define (account-set-expiry! id expires)
+(define (account-set-platform-admin! id flag)
   (account-update! id (lambda (a)
-                        (if expires (hash-set a 'expires expires) (hash-remove a 'expires)))))
+                        (if flag (hash-set a 'platformAdmin #t) (hash-remove a 'platformAdmin)))))
 
 ;; The account's default node for new agents: "auto" (pick an online
 ;; node at claim time) or a node id. Stored on the account record.
@@ -251,13 +250,6 @@
 
 (define (account-set-default-node! account value)
   (account-update! account (lambda (a) (hash-set a 'defaultNode value))))
-
-;; Whether the account's validity has passed. An account without an
-;; expiry never expires; `now` is an optional argument so tests do not
-;; sleep.
-(define (account-expired? id [now (current-seconds)])
-  (define e (account-expires id))
-  (and e (> now e)))
 
 ;; ---------- passwords -----------------------------------------------------------------------
 

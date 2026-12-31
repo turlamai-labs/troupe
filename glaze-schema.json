@@ -354,26 +354,6 @@
     {
       "method": "POST",
       "path": "/api/nodes/close"
-    },
-    {
-      "method": "POST",
-      "path": "/api/license/codes/create"
-    },
-    {
-      "method": "POST",
-      "path": "/api/license/codes"
-    },
-    {
-      "method": "POST",
-      "path": "/api/license/codes/revoke"
-    },
-    {
-      "method": "POST",
-      "path": "/api/license/redeem"
-    },
-    {
-      "method": "POST",
-      "path": "/api/license/renew"
     }
   ],
   "schema": {
@@ -1460,111 +1440,6 @@
         "errors": [],
         "name": "larkUnbind",
         "parameters": [],
-        "result": {
-          "kind": "scalar",
-          "name": "Value"
-        }
-      },
-      {
-        "errors": [],
-        "name": "licenseCodes",
-        "parameters": [],
-        "result": {
-          "kind": "scalar",
-          "name": "Value"
-        }
-      },
-      {
-        "errors": [],
-        "name": "licenseCodesCreate",
-        "parameters": [
-          {
-            "name": "days",
-            "type": {
-              "kind": "scalar",
-              "name": "Int64"
-            }
-          },
-          {
-            "name": "note",
-            "type": {
-              "kind": "scalar",
-              "name": "String"
-            }
-          },
-          {
-            "name": "count",
-            "type": {
-              "kind": "scalar",
-              "name": "Int64"
-            }
-          }
-        ],
-        "result": {
-          "kind": "scalar",
-          "name": "Value"
-        }
-      },
-      {
-        "errors": [],
-        "name": "licenseCodesRevoke",
-        "parameters": [
-          {
-            "name": "code",
-            "type": {
-              "kind": "scalar",
-              "name": "String"
-            }
-          }
-        ],
-        "result": {
-          "kind": "scalar",
-          "name": "Value"
-        }
-      },
-      {
-        "errors": [],
-        "name": "licenseRedeem",
-        "parameters": [
-          {
-            "name": "code",
-            "type": {
-              "kind": "scalar",
-              "name": "String"
-            }
-          },
-          {
-            "name": "name",
-            "type": {
-              "kind": "scalar",
-              "name": "String"
-            }
-          },
-          {
-            "name": "password",
-            "type": {
-              "kind": "scalar",
-              "name": "String"
-            }
-          }
-        ],
-        "result": {
-          "kind": "scalar",
-          "name": "Value"
-        }
-      },
-      {
-        "errors": [],
-        "name": "licenseRenew",
-        "parameters": [
-          {
-            "name": "code",
-            "type": {
-              "kind": "scalar",
-              "name": "String"
-            }
-          }
-        ],
         "result": {
           "kind": "scalar",
           "name": "Value"
