@@ -258,6 +258,9 @@
 (check-equal? (hash-ref job 'conversation) conv)
 (check-equal? (hash-ref job 'engine) "claude-code")
 (check-true (non-empty-string? (hash-ref job 'text "")))
+;; The engine's default model leaves the model selection empty on the node.
+(check-equal? (hash-ref job 'model) "")
+(check-equal? (hash-ref job 'skills) '())
 
 ;; While the job runs it shows up in the node's running list with its
 ;; conversation (title resolved from the history).
@@ -396,6 +399,34 @@
       (hash 'nodeId node-id 'jobId (hash-ref job3 'jobId) 'type "done" 'stopReason "end_turn")
       node-headers))
 (void (thread-wait chat-t3))
+
+;; ---------- job carries the agent's model and enabled skill content -----------
+
+(define skill-md "---\ndescription: Short reports\n---\nWrite short notes.\n")
+(define skill-created
+  (post "/api/skills" (hash 'name "writing" 'markdown skill-md) (session-headers session)))
+(check-true (hash-ref skill-created 'ok #f) (format "~s" skill-created))
+
+(define model-update
+  (post "/api/agents/update"
+        (hash 'fields (hash 'id agent-id 'model "sonnet" 'skills (list "writing")))
+        (session-headers session)))
+(check-true (hash-ref model-update 'ok #f) (format "~s" model-update))
+
+(define conv4 "node-c4")
+(define-values (chat-t4 frames4) (chat-thread agent-id conv4 "带上技能"))
+(define poll4 (post "/api/node/poll" (hash 'nodeId node-id 'engines engines) node-headers))
+(define job4 (hash-ref poll4 'job))
+(check-not-false job4)
+(check-equal? (hash-ref job4 'model) "sonnet")
+(define job-skills (hash-ref job4 'skills))
+(check-equal? (length job-skills) 1)
+(check-equal? (hash-ref (first job-skills) 'name) "writing")
+(check-equal? (hash-ref (first job-skills) 'content) skill-md)
+(void (post "/api/node/event"
+      (hash 'nodeId node-id 'jobId (hash-ref job4 'jobId) 'type "done" 'stopReason "end_turn")
+      node-headers))
+(void (thread-wait chat-t4))
 
 ;; ---------- cancel: the remote turn ends immediately ----------------------------
 

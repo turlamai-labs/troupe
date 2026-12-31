@@ -36,6 +36,22 @@
       "path": "/api/engines"
     },
     {
+      "method": "GET",
+      "path": "/api/skills"
+    },
+    {
+      "method": "POST",
+      "path": "/api/skills"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/skills/:name"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/engines/:id/models"
+    },
+    {
       "method": "POST",
       "path": "/api/connectors"
     },
@@ -1306,6 +1322,23 @@
       },
       {
         "errors": [],
+        "name": "enginesIdModels",
+        "parameters": [
+          {
+            "name": "models",
+            "type": {
+              "kind": "scalar",
+              "name": "Value"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
         "name": "health",
         "parameters": [],
         "result": {
@@ -1790,6 +1823,48 @@
             }
           }
         ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "skills-get",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "skills-post",
+        "parameters": [
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "markdown",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "skillsName",
+        "parameters": [],
         "result": {
           "kind": "scalar",
           "name": "Value"

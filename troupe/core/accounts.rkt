@@ -42,7 +42,9 @@
          (only-in "history.rkt" current-history-dir)
          (only-in "memory.rkt" current-agents-dir)
          (only-in "schedules.rkt" current-schedules-file)
-         (only-in "settings.rkt" current-settings-file))
+         (only-in "settings.rkt" current-settings-file)
+         (only-in "skills.rkt" current-skills-dir)
+         (only-in "../engines/models.rkt" current-models-file))
 
 ;; The digest factory is pinned to libcrypto (as the updater does): the
 ;; default factory loads gmp, which is not on every host.
@@ -659,6 +661,8 @@
         (cons delivery-file (build-path dir "delivery.json"))
         (cons current-history-dir (build-path dir "work"))
         (cons current-agents-dir (build-path dir "agents"))
+        (cons current-skills-dir (build-path dir "skills"))
+        (cons current-models-file (build-path dir "models.json"))
         (cons current-schedules-file (build-path dir "schedules.json"))
         (cons current-settings-file (build-path dir "settings.json"))))
 

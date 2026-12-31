@@ -25,6 +25,7 @@
          (only-in "history.rkt" history-append! history-load history-entries history-summary)
          "agents.rkt"
          (only-in "memory.rkt" agent-dirs-delete!)
+         (only-in "skills.rkt" list-workspace-skills)
          "delivery.rkt"
          "apps.rkt"
          (only-in "app-backends.rkt" backend-state-value backend-stop! backend-has?)
@@ -55,6 +56,7 @@
                                               (schema-field "state" (reference-type "AgentState"))
                                               (schema-field "description" String)
                                               (schema-field "instructions" String)
+                                              (schema-field "skills" (list-type String))
                                               (schema-field "archived" Bool)))
                          (schema-record "Status"
                                         (list (schema-field "version" String)
@@ -127,7 +129,8 @@
  (lambda (agent conversation text)
    (define m (find-any-agent agent))
    (unless m (error 'app-build "no agent named ~a" agent))
-   (chat-turn! (agent-engine m) conversation text void #f #f (agent-instructions m) (agent-id m))))
+   (chat-turn! (agent-engine m) conversation text void #f #f (agent-instructions m)
+               (agent-id m) (agent-model m) (agent-skills m))))
 
 ;; Every application the owner sees, each brought up to date with its
 ;; files first; the one changed last comes first.
@@ -227,7 +230,8 @@
               (with-handlers ([exn:fail? (lambda (err)
                                            (history-append! conversation
                                                              (hash 'type "error" 'text (exn-message err))))])
-                (chat-turn! (agent-engine m) conversation text void #f #f (agent-instructions m) (agent-id m))))))
+                (chat-turn! (agent-engine m) conversation text void #f #f (agent-instructions m)
+               (agent-id m) (agent-model m) (agent-skills m))))))
   (hash-set! started-turns conversation th)
   (hash "conversation" conversation "state" (conversation-state conversation)))
 
@@ -257,6 +261,7 @@
         "state" (symbol->string (agent-state m))
         "description" (agent-description m)
         "instructions" (agent-instructions m)
+        "skills" (agent-skills m)
         "archived" (agent-archived m)))
 
 ;; The agents every read surface shows: those not archived.
@@ -270,9 +275,23 @@
 
 (define not-found "not-found")
 (define invalid-argument "invalid-argument")
+;; A skill the agent names is not in the workspace library.
+(define no-such-skill "no-such-skill")
 ;; The app exists but cannot do what was asked right now: its backend
 ;; failed to start or did not answer.
 (define unavailable "unavailable")
+
+;; A list of strings from an operation input, or the empty list when the
+;; field is absent or not a list.
+(define (input-name-list input key)
+  (define v (hash-ref input key #f))
+  (if (list? v) (filter string? v) '()))
+
+;; The first requested skill name absent from the workspace library, or
+;; #f when every name is known.
+(define (unknown-skill-name names)
+  (define known (for/list ([s (in-list (list-workspace-skills))]) (hash-ref s 'name)))
+  (for/or ([n (in-list names)]) (and (not (member n known)) n)))
 
 (define (delivery-action proc)
   (with-handlers ([exn:fail? (lambda (e)
@@ -327,27 +346,36 @@
                           (schema-parameter "engine" String)
                           (schema-parameter "model" (optional-type String))
                           (schema-parameter "description" (optional-type String))
-                          (schema-parameter "instructions" (optional-type String)))
+                          (schema-parameter "instructions" (optional-type String))
+                          (schema-parameter "skills" (optional-type (list-type String))))
                     (reference-type "Agent")
-                    (list invalid-argument)
+                    (list invalid-argument no-such-skill)
                     #:description "Add an agent to the troupe and store it. The id is made from the name."
                     #:permission 'write
                     #:handler
                     (lambda (input)
                       (define name (string-trim (hash-ref input "name")))
-                      (if (string=? name "")
-                          (make-app-error invalid-argument "an agent needs a name" (hash "name" ""))
-                          (let ([taken (map agent-id (agents-now))])
-                            (agent-record
-                             (agents-create!
-                              (agent (fresh-agent-id name taken)
-                                      name
-                                      (hash-ref input "engine")
-                                      (or (hash-ref input "model" #f) "default")
-                                      'idle
-                                      (or (hash-ref input "description" #f) "")
-                                      (or (hash-ref input "instructions" #f) "")
-                                      #f)))))))
+                      (define skills (input-name-list input "skills"))
+                      (define unknown (unknown-skill-name skills))
+                      (cond
+                        [(string=? name "")
+                         (make-app-error invalid-argument "an agent needs a name" (hash "name" ""))]
+                        [unknown
+                         (make-app-error no-such-skill (format "no such skill ~a" unknown)
+                                         (hash "skill" unknown))]
+                        [else
+                         (let ([taken (map agent-id (agents-now))])
+                           (agent-record
+                            (agents-create!
+                             (agent (fresh-agent-id name taken)
+                                     name
+                                     (hash-ref input "engine")
+                                     (or (hash-ref input "model" #f) "default")
+                                     'idle
+                                     (or (hash-ref input "description" #f) "")
+                                     (or (hash-ref input "instructions" #f) "")
+                                     #f
+                                     skills))))])))
     (make-operation "agents.update"
                     (list (schema-parameter "id" String)
                           (schema-parameter "name" (optional-type String))
@@ -355,20 +383,29 @@
                           (schema-parameter "model" (optional-type String))
                           (schema-parameter "description" (optional-type String))
                           (schema-parameter "instructions" (optional-type String))
-                          (schema-parameter "archived" (optional-type Bool)))
+                          (schema-parameter "archived" (optional-type Bool))
+                          (schema-parameter "skills" (optional-type (list-type String))))
                     (reference-type "Agent")
-                    (list not-found invalid-argument)
+                    (list not-found invalid-argument no-such-skill)
                     #:description "Change the stored settings of an agent; a field left out keeps its value."
                     #:permission 'write
                     #:handler
                     (lambda (input)
                       (define m (find-any-agent (hash-ref input "id")))
                       (define given-name (hash-ref input "name" #f))
+                      (define given-skills (hash-ref input "skills" #f))
+                      (define skills (if (list? given-skills)
+                                          (filter string? given-skills)
+                                          (agent-skills m)))
+                      (define unknown (and (list? given-skills) (unknown-skill-name skills)))
                       (cond [(not m)
                              (make-app-error not-found (format "no agent named ~a" (hash-ref input "id"))
                                              (hash "id" (hash-ref input "id")))]
                             [(and given-name (string=? (string-trim given-name) ""))
                              (make-app-error invalid-argument "an agent needs a name" (hash "id" (hash-ref input "id")))]
+                            [unknown
+                             (make-app-error no-such-skill (format "no such skill ~a" unknown)
+                                             (hash "skill" unknown))]
                             [else
                              (agent-record
                               (agents-store!
@@ -378,7 +415,8 @@
                                               #:model (hash-ref input "model" (agent-model m))
                                               #:description (hash-ref input "description" (agent-description m))
                                               #:instructions (hash-ref input "instructions" (agent-instructions m))
-                                              #:archived (hash-ref input "archived" (agent-archived m)))))])))
+                                              #:archived (hash-ref input "archived" (agent-archived m))
+                                              #:skills skills)))])))
     (make-operation "agents.archive"
                     (list (schema-parameter "id" String))
                     (reference-type "Agent")
@@ -439,7 +477,8 @@
                           (let* ([reply ""]
                                  [result (chat-turn! (agent-engine m) (hash-ref input "conversation") (hash-ref input "text")
                                                      (lambda (piece) (set! reply (string-append reply piece)))
-                                                     #f #f (agent-instructions m) (agent-id m))])
+                                                     #f #f (agent-instructions m) (agent-id m)
+                                                     (agent-model m) (agent-skills m))])
                             (hash "conversation" (hash-ref input "conversation")
                                   "text" reply
                                   "stopReason" (hash-ref result 'stopReason ""))))))

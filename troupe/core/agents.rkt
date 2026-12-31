@@ -20,7 +20,17 @@
 ;; An agent carries no capability list: permissions for files and
 ;; commands follow the engine's own settings (turlamai-labs/troupe#3).
 
-(provide (struct-out agent)
+(provide agent
+         agent?
+         agent-id
+         agent-name
+         agent-engine
+         agent-model
+         agent-state
+         agent-description
+         agent-instructions
+         agent-archived
+         agent-skills
          agent-state?
          agent-states
          default-agents
@@ -38,14 +48,16 @@
 
 (require json
          racket/file
+         racket/list
          racket/path
          racket/string
          "memory.rkt")
 
-(struct agent (id name engine model state description instructions [archived #:mutable])
+(struct agent-t (id name engine model state description instructions [archived #:mutable] skills)
   #:transparent
+  #:constructor-name make-agent
   #:guard
-  (lambda (id name engine model state description instructions archived who)
+  (lambda (id name engine model state description instructions archived skills who)
     (for ([value (in-list (list id name engine model description instructions))]
           [label (in-list '("id" "name" "engine" "model" "description" "instructions"))])
       (unless (string? value)
@@ -58,7 +70,33 @@
       (raise-argument-error who "(or/c 'idle 'working 'needs 'offline)" state))
     (unless (boolean? archived)
       (raise-argument-error who "boolean?" archived))
-    (values id name engine model state description instructions archived)))
+    (unless (list? skills)
+      (raise-argument-error who "list of skill names" skills))
+    (for ([skill (in-list skills)])
+      (unless (and (string? skill) (positive? (string-length skill)))
+        (raise-argument-error who "non-empty skill name" skill)))
+    (unless (= (length (remove-duplicates skills)) (length skills))
+      (raise-argument-error who "skill names without duplicates" skills))
+    (values id name engine model state description instructions archived skills)))
+
+;; Public constructor: skills defaults to the empty list so records and
+;; callers written before skills existed still construct an agent.
+(define (agent id name engine model state description instructions archived [skills '()])
+  (make-agent id name engine model state description instructions archived skills))
+
+;; Public accessor names kept stable; the internal struct id is separate
+;; so the optional-arg wrapper does not collide with the struct binding.
+(define (agent? m) (agent-t? m))
+(define (agent-id m) (agent-t-id m))
+(define (agent-name m) (agent-t-name m))
+(define (agent-engine m) (agent-t-engine m))
+(define (agent-model m) (agent-t-model m))
+(define (agent-state m) (agent-t-state m))
+(define (agent-description m) (agent-t-description m))
+(define (agent-instructions m) (agent-t-instructions m))
+(define (agent-archived m) (agent-t-archived m))
+(define (agent-skills m) (agent-t-skills m))
+(define (set-agent-archived! m v) (set-agent-t-archived! m v))
 
 (define agent-states '(idle working needs offline))
 (define (agent-state? value) (and (memq value agent-states) #t))
@@ -89,6 +127,7 @@
         "description" (agent-description m)
         "instructions" (agent-instructions m)
         "memory" (path->string (agent-memory-dir (agent-id m)))
+        "skills" (agent-skills m)
         "archived" (agent-archived m)))
 
 ;; What is kept on disk: the parts the owner can change. State is live,
@@ -100,6 +139,7 @@
         'model (agent-model m)
         'description (agent-description m)
         'instructions (agent-instructions m)
+        'skills (agent-skills m)
         'archived (agent-archived m)))
 
 ;; A stored record back into an agent; anything missing falls back to
@@ -114,14 +154,19 @@
         default))
   (define (get-string key) (let ([v (get key)]) (and (string? v) v)))
   (define archived (let ([v (get "archived" #f)]) (and (boolean? v) v)))
+  (define stored-model (or (get-string "model") (and fallback (agent-model fallback)) ""))
+  (define model (if (string=? stored-model "") "default" stored-model))
+  (define raw-skills (get "skills"))
+  (define skills (if (list? raw-skills) (filter string? raw-skills) '()))
   (agent (or (get-string "id") (and fallback (agent-id fallback)) "agent")
           (or (get-string "name") (and fallback (agent-name fallback)) "Agent")
           (or (get-string "engine") (and fallback (agent-engine fallback)) default-engine)
-          (or (get-string "model") (and fallback (agent-model fallback)) "")
+          model
           'idle
           (or (get-string "description") (get-string "role") (and fallback (agent-description fallback)) "")
           (or (get-string "instructions") (and fallback (agent-instructions fallback)) "")
-          archived))
+          archived
+          skills))
 
 ;; An agent with some of the owner's settings changed. Each keyword
 ;; defaults to the agent's own value.
@@ -131,9 +176,10 @@
                        #:model [model (agent-model m)]
                        #:description [description (agent-description m)]
                        #:instructions [instructions (agent-instructions m)]
-                       #:archived [archived (agent-archived m)])
+                       #:archived [archived (agent-archived m)]
+                       #:skills [skills (agent-skills m)])
   (agent (agent-id m) name engine model (agent-state m)
-         description instructions archived))
+         description instructions archived skills))
 
 ;; The id for a new agent: the name as lower-case letters and digits
 ;; joined by dashes; a name with none of those gets "agent". Existing
