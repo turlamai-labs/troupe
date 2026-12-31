@@ -40,7 +40,7 @@
 - 第一个账号：没人认领时，设置页显示「设为管理员」；认领的账号 id 固定为 `default`，这样桌面壳里已有的数据就归主人。之后管理员在设置页邀请成员（名字 + 初始密码），成员登录后自己改密码。密码用 scrypt（libcrypto，N=16384）存哈希。
 - 工作区计划与开通码：每个工作区带一份计划 `{name, seats, nodes, expiresAt, code}`——seats 是成员上限、nodes 是节点上限，0 为不限；expiresAt 是 epoch 秒，`false` 为永不到期。旧工作区首次加载补「内部」计划（不限、永不到期）。席位满了邀请答 403 `seat-limit`，节点满了新设备注册答 403 `node-limit`；计划到期后工作区只读：登录、历史、导出仍可用，发消息、改智能体/设置、技能、节点操作答 403 `workspace-expired`，延长计划立即恢复。开通码注册表 `codes.json` 在安装根目录：码带计划（席位、节点、有效期），用掉绑定账号与工作区，可作废。
 - 登录：`POST api/account/login` 校验后发 `Set-Cookie: troupe_session=…; HttpOnly; SameSite=Strict`，浏览器之后靠 cookie；CLI 或别的客户端可以用 `X-Troupe-Session` 头。改密码、登出、被移除都会让该账号的会话全部失效。
-- 请求怎么认账号（`troupe/core/account-http.rkt`）：所有 API 路由外面包一层，按顺序判定——带会话头或 cookie 就是对应账号；没带但带的是桌面壳窗口自己的 API 令牌（`main.rkt` 每次启动生成，只交给它的 WebView），或者注册表还是空的，就是 `default`；其余答 401 `account-required`，页面收到后弹出登录层。健康检查、应用页面、引擎列表、登录/登出/认领这几条路由不需要登录。
+- 请求怎么认账号（`troupe/core/account-http.rkt`）：所有 API 路由外面包一层，按顺序判定——带会话头或 cookie 就是对应账号；没带但带的是桌面壳窗口自己的 API 令牌（`main.rkt` 每次启动生成，只交给它的 WebView），或者注册表还是空的，就是 `default`；其余答 401 `account-required`，页面收到后弹出登录层。健康检查、应用页面、引擎列表、登录/登出/认领/注册这几条路由不需要登录。
 - 命令行与 MCP：`troupe-cli`、`troupe mcp` 和飞书渠道在 `TROUPE_ACCOUNT` 环境变量指定的账号里跑（默认 `default`）；引擎给 Troupe 的 MCP 服务器传当前账号，所以对话里的 `apps.*` 操作落在对话所属的账号。日程运行器按账号各起一个。
 - 还没做：局域网入口上第一个访问的人可以先认领（托管版要改成凭安装令牌认领）；交付 worker 还是机器级单实例，读主人的设置；某些宿主（如 Doubao）启动 MCP 时清空环境变量，`TROUPE_ACCOUNT` 会丢而退回主人账号。
 

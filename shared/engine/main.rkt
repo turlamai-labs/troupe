@@ -51,6 +51,7 @@
                                                read-only-response request-workspace-record)
          (only-in "../../troupe/core/node-server.rkt" node-routes node-engine-values install-node-hooks!)
          (only-in "../../troupe/core/entitlements.rkt" ensure-plans!)
+         (only-in "../../troupe/core/platform.rkt" migrate-platform!)
          (only-in "../../troupe/core/client-config.rkt" client-config client-connected? client-node-status current-node
                                                   client-connect! client-disconnect! current-client-navigate)
          "../../troupe/core/delivery.rkt"
@@ -201,6 +202,7 @@
 ;; The installation's files live per account (accounts/<id>/); a layout from before accounts is moved into the default account first, before anything reads a file. Workspaces without a plan pick up the internal default at the same time.
 (void (migrate-legacy-layout!))
 (void (ensure-plans!))
+(void (migrate-platform!))
 
 ;; One runner and one list per account and workspace, started the first
 ;; time the account's schedules are read or saved; the runner's thread

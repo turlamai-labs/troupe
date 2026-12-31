@@ -249,6 +249,14 @@
     },
     {
       "method": "POST",
+      "path": "/api/account/register"
+    },
+    {
+      "method": "POST",
+      "path": "/api/platform/registration-mode"
+    },
+    {
+      "method": "POST",
       "path": "/api/account/login"
     },
     {
@@ -441,6 +449,37 @@
           },
           {
             "name": "newPassword",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "accountRegister",
+        "parameters": [
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "password",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "code",
             "type": {
               "kind": "scalar",
               "name": "String"
@@ -1523,6 +1562,16 @@
               "kind": "scalar",
               "name": "Value"
             }
+          },
+          {
+            "name": "jobId",
+            "type": {
+              "element": {
+                "kind": "scalar",
+                "name": "String"
+              },
+              "kind": "optional"
+            }
           }
         ],
         "result": {
@@ -1660,6 +1709,23 @@
             "type": {
               "kind": "scalar",
               "name": "Bool"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "platformRegistrationMode",
+        "parameters": [
+          {
+            "name": "mode",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
             }
           }
         ],
@@ -1882,6 +1948,23 @@
         "parameters": [
           {
             "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "workspacesInstructions",
+        "parameters": [
+          {
+            "name": "text",
             "type": {
               "kind": "scalar",
               "name": "String"
