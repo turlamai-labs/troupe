@@ -195,6 +195,27 @@
   (check-equal? (hash-ref unpacked 'files) 2)
   (define demo-detail (read-workspace-skill-record "tlai-demo"))
   (check-equal? (map (lambda (f) (hash-ref f 'path)) (hash-ref demo-detail 'files))
-                '("SKILL.md" "scripts/demo.rkt")))
+                '("SKILL.md" "scripts/demo.rkt"))
+
+  ;; Runtime: the declared front matter wins; absent, the scripts/ file
+  ;; suffixes infer racket/python/node in the fixed order.
+  (check-equal? (read-workspace-skill-runtime "helper-two") '("racket"))
+
+  (create-workspace-skill! "pyonly" "---\nruntime: python\n---\n# Py\n")
+  (check-equal? (read-workspace-skill-runtime "pyonly") '("python"))
+
+  (create-workspace-skill-entries! "mixed"
+    (list (entry "SKILL.md" (string->bytes/utf-8 "---\nruntime: [racket, node]\n---\n# Mixed\n"))
+          (entry "scripts/a.py" #"print(1)\n")))
+  (check-equal? (read-workspace-skill-runtime "mixed") '("racket" "node"))
+
+  (create-workspace-skill-entries! "poly"
+    (list (entry "SKILL.md" helper-md)
+          (entry "scripts/x.rkt" #"#lang racket/base\n")
+          (entry "scripts/y.py" #"print(1)\n")
+          (entry "scripts/z.mjs" #"export {}\n")))
+  (check-equal? (read-workspace-skill-runtime "poly") '("racket" "python" "node"))
+
+  (check-equal? (read-workspace-skill-runtime "ghost") '()))
 
 (delete-directory/files root2)

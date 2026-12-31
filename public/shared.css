@@ -513,6 +513,7 @@ label { font-size: 13px; }
 .tag.engine.off { color: var(--muted); border-style: dashed; background: transparent; }
 .tag.engine.on { color: var(--success); border-color: var(--success); }
 .node-engines { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.node-runtimes { display: flex; flex-wrap: wrap; gap: var(--space-1); }
 
 /* ---- conversation ------------------------------------------------------ */
 

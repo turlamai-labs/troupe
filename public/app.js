@@ -2381,6 +2381,19 @@ function renderSettings() {
         });
         card.appendChild(eng);
       }
+      // Runtimes the node reports: Racket/Python/Node with their versions;
+      // a missing one is dimmed with 缺. An older node sends no runtimes.
+      if (node.runtimes && typeof node.runtimes === 'object') {
+        var rt = h('div', 'node-runtimes');
+        [{ k: 'racket', label: 'Racket' }, { k: 'python', label: 'Python' }, { k: 'node', label: 'Node' }].forEach(function (r) {
+          var v = node.runtimes[r.k];
+          var t = tag(v ? r.label + ' ' + v : r.label + ' 缺');
+          t.classList.add('engine'); t.classList.add(v ? 'on' : 'off');
+          t.title = v ? L('这台节点已安装', 'Installed on this node') : L('这台节点没有装', 'Not installed on this node');
+          rt.appendChild(t);
+        });
+        card.appendChild(rt);
+      }
       // A node owned by another workspace member shows who owns it; own
       // nodes can be shared with the rest of the workspace.
       if (node.owner && !node.mine) {

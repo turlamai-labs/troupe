@@ -21,6 +21,7 @@
          read-workspace-skill
          read-workspace-skill-record
          read-workspace-skill-files
+         read-workspace-skill-runtime
          create-workspace-skill!
          create-workspace-skill-entries!
          rename-workspace-skill!
@@ -34,6 +35,7 @@
          racket/list
          racket/match
          racket/path
+         racket/set
          racket/string
          net/base64)
 
@@ -95,6 +97,45 @@
 
 (define (front-matter-description text) (front-matter-field text "description"))
 (define (front-matter-name text) (front-matter-field text "name"))
+
+;; The `runtime:` front matter value: one runtime (`racket`) or a list
+;; (`[racket, python]`). Returns a list of trimmed strings, #f when the
+;; field is absent.
+(define (front-matter-runtime text)
+  (define raw (front-matter-field text "runtime"))
+  (and raw
+       (let ([cleaned (string-trim (string-trim raw) #px"[\\[\\]]")])
+         (filter non-empty-string?
+                 (for/list ([piece (in-list (string-split cleaned ","))])
+                   (string-trim (string-trim piece) #px"[\"']"))))))
+
+;; The runtime a script file calls for, inferred from its path under
+;; scripts/: .rkt -> racket, .py -> python, .js/.mjs -> node.
+(define (file-runtime path)
+  (cond [(string-suffix? path ".rkt") 'racket]
+        [(string-suffix? path ".py") 'python]
+        [(or (string-suffix? path ".js") (string-suffix? path ".mjs")) 'node]
+        [else #f]))
+
+(define (infer-runtime files)
+  (define found
+    (for/set ([f (in-list files)]
+              #:when (string-prefix? (hash-ref f 'path "") "scripts/"))
+      (file-runtime (hash-ref f 'path ""))))
+  (map symbol->string (filter (lambda (r) (set-member? found r))
+                              '(racket python node))))
+
+;; The runtimes this skill needs: the declared front matter list when
+;; present, otherwise inferred from the scripts/ files in the skill
+;; directory. An unknown skill or unreadable library yields no runtimes.
+(define (read-workspace-skill-runtime name)
+  (with-handlers ([exn:fail? (lambda (_) '())])
+    (define md (read-workspace-skill name))
+    (define declared (and md (front-matter-runtime md)))
+    (cond
+      [(not md) '()]
+      [(pair? declared) declared]
+      [else (infer-runtime (read-workspace-skill-files name))])))
 
 ;; ---------- entry paths ------------------------------------------------------------
 
