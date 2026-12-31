@@ -336,16 +336,28 @@ function renderRecent() {
   var open = current.view === 'chat' && chatAgent();
   agents.forEach(function (a) {
     var waiting = convs.filter(function (c) { return c.agent === a.id && c.state === 'needs'; }).length;
-    var row = h('button', 'side-agent');
+    // The row is a non-interactive container with a real button for its
+    // trailing "more": nesting an actionable inside a <button> is invalid
+    // interactive content, and the more control must be focusable on its own.
+    var row = h('div', 'side-agent');
+    row.setAttribute('role', 'button');
+    row.setAttribute('tabindex', '0');
     row.setAttribute('aria-current', (open && open.id === a.id) || (current.view === 'agents' && selectedAgent === a.id) ? 'true' : 'false');
     row.appendChild(h('span', 'avatar' + (a.builtIn ? ' accent' : ''), a.initial));
     row.appendChild(h('span', 'name', S(a.name)));
     // The number on an agent counts its conversations that wait for the owner.
     if (waiting) row.appendChild(h('span', 'badge', String(waiting)));
-    var more = h('span', 'more'); more.title = L('设置这个智能体', 'Settings for this agent'); more.appendChild(icon('more'));
-    more.addEventListener('click', function (e) { e.stopPropagation(); selectedAgent = a.id; show('agents'); });
+    var more = h('button', 'more'); more.type = 'button';
+    more.title = L('设置这个智能体', 'Settings for this agent');
+    more.setAttribute('aria-label', L('设置这个智能体', 'Settings for this agent'));
+    more.appendChild(icon('more'));
+    more.addEventListener('click', function (e) { e.stopPropagation(); openAgentMenu(a); });
     row.appendChild(more);
     row.addEventListener('click', function () { openAgent(a.id); });
+    row.addEventListener('keydown', function (e) {
+      if (e.target !== row) return;
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openAgent(a.id); }
+    });
     box.appendChild(row);
   });
   var list = $('sideConvs'); list.textContent = '';
@@ -354,7 +366,7 @@ function renderRecent() {
   // agents' archived ones.
   convs.filter(function (c) { return !c.archived; }).forEach(function (c) {
     var a = agentById(c.agent), draft = /^new-/.test(c.id);
-    var b = h('button', 'conv'); b.setAttribute('role', 'listitem');
+    var b = h('div', 'conv'); b.setAttribute('role', 'listitem');
     b.setAttribute('aria-current', c.id === openId ? 'true' : 'false');
     b.appendChild(h('span', 'avatar' + (a && a.builtIn ? ' accent' : ''), a ? a.initial : '?'));
     var title = S(c.title);
@@ -366,10 +378,17 @@ function renderRecent() {
     b.appendChild(h('span', 'time', c.at ? dayLabel(new Date(c.at * 1000)) : ''));
     // Persistent trailing "more": opens the actions bottom sheet. The row
     // itself opens the conversation; the menu never depends on hover/right-click.
-    var more = h('span', 'more'); more.title = L('重命名、归档或删除', 'Rename, archive or delete'); more.appendChild(icon('more'));
+    var more = h('button', 'more'); more.type = 'button';
+    more.title = L('重命名、归档或删除', 'Rename, archive or delete');
+    more.setAttribute('aria-label', L('重命名、归档或删除', 'Rename, archive or delete'));
+    more.appendChild(icon('more'));
     more.addEventListener('click', function (e) { e.stopPropagation(); openChatMenu(c, more); });
     b.appendChild(more);
     b.addEventListener('click', function () { show('chat', { chat: c.id }); });
+    b.addEventListener('keydown', function (e) {
+      if (e.target !== b) return;
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); show('chat', { chat: c.id }); }
+    });
     list.appendChild(b);
   });
   renderArchivedConvs();
@@ -410,6 +429,37 @@ function dayLabel(d) {
 function openAgent(id) {
   var c = convs.filter(function (x) { return x.agent === id; })[0];
   if (c) show('chat', { chat: c.id }); else newChat(id);
+}
+// Agent actions menu: edit the agent, archive it, or delete it. Renders as a
+// bottom sheet on phones and a panel on desktop, mirroring the conversation
+// menu. Archive/delete exist only inside the shell, with the same guards the
+// edit form footer uses.
+function openAgentMenu(a) {
+  selectedAgent = a.id;
+  var menu = [
+    { label: L('编辑智能体', 'Edit agent'), fn: function () { openAgentSettings(a); } }
+  ];
+  if (live) {
+    menu.push({ label: L('归档智能体', 'Archive'), fn: function () {
+      if ((liveAgents || []).length < 2) { setStatus(L('至少保留一个智能体', 'Keep at least one agent')); return; }
+      agentAction('/api/agents/archive', { id: a.id }, L('已归档 ' + S(a.name) + '，对话记录保留', 'Archived ' + S(a.name) + '; its conversations stay'), false);
+    } });
+    var deletable = a.id !== 'assistant' && !convs.some(function (c) { return c.agent === a.id; });
+    if (deletable) menu.push({ label: L('删除智能体…', 'Delete agent…'), danger: true, fn: function () {
+      if ((liveAgents || []).length < 2) { setStatus(L('至少保留一个智能体', 'Keep at least one agent')); return; }
+      agentAction('/api/agents/delete', { id: a.id }, L('已删除 ' + S(a.name), 'Deleted ' + S(a.name)), false);
+    } });
+  }
+  openSheet({ title: S(a.name), menu: menu });
+}
+// Open an agent's settings: push the sidebar away on narrow screens, show the
+// agents detail, then open the edit form. Without this the detail pane stays
+// hidden behind the sidebar on phones and the tap appears to do nothing.
+function openAgentSettings(a) {
+  selectedAgent = a.id;
+  current.open = true;
+  show('agents');
+  openEdit(true);
 }
 // Conversation menu (inside the shell): rename and delete, both stored by
 // the Core. Rename edits the title in place; delete moves the directory to

@@ -210,6 +210,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .side-agent .badge { margin-right: 2px; }
 /* Row "more": a persistent trailing button (44px hit via the ::before
    halo below) — never hover-only, since touch has no hover. */
+button.more { border: none; background: transparent; padding: 0; cursor: pointer; font: inherit; }
 .side-agent .more {
   width: 40px; height: 40px; flex: none;
   display: inline-flex; align-items: center; justify-content: center;
@@ -1074,7 +1075,7 @@ input, select, textarea { accent-color: var(--accent); }
   /* min-height, not a fixed height: the base .login-card rule below sets
      height:36px at equal specificity and would win on source order. */
   .login-card button.primary { min-height: 44px; }
-  .seg button, .side-app, .app-draft select, .setting select { min-height: 44px; }
+  .seg button, .side-app, .app-draft select, .setting select, .field select { min-height: 44px; }
   .section-label .icon-btn { width: 44px; height: 44px; }
   /* Sidebar rows, navigation entries and trailing controls reach the 44px
      touch target; the desktop 36px rows stay as they are. Higher-specificity
