@@ -115,6 +115,7 @@ var skills = [
   { name: 'daily-digest', description: { zh: '把一天的进展整理成日报', en: 'Compile the day\'s progress into a digest' },
     markdown: '---\nname: daily-digest\ndescription: Summarize the day\'s merged work, failures and follow-ups.\n---\n\nGroup by item: what merged, what failed, what needs a decision. Keep one line per item.' },
   { name: 'raco-test', description: { zh: '跑 raco 测试并解读失败', en: 'Run raco tests and read the failures' },
+    files: 2, scripts: true, bytes: 2048,
     markdown: '---\nname: raco-test\ndescription: Run the Racket test suites and report which case failed.\n---\n\nRun the relevant suite first; quote the failing case and the difference, do not edit files in a review pass.' },
   { name: 'web-search', description: { zh: '查一手资料并附链接', en: 'Look up primary sources and attach links' },
     markdown: '---\nname: web-search\ndescription: Find primary sources first and attach links.\n---\n\nPrefer official docs and source commits; when no reliable source exists, say so instead of guessing.' },
@@ -2744,18 +2745,84 @@ function renderWorkspaceMembers(card) {
       });
     }));
 }
-// Skill library: workspace admins add and remove SKILL.md entries; members
-// see the list read-only. The editor enables a subset per agent.
+// Skill library: workspace admins add whole skill directories; members see
+// the list read-only. The editor enables a subset per agent.
 var skillErrors = {
   'bad-skill-name': ['名字要用小写字母、数字与连字符', 'Use lowercase letters, digits and hyphens in the name'],
   'skill-exists': ['这个技能已经存在', 'That skill already exists'],
-  'no-such-skill': ['找不到这个技能，可能已经被删除', 'That skill is gone; it may have been removed']
+  'no-such-skill': ['找不到这个技能，可能已经被删除', 'That skill is gone; it may have been removed'],
+  'too-large': ['技能超过大小上限（单个文件 1 MB，整个技能 8 MB）', 'The skill exceeds the size limit (1 MB per file, 8 MB per skill)'],
+  'too-many-files': ['文件数量超过上限 200', 'Too many files; the limit is 200'],
+  'invalid-skill-payload': ['技能包内容不对，根目录需要有 SKILL.md', 'The archive is missing a SKILL.md at its root']
 };
 function skillErrorText(j) {
   var code = j && (j.code || (j.error && j.error.code));
   var e = skillErrors[code];
   return e ? L(e[0], e[1]) : (j && (j.message || (j.error && j.error.message) || j.error)) || '';
 }
+
+// Text extensions read straight as UTF-8; everything else goes up as base64.
+var SKILL_TEXT_EXT = ['md', 'markdown', 'txt', 'rkt', 'rktd', 'json', 'js', 'jsx', 'ts', 'tsx',
+  'css', 'html', 'yml', 'yaml', 'toml', 'sh', 'ps1', 'csv', 'xml', 'svg', 'ini', 'conf'];
+function skillTextFile(name) {
+  var i = name.lastIndexOf('.');
+  return i >= 0 && SKILL_TEXT_EXT.indexOf(name.slice(i + 1).toLowerCase()) >= 0;
+}
+// One picked file as an upload entry: text under `content`, binary under
+// `base64` with `binary` set.
+function readSkillFileEntry(file) {
+  var rel = file.webkitRelativePath || file.name;
+  return new Promise(function (resolve, reject) {
+    if (skillTextFile(file.name)) {
+      var r = new FileReader();
+      r.onload = function () { resolve({ path: rel, content: r.result }); };
+      r.onerror = function () { reject(r.error); };
+      r.readAsText(file, 'utf-8');
+    } else {
+      var r2 = new FileReader();
+      r2.onload = function () {
+        var url = r2.result;
+        var comma = url.indexOf(',');
+        resolve({ path: rel, base64: comma >= 0 ? url.slice(comma + 1) : url, binary: true });
+      };
+      r2.onerror = function () { reject(r2.error); };
+      r2.readAsDataURL(file);
+    }
+  });
+}
+// Post a list of entries to the multi-file endpoint; `done` gets an error
+// message or null on success.
+function postSkillEntries(entries, done) {
+  if (!entries.length) { done(L('文件夹里没有文件', 'No files to upload')); return; }
+  fetch('/api/skills/files', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ files: entries }) })
+    .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(skillErrorText(j) || 'HTTP ' + r.status); return j; }); })
+    .then(function (j) {
+      if (!j.ok) { done(skillErrorText(j)); return; }
+      setStatus(L('已添加技能', 'Skill added'));
+      refreshSkills(renderSettings);
+    })
+    .catch(function (e) { done(errorReason(e.message)); });
+}
+// Post one picked .zip as base64 to the archive endpoint.
+function postSkillZip(file, done) {
+  var r = new FileReader();
+  r.onload = function () {
+    var url = r.result;
+    var comma = url.indexOf(',');
+    var base64 = comma >= 0 ? url.slice(comma + 1) : url;
+    fetch('/api/skills/upload', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ zip: base64 }) })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(skillErrorText(j) || 'HTTP ' + r.status); return j; }); })
+      .then(function (j) {
+        if (!j.ok) { done(skillErrorText(j)); return; }
+        setStatus(L('已添加技能', 'Skill added'));
+        refreshSkills(renderSettings);
+      })
+      .catch(function (e) { done(errorReason(e.message)); });
+  };
+  r.onerror = function () { done(errorReason(String(r.error))); };
+  r.readAsDataURL(file);
+}
+
 function renderSkillLibrary() {
   var s = settingsSection(L('技能库', 'Skill library'), L('工作区可用的技能；在智能体编辑里勾选启用。', 'Skills available in this workspace; enable them on each agent.'));
   var card = h('div', 'card'); card.style.padding = '0 16px';
@@ -2763,12 +2830,26 @@ function renderSkillLibrary() {
   var admin = canManageWorkspace();
   if (!lib.length) card.appendChild(settingRow(L('还没有技能', 'No skills yet'), L('添加后可以在智能体编辑里启用。', 'Add one, then enable it on an agent.'), null));
   lib.forEach(function (sk) {
+    var meta = h('div', 'd');
+    if (sk.scripts) meta.appendChild(h('span', 'tag', L('脚本', 'scripts')));
+    var parts = [];
+    if (typeof sk.files === 'number') parts.push(L(sk.files + ' 个文件', sk.files === 1 ? '1 file' : sk.files + ' files'));
+    if (sk.bytes) parts.push(fmtSize(sk.bytes));
+    if (parts.length) meta.appendChild(h('span', null, parts.join(' · ')));
     var ctl = null;
     if (admin) {
-      ctl = h('button', 'sm', L('删除', 'Delete')); ctl.style.color = 'var(--danger)';
-      ctl.addEventListener('click', function () { deleteSkill(sk); });
+      ctl = h('span', 'skill-actions');
+      var rename = h('button', 'sm', L('改名', 'Rename'));
+      rename.addEventListener('click', function () { renameSkill(sk); });
+      var edit = h('button', 'sm', L('编辑', 'Edit'));
+      edit.addEventListener('click', function () { editSkill(sk); });
+      var del = h('button', 'sm', L('删除', 'Delete')); del.style.color = 'var(--danger)';
+      del.addEventListener('click', function () { deleteSkill(sk); });
+      ctl.appendChild(rename); ctl.appendChild(edit); ctl.appendChild(del);
     }
-    card.appendChild(settingRow(sk.name, S(sk.description), ctl));
+    var row = settingRow(sk.name, S(sk.description), ctl);
+    row.querySelector('.txt').appendChild(meta);
+    card.appendChild(row);
   });
   if (admin) {
     var fName = textField(L('技能名', 'Skill name'), 'skillName');
@@ -2793,9 +2874,86 @@ function renderSkillLibrary() {
       });
     form.classList.add('skill-library-form');
     card.appendChild(form);
+
+    var dirInput = document.createElement('input');
+    dirInput.type = 'file'; dirInput.setAttribute('webkitdirectory', ''); dirInput.style.display = 'none';
+    var dirMsg = h('div', 'd'); dirMsg.style.color = 'var(--error)';
+    var dirBtn = h('button', 'sm', L('从文件夹上传', 'Upload folder'));
+    dirBtn.addEventListener('click', function () { dirInput.click(); });
+    dirInput.addEventListener('change', function () {
+      var files = Array.prototype.slice.call(dirInput.files || []);
+      if (!files.length) return;
+      Promise.all(files.map(readSkillFileEntry))
+        .then(function (entries) { postSkillEntries(entries, function (err) { if (err) dirMsg.textContent = err; }); })
+        .catch(function (e) { dirMsg.textContent = errorReason(e.message); });
+    });
+    var dirRow = settingRow(L('整个技能文件夹', 'Whole skill folder'),
+      L('选择包含 SKILL.md 的文件夹；脚本与参考资料一并上传。', 'Pick the folder holding SKILL.md; scripts and references go with it.'), dirBtn);
+    dirRow.querySelector('.txt').appendChild(dirMsg);
+    card.appendChild(dirRow);
+
+    var zipInput = document.createElement('input');
+    zipInput.type = 'file'; zipInput.accept = '.zip,application/zip'; zipInput.style.display = 'none';
+    var zipMsg = h('div', 'd'); zipMsg.style.color = 'var(--error)';
+    var zipBtn = h('button', 'sm', L('上传 .zip', 'Upload .zip'));
+    zipBtn.addEventListener('click', function () { zipInput.click(); });
+    zipInput.addEventListener('change', function () {
+      var file = zipInput.files && zipInput.files[0];
+      if (!file) return;
+      postSkillZip(file, function (err) { if (err) zipMsg.textContent = err; });
+    });
+    var zipRow = settingRow(L('技能压缩包', 'Skill archive'),
+      L('一个 .zip，根目录带 SKILL.md。', 'A .zip with SKILL.md at its root.'), zipBtn);
+    zipRow.querySelector('.txt').appendChild(zipMsg);
+    card.appendChild(zipRow);
   }
   s.appendChild(card);
   return s;
+}
+function renameSkill(sk) {
+  var input = document.createElement('input');
+  input.type = 'text'; input.value = sk.name;
+  input.setAttribute('aria-label', L('技能新名字', 'New skill name'));
+  openSheet({ title: L('改名技能', 'Rename skill'), body: input, actions: [
+    { label: L('取消', 'Cancel'), fn: function () {} },
+    { label: L('保存', 'Save'), primary: true, fn: function () { saveSkillRename(sk, input.value.trim()); } }
+  ]});
+}
+function saveSkillRename(sk, to) {
+  if (!to) { setStatus(L('先填新名字', 'Give a new name first'), 'error'); return; }
+  post('skills/rename', { name: sk.name, to: to }, function (j) {
+    if (j && j.ok) { setStatus(L('已改名', 'Skill renamed')); refreshSkills(renderSettings); }
+    else setStatus(skillErrorText(j) || errorReason('HTTP 400'), 'error');
+  });
+}
+function editSkill(sk) {
+  fetch('/api/skills/' + encodeURIComponent(sk.name))
+    .then(function (r) { return r.json(); })
+    .then(function (j) {
+      if (!j.ok) { setStatus(skillErrorText(j) || errorReason('HTTP 400'), 'error'); return; }
+      openSkillMarkdown(sk, (j.skill && j.skill.markdown) || '');
+    })
+    .catch(function (e) { setStatus(errorReason(e.message), 'error'); });
+}
+function openSkillMarkdown(sk, markdown) {
+  var ta = document.createElement('textarea');
+  ta.rows = 14; ta.style.width = '100%'; ta.value = markdown;
+  ta.setAttribute('aria-label', 'SKILL.md');
+  openSheet({ title: L('编辑 SKILL.md', 'Edit SKILL.md'), sub: sk.name, body: ta, actions: [
+    { label: L('取消', 'Cancel'), fn: function () {} },
+    { label: L('保存', 'Save'), primary: true, fn: function () { saveSkillMarkdown(sk, ta.value); } }
+  ]});
+}
+function saveSkillMarkdown(sk, markdown) {
+  fetch('/api/skills/' + encodeURIComponent(sk.name) + '/markdown', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ markdown: markdown }) })
+    .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(skillErrorText(j) || 'HTTP ' + r.status); return j; }); })
+    .then(function (j) {
+      if (!j.ok) { setStatus(skillErrorText(j), 'error'); return; }
+      setStatus(L('已保存 SKILL.md', 'SKILL.md saved'));
+      refreshSkills(renderSettings);
+    })
+    .catch(function (e) { setStatus(errorReason(e.message), 'error'); });
 }
 function deleteSkill(sk) {
   confirmDialog({ title: L('删除技能 ' + sk.name + '？', 'Delete skill ' + sk.name + '?'),

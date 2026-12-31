@@ -44,6 +44,26 @@
       "path": "/api/skills"
     },
     {
+      "method": "GET",
+      "path": "/api/skills/:name"
+    },
+    {
+      "method": "POST",
+      "path": "/api/skills/files"
+    },
+    {
+      "method": "POST",
+      "path": "/api/skills/upload"
+    },
+    {
+      "method": "POST",
+      "path": "/api/skills/rename"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/skills/:name/markdown"
+    },
+    {
       "method": "DELETE",
       "path": "/api/skills/:name"
     },
@@ -1863,8 +1883,106 @@
       },
       {
         "errors": [],
-        "name": "skillsName",
+        "name": "skillsFiles",
+        "parameters": [
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "files",
+            "type": {
+              "kind": "scalar",
+              "name": "Value"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "skillsName-delete",
         "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "skillsName-get",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "skillsNameMarkdown",
+        "parameters": [
+          {
+            "name": "markdown",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "skillsRename",
+        "parameters": [
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "to",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "skillsUpload",
+        "parameters": [
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "zip",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
         "result": {
           "kind": "scalar",
           "name": "Value"

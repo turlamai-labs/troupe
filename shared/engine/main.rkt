@@ -12,7 +12,10 @@
          keel/operation
          json
          racket/file
+         racket/port
          racket/string
+         net/base64
+         file/unzip
          (only-in racket/async-channel make-async-channel async-channel-put async-channel-get)
          (prefix-in core: "../../troupe/core/version.rkt")
          (prefix-in agents: "../../troupe/core/agents.rkt")
@@ -34,7 +37,10 @@
          (only-in "../../troupe/engines/registry.rkt" engine-by-id)
          (only-in "../../troupe/engines/models.rkt" models-for-engine set-engine-model-extensions!)
          (only-in "../../troupe/core/skills.rkt" list-workspace-skills read-workspace-skill
-                  create-workspace-skill! delete-workspace-skill! exn:fail:skill? exn:fail:skill-code)
+                  read-workspace-skill-record
+                  create-workspace-skill! create-workspace-skill-entries!
+                  rename-workspace-skill! update-workspace-skill-markdown!
+                  delete-workspace-skill! exn:fail:skill? exn:fail:skill-code)
          (only-in "../../troupe/core/lark.rkt" lark-status lark-configure! lark-unbind! lark-reload!)
          "../../troupe/core/ops.rkt"
          "../../troupe/core/accounts.rkt"
@@ -109,12 +115,14 @@
       (hash-set entry 'models '())
       (hash-set entry 'models (models-for-engine id))))
 
-;; Map a skills library refusal to its HTTP status: bad name and duplicate
-;; are a 400, a missing skill is a 404.
+;; Map a skills library refusal to its HTTP status: a duplicate is a 409,
+;; a missing skill a 404, every other refusal a 400 with its own code.
 (define (skill-error-response e)
   (case (exn:fail:skill-code e)
     [(skill-exists) (error-response 409 (exn-message e) "skill-exists")]
     [(no-such-skill) (error-response 404 (exn-message e) "no-such-skill")]
+    [(too-large too-many-files invalid-skill-payload)
+     (error-response 400 (exn-message e) (symbol->string (exn:fail:skill-code e)))]
     [else (error-response 400 (exn-message e) "bad-skill-name")]))
 
 ;; ---------- notifications -----------------------------------------------------
@@ -363,6 +371,50 @@
    (unless (current-workspace-admin?) (error-response 403 "workspace admin only" "forbidden"))
    (with-handlers ([exn:fail:skill? skill-error-response])
      (define skill (create-workspace-skill! name markdown))
+     (hasheq 'ok #t 'skill skill))]
+
+  ;; One skill's full record: markdown plus every file with its size.
+  [(GET "api/skills/:name" #:returns GValue)
+   (skills-detail name)
+   (with-handlers ([exn:fail:skill? skill-error-response])
+     (define skill (read-workspace-skill-record name))
+     (if skill
+         (hasheq 'ok #t 'skill skill)
+         (error-response 404 "no such skill" "no-such-skill")))]
+
+  ;; Multi-file upload without an archive: {name?, files:[{path, content}]}
+  ;; or binary entries {path, base64, binary: true}.
+  [(POST "api/skills/files" #:returns GValue)
+   (skills-import-files [name GString ""] [files GValue])
+   (unless (current-workspace-admin?) (error-response 403 "workspace admin only" "forbidden"))
+   (with-handlers ([exn:fail:skill? skill-error-response])
+     (define entries (map skill-entry-bytes (body-list files 'files)))
+     (define skill (create-workspace-skill-entries! (and (non-empty-string? name) name) entries))
+     (hasheq 'ok #t 'skill skill))]
+
+  ;; Archive upload: {name?, zip} where zip is a base64-encoded .zip.
+  [(POST "api/skills/upload" #:returns GValue)
+   (skills-upload [name GString ""] [zip GString ""])
+   (unless (current-workspace-admin?) (error-response 403 "workspace admin only" "forbidden"))
+   (with-handlers ([exn:fail:skill? skill-error-response]
+                   [exn:fail? (lambda (_) (error-response 400 "could not read the zip" "invalid-skill-payload"))])
+     (define raw (base64-decode (string->bytes/utf-8 (without-data-url zip))))
+     (define entries (unzip-skill-bytes raw))
+     (define skill (create-workspace-skill-entries! (and (non-empty-string? name) name) entries))
+     (hasheq 'ok #t 'skill skill))]
+
+  [(POST "api/skills/rename" #:returns GValue)
+   (skills-rename [name GString] [to GString])
+   (unless (current-workspace-admin?) (error-response 403 "workspace admin only" "forbidden"))
+   (with-handlers ([exn:fail:skill? skill-error-response])
+     (define skill (rename-workspace-skill! name to))
+     (hasheq 'ok #t 'skill skill))]
+
+  [(PUT "api/skills/:name/markdown" #:returns GValue)
+   (skills-markdown name [markdown GString])
+   (unless (current-workspace-admin?) (error-response 403 "workspace admin only" "forbidden"))
+   (with-handlers ([exn:fail:skill? skill-error-response])
+     (define skill (update-workspace-skill-markdown! name markdown))
      (hasheq 'ok #t 'skill skill))]
 
   [(DELETE "api/skills/:name" #:returns GValue)
@@ -775,6 +827,38 @@
                (and (list? l) l))
              '())]
         [else '()]))
+
+;; A file entry from the page: either UTF-8 text under `content`, or a
+;; binary file as base64 under `base64` with `binary` set.
+(define (skill-entry-bytes f)
+  (define m (body-map f))
+  (define path (or (hash-ref m "path" "") ""))
+  (define bytes
+    (if (hash-ref m "binary" #f)
+        (base64-decode (string->bytes/utf-8 (or (hash-ref m "base64" "") "")))
+        (string->bytes/utf-8 (or (hash-ref m "content" "") ""))))
+  (hasheq 'path path 'bytes bytes))
+
+;; Drop a `data:...;base64,` prefix the browser may add to a reading.
+(define (without-data-url s)
+  (cond
+    [(not (string-prefix? s "data:")) s]
+    [(regexp-match-positions #rx"," s) => (lambda (m) (substring s (add1 (cdar m))))]
+    [else s]))
+
+;; Read every non-directory entry out of an in-memory zip archive.
+(define (unzip-skill-bytes raw)
+  (define in (open-input-bytes raw))
+  (define zipdir (read-zip-directory in))
+  (define entries '())
+  (for ([name-b (in-list (zip-directory-entries zipdir))])
+    (unzip-entry in zipdir name-b
+      (lambda (name dir? port)
+        (unless dir?
+          (set! entries (cons (hasheq 'path (bytes->string/latin-1 name)
+                                      'bytes (port->bytes port))
+                              entries))))))
+  (reverse entries))
 
 ;; The saved cloud connection: client.json in the installation root,
 ;; written by the sign-in flow on the Devices page. Answers the parsed
