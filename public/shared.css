@@ -563,6 +563,16 @@ label { font-size: 13px; }
 .msg .body.md blockquote p { margin: 0; }
 .msg .body.md a { color: var(--accent); }
 .msg .body.md hr { border: 0; border-top: 1px solid var(--border); margin: var(--space-3) 0; }
+/* GFM tables: wide tables scroll horizontally inside the bubble instead of
+   stretching it; header bar and zebra rows follow the shared tokens. */
+.msg .body.md .md-table-wrap { overflow-x: auto; margin: 0 0 var(--space-3); }
+.msg .body.md table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.msg .body.md th, .msg .body.md td { border: 1px solid var(--border); padding: var(--space-1) var(--space-2); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.msg .body.md thead th { background: var(--surface-2); font-weight: 600; }
+.msg .body.md tbody tr:nth-child(even) { background: var(--surface-2); }
+.msg .body.md td code, .msg .body.md th code { white-space: nowrap; }
+.msg .body.md .task { list-style: none; margin-left: -1.4em; }
+.msg .body.md .task input { margin-right: var(--space-1); accent-color: var(--accent); }
 .msg.user { align-items: flex-end; }
 .msg.user .body { background: var(--user-bubble); padding: var(--space-2) var(--space-3); border-radius: var(--radius-lg); max-width: 85%; }
 .msg.user .acts { display: flex; gap: var(--space-1); opacity: 0; transition: opacity 0.15s; }
