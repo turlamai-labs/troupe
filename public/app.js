@@ -143,6 +143,9 @@ function modelLabel(model) { return (!model || model === '—' || model === 'def
 // An engine record from the live roster, else the fixture entry.
 function engineRecord(id) { return (liveEngines && liveEngines[id]) || engines.filter(function (e) { return e.id === id; })[0]; }
 function engineModels(e) { var m = e && e.models; return Array.isArray(m) && m.length ? m.slice() : ['default']; }
+// The engine's resolved default model, refreshed with each heartbeat; empty
+// when the node could not read one from its config.
+function engineDefaultModel(id) { var e = engineRecord(id); return (e && (e.defaultModel || e.default)) || ''; }
 // Admin extensions are the models the workspace added after the built-ins.
 // The server may send a separate `builtin` list; until then everything but
 // the default counts as a built-in below.
@@ -1447,7 +1450,11 @@ function populateNodeSelect(sel) {
     var o = document.createElement('option'); o.value = n.nodeId;
     var label = n.name || n.nodeId;
     if (n.shared && !n.mine) label += L('（共享）', ' (shared)');
-    if (!n.online) label += '（' + L('离线', 'offline') + '）';
+    if (!n.online) {
+      label += '（' + L('离线', 'offline') + '）';
+      // An offline node cannot run the agent yet; grey the option out.
+      o.disabled = true;
+    }
     o.textContent = label;
     sel.appendChild(o);
   });
@@ -1463,7 +1470,10 @@ function populateModelSelect(sel, engineId, current) {
   sel.textContent = '';
   var rec = engineRecord(engineId);
   var models = engineModels(rec);
-  var def = document.createElement('option'); def.value = 'default'; def.textContent = L('引擎默认', 'Engine default'); sel.appendChild(def);
+  var dm = engineDefaultModel(engineId);
+  var def = document.createElement('option'); def.value = 'default';
+  def.textContent = dm ? L('引擎默认（当前 ', 'Engine default (current ') + dm + '）' : L('引擎默认', 'Engine default');
+  sel.appendChild(def);
   models.forEach(function (m) {
     if (m === 'default') return;
     var o = document.createElement('option'); o.value = m; o.textContent = m; sel.appendChild(o);
@@ -1509,10 +1519,12 @@ function openEdit(open) {
   var nodeExists = Array.prototype.some.call(nodeSel.options, function (o) { return o.value === split.node; });
   if (!nodeExists) split.node = hasLocalEngines() ? 'local' : 'auto';
   nodeSel.value = split.node;
+  var warnNode = function () { var opt = nodeSel.options[nodeSel.selectedIndex]; $('eNodeWarn').hidden = !(opt && opt.disabled); };
+  warnNode();
   populateEngineSelect(sel, split.node);
   var engIds = Array.prototype.map.call(sel.options, function (o) { return o.value; });
   sel.value = engIds.indexOf(split.engine) >= 0 ? split.engine : (engIds[0] || defaultEngine());
-  nodeSel.onchange = function () { populateEngineSelect(sel, nodeSel.value); populateModelSelect($('eModel'), sel.value, 'default'); };
+  nodeSel.onchange = function () { warnNode(); populateEngineSelect(sel, nodeSel.value); populateModelSelect($('eModel'), sel.value, 'default'); };
   sel.onchange = function () { populateModelSelect($('eModel'), sel.value, 'default'); };
   $('eName').value = S(a.name); $('eRole').value = S(a.description); $('eInstructions').value = S(a.instructions);
   populateModelSelect($('eModel'), sel.value, a.model);

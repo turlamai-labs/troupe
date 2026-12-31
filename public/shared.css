@@ -394,6 +394,11 @@ button.more { border: none; background: transparent; padding: 0; cursor: pointer
   padding: var(--space-6);
 }
 .page-body.narrow { max-width: 48rem; width: 100%; }
+/* Long pages clear the bottom inset so the last control is not under the
+   Safari/home toolbar. */
+.page-body-inner { padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px)); }
+.field-warn { font-size: 12px; color: var(--warning); margin: 0; }
+select option:disabled { color: var(--muted); }
 
 /* ---- controls ---------------------------------------------------------- */
 
@@ -1075,7 +1080,13 @@ input, select, textarea { accent-color: var(--accent); }
   .chat.with-detail { grid-template-columns: minmax(0, 1fr); }
   .chat.with-detail .chat-main { display: none; }
   .detail { border-left: none; }
-  .page-head { padding: 0 var(--space-3); }
+  .page-head { padding: 0 var(--space-3); gap: var(--space-2); }
+  /* On phones the message button is dropped, the avatar shrinks and the
+     pill gets smaller so the agent title keeps its room and is not clipped. */
+  #mTalk { display: none; }
+  .page-head .avatar.lg { width: 32px; height: 32px; font-size: 12px; }
+  .page-head .pill { font-size: 11px; }
+  .page-head h1 { font-size: 16px; }
   .page-body { padding: var(--space-4) var(--space-3); }
   .split { grid-template-columns: minmax(0, 1fr); }
   .split.no-detail .list-pane { display: flex; }
