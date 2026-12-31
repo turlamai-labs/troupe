@@ -1966,7 +1966,7 @@ var engines = [
 // Inside the shell the page shows what the Core found on this computer
 // (GET /api/engines); the fixtures above only serve the offline preview.
 var liveEngines = null;
-if (live) fetch('/api/engines').then(function (r) { return r.json(); }).then(function (j) {
+if (live) fetch('/api/engines', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
   liveEngines = {}; (j.engines || []).forEach(function (e) { liveEngines[e.id] = e; });
   if (current.view === 'settings' && settingsTab === 'engines') renderSettings();
 }).catch(function () {});
