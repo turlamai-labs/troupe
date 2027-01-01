@@ -475,6 +475,9 @@ label { font-size: 13px; }
 .switch input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--surface-1); border: 1px solid var(--border); transition: transform 160ms ease-out; }
 .switch input:checked { background: var(--accent); border-color: var(--accent); }
 .switch input:checked::after { transform: translateX(14px); border-color: transparent; }
+.quiet-times { display: inline-flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; justify-content: flex-end; }
+.quiet-time { width: auto; }
+.quiet-sep { color: var(--muted); }
 .switch input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 
 /* ---- pills (shape + text, never colour alone) --------------------------- */
@@ -571,6 +574,11 @@ label { font-size: 13px; }
 }
 .thread { max-width: var(--reading-w); margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
 .thread > * { min-width: 0; max-width: 100%; }
+/* Empty draft: heading and one welcome line centred in the transcript, the
+   composer below stays ready to type. */
+.welcome { margin: auto; text-align: center; display: flex; flex-direction: column; gap: var(--space-2); }
+.welcome-title { font-size: 20px; font-weight: 600; }
+.welcome-line { color: var(--muted); }
 .tool pre, .tool summary .cmd, .artifact .n .name, .msg .body, .handoff, .setting .txt { overflow-wrap: anywhere; }
 
 .msg { display: flex; flex-direction: column; gap: var(--space-1); }

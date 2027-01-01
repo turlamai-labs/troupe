@@ -136,12 +136,23 @@
 
 ;; ---------- notifications -----------------------------------------------------
 ;; A question from an engine is the one thing worth a desktop
-;; notification. The owner can turn it off, and quiet hours (23:00 to
-;; 08:00 local) hold it back; the question still waits in the app.
+;; notification. The owner can turn it off, and a quiet window holds it
+;; back; the question still waits in the app.
+;; Whether a notification should be held back by quiet hours. An important
+;; event (a question, a waiting confirmation) is exempt unless the owner
+;; turned the exemption off.
+(define (quiet-suppressed? important?)
+  (define d (seconds->date (current-seconds)))
+  (define now (+ (* (date-hour d) 60) (date-minute d)))
+  (define start (settings:hhmm->minutes (settings:setting-ref "notify.quietStart" "23:00")))
+  (define end (settings:hhmm->minutes (settings:setting-ref "notify.quietEnd" "08:00")))
+  (and (settings:setting-ref "notify.quiet" #f)
+       (settings:minutes-in-window? now start end)
+       (not (and important? (settings:setting-ref "notify.important" #t)))))
+
 (define (notify-owner! agent-id title)
   (when (settings:setting-ref "notify.device" #t)
-    (define h (date-hour (seconds->date (current-seconds))))
-    (unless (and (settings:setting-ref "notify.quiet" #f) (or (>= h 23) (< h 8)))
+    (unless (quiet-suppressed? #t)
       (define m (for/first ([m (in-list (agents-now))] #:when (equal? (agents:agent-id m) agent-id)) m))
       (with-handlers ([exn:fail? void])
         (sys:notify! (format "Troupe · ~a" (if m (agents:agent-name m) agent-id))
@@ -265,8 +276,7 @@
   (make-app-notify!
    (lambda (title body quiet)
      (when (settings:setting-ref "notify.device" #t)
-       (define h (date-hour (seconds->date (current-seconds))))
-       (unless (and (or quiet (settings:setting-ref "notify.quiet" #f)) (or (>= h 23) (< h 8)))
+       (unless (or quiet (quiet-suppressed? #f))
          (with-handlers ([exn:fail? void]) (sys:notify! title body))))))))
 
 ;; ---------- shell appearance ------------------------------------------
@@ -803,7 +813,10 @@
   ;; hours); one key at a time.
   [(POST "api/settings" #:returns GValue)
    (settings)
-   (hasheq 'ok #t 'settings (settings:settings-value))]
+   ;; Symbol-keyed hash: jsexpr? accepts symbol keys, and jsexpr->string
+   ;; writes them as JSON strings. A string-keyed hash fails the GValue
+   ;; schema, which answered "internal error" on load and save.
+   (hasheq 'ok #t 'settings (settings:settings))]
 
   [(POST "api/settings/save" #:returns GValue)
    (settings-save [key GString] [value GValue])
@@ -811,7 +824,7 @@
    (if gate-set gate-set
        (begin
          (settings:setting-set! key value)
-         (hasheq 'ok #t 'settings (settings:settings-value))))]
+         (hasheq 'ok #t 'settings (settings:settings))))]
 
   ;; The Lark channel: whether the long connection is up, who is bound
   ;; as the owner and which agent answers. The secret is never returned.

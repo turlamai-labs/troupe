@@ -321,6 +321,50 @@ async function appsChecks(width, label) {
   check(label + ': opening an app does not archive it (list unchanged)', JSON.stringify(before) === JSON.stringify(after), JSON.stringify({ before, after }));
 }
 
+async function welcomeChecks(width, label) {
+  await open('/index.html?view=chat&lang=zh', width);
+  await evalJs(`newChat('assistant')`);
+  const state = await evalJs(`(() => {
+    const draft = /^new-/.test(current.chat);
+    const title = document.getElementById('chatName').textContent;
+    const welcome = !!document.querySelector('.welcome');
+    const rows = [...document.querySelectorAll('#sideConvs .conv .title')].map(t => t.textContent.trim());
+    return { draft, title, welcome, rows };
+  })()`);
+  check(label + ': draft titles the page 新对话', state.draft && state.title === '新对话', JSON.stringify(state));
+  check(label + ': welcome block shows in the empty thread', state.welcome === true, JSON.stringify(state));
+  check(label + ': draft does not take a sidebar row', state.rows.every(r => r !== '空白对话' && !/新对话/.test(r)), JSON.stringify(state.rows));
+}
+
+async function settingsChecks(width, label) {
+  await open('/index.html?view=settings&tab=devices&lang=zh', width);
+  const fold = await evalJs(`(() => { const f = document.querySelector('details.sessions-fold'); return f ? { open: f.open, rows: document.querySelectorAll('.session-row').length } : null; })()`);
+  check(label + ': sessions fold lists devices', !!fold && fold.rows >= 1, JSON.stringify(fold));
+  await evalJs(`(() => { const f = document.querySelector('details.sessions-fold'); const s = f && f.querySelector('summary'); if (s) s.click(); })()`);
+  const expanded = await evalJs(`document.querySelector('details.sessions-fold').open`);
+  check(label + ': sessions fold expands on tap', expanded === true, String(expanded));
+  await evalJs(`(() => { const b = [...document.querySelectorAll('.session-row button')].find(x => /下线|Sign out/.test(x.textContent)); if (b) b.click(); })()`);
+  await sleep(300);
+  const stillOpen = await evalJs(`document.querySelector('details.sessions-fold').open`);
+  check(label + ': sessions fold stays expanded after sign-out', stillOpen === true, String(stillOpen));
+}
+
+async function notifyChecks(width, label) {
+  await open('/index.html?view=settings&tab=notify&lang=zh', width);
+  // Simulate the Core returning quiet hours on; the period and exemption
+  // controls follow.
+  await evalJs(`liveSettings = { 'notify.quiet': true, 'notify.quietStart': '23:00', 'notify.quietEnd': '08:00' }; renderSettings();`);
+  const state = await evalJs(`(() => {
+    const times = [...document.querySelectorAll('.quiet-time')].map(t => t.value);
+    const impRow = [...document.querySelectorAll('.setting')].find(r => { const l = r.querySelector('.l'); return l && /重要事件/.test(l.textContent); });
+    const important = impRow ? impRow.querySelector('.switch input').checked : null;
+    const labels = [...document.querySelectorAll('.setting .l')].map(x => x.textContent.trim());
+    return { times, important, labels };
+  })()`);
+  check(label + ': quiet period shows start and end times', state.times.length === 2 && state.times[0] === '23:00' && state.times[1] === '08:00', JSON.stringify(state));
+  check(label + ': important-events toggle defaults on', state.important === true, JSON.stringify(state));
+}
+
 try {
   await agentMenuFlow(1280, 'desktop 1280');
   await agentMenuFlow(390, 'phone 390');
@@ -328,6 +372,12 @@ try {
   await chatChecks(390, 'phone 390');
   await appsChecks(1280, 'desktop 1280');
   await appsChecks(390, 'phone 390');
+  await welcomeChecks(1280, 'desktop 1280');
+  await welcomeChecks(390, 'phone 390');
+  await settingsChecks(1280, 'desktop 1280');
+  await settingsChecks(390, 'phone 390');
+  await notifyChecks(1280, 'desktop 1280');
+  await notifyChecks(390, 'phone 390');
 } finally {
   ws.close();
   proc.kill();

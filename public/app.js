@@ -82,6 +82,16 @@ function setStatus(text, kind) { toast(text, { kind: kind || (errorPattern.test(
 // reading it, such as undoing an archive.
 function setStatusAction(text, label, action) { toast(text, { action: action, label: label }); }
 
+// Collapsible panels keep their open state for the session, keyed by panel
+// id. A list refresh or an action that re-renders the settings body recreates
+// the element; restoring from this map keeps the panel where the owner left
+// it. The toggle listener records any manual expand/collapse.
+var foldState = {};
+function attachFold(el, key) {
+  if (foldState[key] != null) el.open = !!foldState[key];
+  el.addEventListener('toggle', function () { foldState[key] = el.open; });
+}
+
 // ---- fixtures ----------------------------------------------------------------
 var agents = [
   { id: 'assistant', name: { zh: '助理', en: 'Assistant' }, initial: '助', builtIn: true, engine: 'Claude Code', model: 'default', state: 'needs',
@@ -403,9 +413,10 @@ function renderRecent() {
   var list = $('sideConvs'); list.textContent = '';
   var openId = current.view === 'chat' ? current.chat : null;
   // Archived conversations are listed under "Archived" below, with the
-  // agents' archived ones.
-  convs.filter(function (c) { return !c.archived; }).forEach(function (c) {
-    var a = agentById(c.agent), draft = /^new-/.test(c.id);
+  // agents' archived ones. A draft (`new-`) has no message yet: it is not a
+  // record until the first send, so it never takes a sidebar row.
+  convs.filter(function (c) { return !c.archived && !/^new-/.test(c.id); }).forEach(function (c) {
+    var a = agentById(c.agent);
     var b = h('div', 'conv'); b.setAttribute('role', 'listitem');
     b.setAttribute('aria-current', c.id === openId ? 'true' : 'false');
     b.appendChild(h('span', 'avatar' + (a && a.builtIn ? ' accent' : ''), a ? a.initial : '?'));
@@ -657,7 +668,10 @@ function renderChatHead() {
   $('chatMore').hidden = !live || /^new-/.test(c.id);
   closeChatMenu();
   $('chatAvatar').textContent = a.initial; $('chatAvatar').className = 'avatar lg' + (a.builtIn ? ' accent' : '');
-  $('chatName').textContent = S(a.name);
+  // A not-yet-sent draft titles the page "新对话"; the agent is still named
+  // in the composer placeholder.
+  var draftChat = /^new-/.test(current.chat);
+  $('chatName').textContent = draftChat ? L('新对话', 'New conversation') : S(a.name);
   // Subtitle parts: engine, node, model, approval mode. A part that is
   // empty (node not resolved yet, default model, no approval mode) is left
   // out instead of printing an empty " · · " gap; the separator only sits
@@ -874,6 +888,9 @@ function renderThread() {
   var box = $('thread'); box.textContent = '';
   var a = chatAgent(), lastWho = null;
   var items = threads[current.chat];
+  // A draft with no message yet: a centered welcome state, composer below
+  // ready to type. Nothing is stored until the first send.
+  if (/^new-/.test(current.chat) && (!items || !items.length)) box.appendChild(welcomeBlock(a));
   for (var i = 0; i < items.length; i++) {
     var it = items[i];
     if (it.type === 'user') { box.appendChild(elMsg('user', S(it.text), null)); if (live && it.idx !== undefined) box.lastChild.appendChild(elTurnActs(it)); lastWho = 'user'; continue; }
@@ -913,6 +930,15 @@ function renderThread() {
     }
   }
   var tr = $('transcript'); tr.scrollTop = tr.scrollHeight;
+}
+// Empty draft: a heading, one welcome line, the composer below. The state
+// holds on the page only; the first message creates and names the record.
+function welcomeBlock(a) {
+  var w = h('div', 'welcome');
+  w.appendChild(h('div', 'welcome-title', L('新对话', 'New conversation')));
+  var who = a ? S(a.name) : '';
+  w.appendChild(h('div', 'welcome-line', who ? L('先写一句话，' + who + '就开始。', 'Say a few words to start with ' + who + '.') : L('先写一句话开始。', 'Say a few words to start.')));
+  return w;
 }
 function elMsg(who, text, showName) {
   var m = h('div', 'msg ' + who);
@@ -1034,7 +1060,9 @@ function newChat(agentId) {
   var open = convs.filter(function (c) { return /^new-/.test(c.id) && c.agent === agent && !(threads[c.id] && threads[c.id].length); })[0];
   if (open) { show('chat', { chat: open.id }); return; }
   var id = 'new-' + Date.now();
-  // A draft has no title until its first message names it.
+  // This record lives only on the page: it is hidden from the sidebar and
+  // nothing reaches the Core until the first send, which creates and names
+  // the stored conversation.
   convs.unshift({ id: id, agent: agent, title: '', at: Date.now() / 1000, state: 'idle' });
   threads[id] = [];
   show('chat', { chat: id });
@@ -1105,8 +1133,23 @@ function unqueue(id, it) {
 // and the WebView is left alone.
 var inWebView = !!(window.chrome && window.chrome.webview);
 function notificationsOn() { return !inWebView && typeof Notification !== 'undefined' && Notification.permission === 'granted'; }
-function pageNotify(title, body) {
+// Mirror the Core's quiet window on this device: suppress ordinary events in
+// the quiet period; an important event (question, waiting confirmation) is
+// exempt unless the owner turned the exemption off.
+function quietMuted(important) {
+  var p = liveSettings || {};
+  if (!p['notify.quiet']) return false;
+  var now = new Date(), mins = now.getHours() * 60 + now.getMinutes();
+  var pm = function (s) { var m = /^(\d{1,2}):(\d{2})$/.exec(s || ''); return m ? +m[1] * 60 + +m[2] : null; };
+  var sv = pm(p['notify.quietStart']), ev = pm(p['notify.quietEnd']);
+  var start = sv != null ? sv : 23 * 60, end = ev != null ? ev : 8 * 60;
+  var active = start <= end ? (mins >= start && mins <= end) : (mins >= start || mins < end);
+  if (!active) return false;
+  return !(important && p['notify.important'] !== false);
+}
+function pageNotify(title, body, important) {
   if (!notificationsOn()) return;
+  if (quietMuted(!!important)) return;
   try { new Notification(title, { body: body || '' }); } catch (e) {}
 }
 // Permission needs a user gesture; the first send is one.
@@ -1200,7 +1243,7 @@ function finishTurn(c) {
   // announced; a queued message goes out next without one.
   if (document.hidden && !(queued[c.id] || []).length) {
     var last = threads[c.id].filter(function (it) { return it.type === 'agent'; }).pop();
-    if (last && S(last.text)) pageNotify(L('回复完成', 'Reply ready'), S(last.text).slice(0, 120));
+    if (last && S(last.text)) pageNotify(L('回复完成', 'Reply ready'), S(last.text).slice(0, 120), false);
   }
   // The Core now has this conversation; list it where it belongs.
   refreshConversations();
@@ -1217,7 +1260,7 @@ function finishTurn(c) {
 // card in the thread, answered with the option the owner picks.
 function askLive(c, j) {
   var detail = j.kind === 'edit' ? L('修改文件', 'Edit files') : j.kind === 'execute' ? L('运行命令', 'Run a command') : j.kind;
-  if (document.hidden) pageNotify(L('智能体在等你回答', 'An agent waits for your answer'), j.title);
+  if (document.hidden) pageNotify(L('智能体在等你回答', 'An agent waits for your answer'), j.title, true);
   threads[c.id].push({ type: 'decision', kind: 'confirm', q: { zh: j.title, en: j.title }, detail: detail,
     options: j.options.map(function (o) { return { t: { zh: o.name, en: o.name }, v: o.optionId }; }),
     onAnswer: function (v) {
@@ -2427,11 +2470,26 @@ function renderSettings() {
     var c3 = h('div', 'card'); c3.style.padding = '0 16px';
     function setPref(key, v) {
       fetch('/api/settings/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: key, value: v }) })
-        .then(function (r) { return r.json(); }).then(function (j) { liveSettings = j.settings || {}; })
+        .then(function (r) { return r.json(); }).then(function (j) { liveSettings = j.settings || {}; renderSettings(); })
         .catch(function (e) { setStatus(L('保存失败：' + errorReason(e.message), 'Could not save: ' + errorReason(e.message))); });
     }
-    c3.appendChild(setting(L('这部设备', 'This device'), L('智能体提问或等你确认时，弹出系统通知；窗口开着时只在应用里标出来。', 'A system notification when an agent asks or waits for you; inside the app it is only marked.'), toggle(live ? liveSettings['notify.device'] !== false : true, function (v) { if (live) setPref('notify.device', v); })));
-    c3.appendChild(setting(L('免打扰', 'Quiet hours'), L('23:00 到 08:00 之间不弹出通知，等你确认的事照常等。', 'No notifications between 23:00 and 08:00; confirmations simply wait.'), toggle(live ? !!liveSettings['notify.quiet'] : false, function (v) { if (live) setPref('notify.quiet', v); })));
+    var prefs = liveSettings || {};
+    var quietOn = !!prefs['notify.quiet'];
+    var quietStart = prefs['notify.quietStart'] || '23:00';
+    var quietEnd = prefs['notify.quietEnd'] || '08:00';
+    var important = prefs['notify.important'] !== false;
+    function quietTimeInput(val) { var t = document.createElement('input'); t.type = 'time'; t.value = val; t.className = 'quiet-time'; return t; }
+    c3.appendChild(setting(L('系统通知', 'System notifications'), L('智能体提问或等你确认时弹出系统通知；窗口开着时只在应用里标出来。', 'A system notification when an agent asks or waits; inside the app it is only marked.'), toggle(live ? prefs['notify.device'] !== false : true, function (v) { if (live) setPref('notify.device', v); })));
+    c3.appendChild(setting(L('免打扰', 'Quiet hours'), L('这段时间不弹系统通知，对话里的事件照常显示。', 'No system notifications in this window; in-app events still show.'), toggle(quietOn, function (v) { if (live) setPref('notify.quiet', v); })));
+    if (quietOn) {
+      var period = h('div', 'quiet-times');
+      var start = quietTimeInput(quietStart), end = quietTimeInput(quietEnd);
+      start.addEventListener('change', function () { if (live && /^\d{1,2}:\d{2}$/.test(start.value)) setPref('notify.quietStart', start.value); });
+      end.addEventListener('change', function () { if (live && /^\d{1,2}:\d{2}$/.test(end.value)) setPref('notify.quietEnd', end.value); });
+      period.appendChild(start); period.appendChild(h('span', 'quiet-sep', '–')); period.appendChild(end);
+      c3.appendChild(settingRow(L('免打扰时段', 'Quiet period'), L('可以跨午夜，比如 23:00 到 08:00。', 'May cross midnight, e.g. 23:00 to 08:00.'), period));
+      c3.appendChild(settingRow(L('重要事件仍通知', 'Notify important events'), L('智能体提问、等你确认时，即使在免打扰时段也通知。', 'Agent questions and waiting confirmations still notify during quiet hours.'), toggle(important, function (v) { if (live) setPref('notify.important', v); })));
+    }
     if (!live) {
       c3.appendChild(setting('iPhone 与 iPad', L('原生应用，随移动端提供。通知里可以直接确认或拒绝。', 'Native app, delivered with the mobile phase. Confirm or decline right in the notification.'), toggle(false, null)));
       c3.appendChild(setting('Android', L('原生应用，随移动端提供。', 'Native app, delivered with the mobile phase.'), toggle(false, null)));
@@ -2587,6 +2645,7 @@ function renderSettings() {
     sbody.appendChild(h('p', 'section-intro', L('仅用于安全：手机丢了就在这里下线。', 'Security only: sign a lost phone out here.')));
     var sessList = h('div'); sbody.appendChild(sessList);
     fold.appendChild(sbody); body.appendChild(fold);
+    attachFold(fold, 'sessions');
     var sessionsDone = function (rows) {
       if (current.view !== 'settings' || settingsTab !== 'devices') return;
       badge.textContent = String(rows.length);
@@ -2602,12 +2661,21 @@ function renderSettings() {
         else {
           right = h('button', 'sm', L('下线', 'Sign out')); right.style.color = 'var(--danger)';
           right.addEventListener('click', function () {
+            right.disabled = true;
             fetch('/api/account/sessions/close', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: row.id }) })
               .then(function (r) { return r.json(); }).then(function (j2) {
-                if (!j2.ok) setStatus(L('下线失败：' + (j2.error || ''), 'Could not sign out: ' + (j2.error || '')));
-                renderSettings();
+                if (!j2.ok) { setStatus(L('下线失败：' + (j2.error || ''), 'Could not sign out: ' + (j2.error || ''))); right.disabled = false; return; }
+                // Do not re-render the list: that would collapse the panel and
+                // jump the rows. Pull this row out and offer undo in the toast.
+                var dev = deviceLabel(row.device) || name;
+                var next = rowEl.nextSibling;
+                rowEl.remove();
+                setStatusAction(L('已下线 ' + dev, 'Signed out ' + dev), L('撤销', 'Undo'), function () {
+                  if (next && next.parentNode) sessList.insertBefore(rowEl, next);
+                  else sessList.appendChild(rowEl);
+                });
               })
-              .catch(function (e) { setStatus(L('下线失败：' + errorReason(e.message), 'Could not sign out: ' + errorReason(e.message))); });
+              .catch(function (e) { setStatus(L('下线失败：' + errorReason(e.message), 'Could not sign out: ' + errorReason(e.message))); right.disabled = false; });
           });
         }
         // "Edge on Windows" (the server reads the user agent) reads the natural
