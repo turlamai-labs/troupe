@@ -1650,13 +1650,13 @@ function defaultEngine() {
   var installed = all.filter(function (e) { return liveEngines && liveEngines[e.id] && liveEngines[e.id].installed; });
   return (installed[0] || all[0]).id;
 }
-// "本机" is offered when the app runs on this machine with local engines
-// (the desktop window); a browser on a server only sees nodes and auto.
+// The local shell is offered when the app runs on this machine with local
+// engines (the desktop window); a browser on a server only sees nodes and auto.
 function hasLocalEngines() { return !live || localShell; }
 function populateNodeSelect(sel) {
   sel.textContent = '';
   var auto = document.createElement('option'); auto.value = 'auto'; auto.textContent = L('自动（任选在线节点）', 'Auto (any online node)'); sel.appendChild(auto);
-  if (hasLocalEngines()) { var lo = document.createElement('option'); lo.value = 'local'; lo.textContent = L('本机', 'This machine'); sel.appendChild(lo); }
+  if (hasLocalEngines()) { var lo = document.createElement('option'); lo.value = 'local'; lo.textContent = L('本地', 'Local'); sel.appendChild(lo); }
   liveNodes.forEach(function (n) {
     var o = document.createElement('option'); o.value = n.nodeId;
     var label = n.name || n.nodeId;
@@ -2466,7 +2466,7 @@ function saveNodeName(node, name) {
 function closeNode(node) {
   openSheet({
     title: L('下线这个节点？', 'Take this node offline?'),
-    sub: L('它上面正在跑的对话会回到等待状态；本机数据不受影响。', 'Turns running there go back to waiting; this machine\'s data is untouched.'),
+    sub: L('它上面正在跑的对话会回到等待状态；本地数据不受影响。', 'Turns running there go back to waiting; local data is untouched.'),
     actions: [
       { label: L('取消', 'Cancel'), fn: function () {} },
       { label: L('下线', 'Sign out'), danger: true, fn: function () { doCloseNode(node); } }
@@ -2669,7 +2669,7 @@ function renderSettings() {
   var section = settingsSection, setting = settingsRow;
   function toggle(on, onChange) { var l = h('label', 'switch'); var i = document.createElement('input'); i.type = 'checkbox'; i.checked = !!on; i.addEventListener('change', function () { onChange(i.checked); }); l.appendChild(i); return l; }
   if (settingsTab === 'engines') {
-    var s = section(L('引擎', 'Engines'), L('智能体思考用的工具。登录一次，所有智能体共用；也可以直接用这台电脑上已经登录的命令行工具。', 'The tools agents think with. Sign in once and every agent shares it, or reuse a CLI that is already signed in on this computer.'));
+    var s = section(L('引擎', 'Engines'), L('智能体思考用的工具。登录一次，所有智能体共用；也可以直接用本地已经登录的命令行工具。', 'The tools agents think with. Sign in once and every agent shares it, or reuse a CLI that is already signed in locally.'));
     var card = h('div', 'card'); card.style.padding = '0 16px';
     engines.forEach(function (e) {
       var control, desc;
@@ -2739,7 +2739,7 @@ function renderSettings() {
     var s4 = section(L('访问', 'Access'), L('从别的设备连接到这台服务器。', 'Reach this server from other devices.'));
     if (live) {
       var c4l = h('div', 'card'); c4l.style.padding = '0 16px';
-      c4l.appendChild(setting(L('局域网地址', 'Local address'), L('Troupe 现在是这台电脑上的应用，还没有开放局域网访问；开放后这里会显示地址。', 'Troupe is an app on this computer for now; no LAN access yet. The address will show here when it opens.'), h('span', 'pill offline', L('未开放', 'Not open'))));
+      c4l.appendChild(setting(L('局域网地址', 'Local address'), L('Troupe 目前运行在本地，还没有开放局域网访问；开放后这里会显示地址。', 'Troupe runs locally for now; no LAN access yet. The address will show here when it opens.'), h('span', 'pill offline', L('未开放', 'Not open'))));
       c4l.appendChild(setting(L('公网访问', 'Public address'), L('公网地址随服务器版本提供。', 'A public address comes with the server version.'), h('span', 'pill offline', L('未开放', 'Not open'))));
       s4.appendChild(c4l);
     } else {
@@ -3599,10 +3599,11 @@ function planExpiryText(expiresAt) {
 // Seats / nodes / expiry summary for a plan object.
 function planSummary(plan) {
   if (!plan) return '';
-  var seats = plan.seats === 0 ? L('不限', 'unlimited') : plan.seats;
-  var nodes = plan.nodes === 0 ? L('不限', 'unlimited') : plan.nodes;
-  return L('席位 ', 'Seats ') + seats + ' · ' + L('节点 ', 'Nodes ') + nodes +
-    ' · ' + planExpiryText(plan.expiresAt);
+  var seats = (plan.seats == null || plan.seats === 0) ? L('不限', 'unlimited') : plan.seats;
+  var nodes = (plan.nodes == null || plan.nodes === 0) ? L('不限', 'unlimited') : plan.nodes;
+  var parts = [L('席位 ', 'Seats ') + seats, L('节点 ', 'Nodes ') + nodes];
+  if (plan.expiresAt != null) parts.push(planExpiryText(plan.expiresAt));
+  return parts.join(' · ');
 }
 // A usage bar shown once a limit is at least 80% used. `limit` 0 is
 // unlimited and never shows a bar.
