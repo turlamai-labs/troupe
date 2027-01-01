@@ -89,6 +89,7 @@
          session-touch!
          sessions-of-account
          session-close-by-id!
+         session-reopen-by-id!
          session-close!
          session-lifetime
          session-cookie-name
@@ -106,6 +107,7 @@
          workspace-admin?
          workspace-owner
          account-workspaces
+         resolve-session-workspace
          workspace-create!
          workspace-update!
          workspace-add-member!
@@ -426,6 +428,15 @@
     (hasheq 'id (hash-ref ws 'id "") 'name (hash-ref ws 'name "")
             'role (workspace-member-role account ws))))
 
+;; The workspace a session should run in: its recorded one when the account
+;; still belongs to it, otherwise the account's first workspace. #f when
+;; the account has no membership at all.
+(define (resolve-session-workspace account ws)
+  (define members (map (lambda (w) (hash-ref w 'id "")) (account-workspaces account)))
+  (cond [(member ws members) ws]
+        [(pair? members) (car members)]
+        [else #f]))
+
 ;; ---------- sessions -----------------------------------------------------------------------
 
 (define session-cookie-name "troupe_session")
@@ -494,7 +505,7 @@
                       (begin
                         (set-box! sessions-box
                                   (map (lambda (x) (if (string=? (hash-ref x 'token "") hash)
-                                                       (hash-set* x 'last now 'expires (+ now session-lifetime))
+                                                       (hash-set* (hash-remove x 'offline) 'last now 'expires (+ now session-lifetime))
                                                        x))
                                        (unbox sessions-box)))
                         stored)
@@ -502,7 +513,7 @@
                         (hash-set! live-tokens (session-token-hash token) token)
                         (set-box! sessions-box
                                   (map (lambda (x) (if (string=? (hash-ref x 'token "") hash)
-                                                       (hash-set* x 'token (session-token-hash token)
+                                                       (hash-set* (hash-remove x 'offline) 'token (session-token-hash token)
                                                                   'last now 'expires (+ now session-lifetime))
                                                        x))
                                        (unbox sessions-box)))
@@ -513,7 +524,8 @@
                             (cons (hasheq 'token (session-token-hash token)
                                           'account account-id
                                           'device device
-                                          'workspace id:default-workspace-id
+                                          'workspace (or (resolve-session-workspace account-id id:default-workspace-id)
+                                                         id:default-workspace-id)
                                           'last (current-seconds)
                                           'expires (+ (current-seconds) session-lifetime))
                                   (unbox sessions-box)))
@@ -527,12 +539,15 @@
 (define (session-token-hash token)
   (bytes->hex-string (digest 'sha256 (string->bytes/utf-8 token))))
 
-;; The session record a token opens, or #f.
+;; The session record a token opens, or #f. A signed-out (offline) record
+;; is rejected until it is reopened, even though its token hash is still on
+;; file.
 (define (session-record token)
   (and (string? token) (> (string-length token) 0)
        (let ([h (session-token-hash token)])
          (for/first ([s (in-list (load-sessions))]
                      #:when (and (string=? (hash-ref s 'token "") h)
+                                 (not (hash-ref s 'offline #f))
                                  (> (hash-ref s 'expires 0) (current-seconds))))
            s))))
 
@@ -574,9 +589,11 @@
                                    (unbox sessions-box)))
        (save-sessions!)))))
 
-;; The open sessions of an account for the Devices page: the hash prefix
-;; stands in for the token, which never leaves this module. `current` is
-;; the token of the asking session, marked so the page can tell it apart.
+;; The sessions of an account for the Devices page: the hash prefix stands
+;; in for the token, which never leaves this module. `current` is the token
+;; of the asking session, marked so the page can tell it apart. Signed-out
+;; sessions stay on file (flagged `offline`) until they are reopened or
+;; expire, so the page can show them as signed out.
 (define (sessions-of-account account [current #f])
   (for/list ([s (in-list (load-sessions))]
              #:when (and (equal? (hash-ref s 'account #f) account) (live-session? s)))
@@ -586,12 +603,18 @@
             'last (hash-ref s 'last 0)
             'expires (hash-ref s 'expires 0)
             'workspace (session-workspace s)
+            'offline (and (hash-ref s 'offline #f) #t)
             'current (and current (string=? (hash-ref s 'token "") (session-token-hash current)) #t))))
 
-;; Ends one session of an account by the id the Devices page shows. The
-;; account is checked so one account cannot end another's sessions.
+;; Signs one session out by the id the Devices page shows. The record stays
+;; on file flagged `offline` (the token hash and expiry are kept) so an admin
+;; or the owner can reopen it; the raw token stops working until then. The
+;; account is checked so one account cannot end another's sessions. Returns
+;; #t when a session matched.
 (define (session-close-by-id! account id)
-  (define prefix (if (and (string? id) (>= (string-length id) 8)) (substring id 0 12) #f))
+  (define prefix (if (and (string? id) (>= (string-length id) 8))
+                     (substring id 0 (min 12 (string-length id)))
+                     #f))
   (and prefix
        (call-with-semaphore
         sessions-lock
@@ -600,10 +623,43 @@
           (define mine (filter (lambda (s) (and (equal? (hash-ref s 'account #f) account)
                                                 (string-prefix? (hash-ref s 'token "") prefix)))
                                (unbox sessions-box)))
-          (for ([s (in-list mine)]) (hash-remove! live-tokens (hash-ref s 'token "")))
-          (set-box! sessions-box (filter (lambda (s) (not (member s mine))) (unbox sessions-box)))
-          (save-sessions!)
-          (pair? mine)))))
+          (if (null? mine)
+              #f
+              (begin
+                (set-box! sessions-box
+                          (map (lambda (s) (if (member s mine) (hash-set s 'offline #t) s))
+                               (unbox sessions-box)))
+                (save-sessions!)
+                #t))))))
+
+;; Reopens a signed-out session: clears the offline flag so its token works
+;; again. The record must still exist and not have expired. Returns the
+;; reopened record, or #f when the id matches nothing usable.
+(define (session-reopen-by-id! account id)
+  (define prefix (if (and (string? id) (>= (string-length id) 8))
+                     (substring id 0 (min 12 (string-length id)))
+                     #f))
+  (and prefix
+       (call-with-semaphore
+        sessions-lock
+        (lambda ()
+          (load-sessions)
+          (define target
+            (for/or ([s (in-list (unbox sessions-box))]
+                     #:when (and (equal? (hash-ref s 'account #f) account)
+                                 (string-prefix? (hash-ref s 'token "") prefix)
+                                 (live-session? s)))
+              s))
+          (and target
+               (let ([target-hash (hash-ref target 'token "")])
+                 (set-box! sessions-box
+                           (map (lambda (s) (if (string=? (hash-ref s 'token "") target-hash)
+                                                (hash-remove s 'offline) s))
+                                (unbox sessions-box)))
+                 (save-sessions!)
+                 (for/or ([x (in-list (unbox sessions-box))]
+                          #:when (string=? (hash-ref x 'token "") target-hash))
+                   x)))))))
 
 ;; The short session id a record shows on the Devices page: the hash
 ;; prefix, never the token itself. #f when the session is gone.

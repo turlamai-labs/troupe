@@ -182,11 +182,13 @@
       (for/or ([s (in-list (hash-ref db3b 'sessions))])
         (and (string-prefix? (hash-ref s 'device "") "Troupe node") s)))
     (check-equal? (hash-ref node-session 'device) "Troupe node on Windows")
-    ;; An admin may end another account's session; a member may not.
+    ;; An admin may end another account's session; a member may not. The
+    ;; signed-out session stays on file flagged offline, so closing it
+    ;; again is a no-op rather than a 404.
     (define-values (d4 db4 ignore-d4) (request "POST" "/api/account/sessions/close" (hash 'id sid) admin-session #t))
     (check-equal? d4 "200")
     (define-values (d5 db5 ignore-d5) (request "POST" "/api/account/sessions/close" (hash 'id sid) alice-second))
-    (check-equal? d5 "404")
+    (check-equal? d5 "200")
     (define-values (d6 db6 ignore-d6) (request "POST" "/api/account/me" (hash) token))
     (check-equal? (hash-ref db6 'error) "account-required")
     (define-values (d7 ignore-d7 ignore2-d7) (request "POST" "/api/account/sessions" (hash)))
@@ -235,6 +237,52 @@
     (define-values (s20 ignore-s20 ignore2-s20) (request "POST" "/api/agents" (hash) alice-session-2 #t))
     (check-equal? s20 "401")
 
+    ;; A signed-out session stays on file flagged offline; its token is
+    ;; rejected until the session is reopened, and reopening restores it.
+    (define-values (r1 rb1 rc1) (request "POST" "/api/account/login" (hash 'name "Alice" 'password "alice-password-2")
+                                         #f #f "Troupe-test/1"))
+    (check-equal? r1 "200")
+    (define reopen-token (cadr (regexp-match #px"troupe_session=([0-9a-f]+)" rc1)))
+    (define-values (r2 rb2 ignore-r2) (request "POST" "/api/account/sessions" (hash) reopen-token))
+    (check-equal? r2 "200")
+    (define reopen-row (for/or ([x (in-list (hash-ref rb2 'sessions))]
+                                #:when (hash-ref x 'current #f)) x))
+    (check-not-false reopen-row)
+    (define reopen-id (hash-ref reopen-row 'id))
+    (check-false (hash-ref reopen-row 'offline #f))
+
+    ;; Sign the test device out: the row still lists, marked offline, and
+    ;; its token stops working.
+    (define-values (r3 rb3 ignore-r3) (request "POST" "/api/account/sessions/close" (hash 'id reopen-id) reopen-token))
+    (check-equal? r3 "200")
+    (define-values (r4 rb4 ignore-r4) (request "POST" "/api/account/sessions" (hash) admin-session #t))
+    (define offline-row (for/or ([x (in-list (hash-ref rb4 'sessions))]
+                                 #:when (string-prefix? (hash-ref x 'id "") reopen-id)) x))
+    (check-not-false offline-row)
+    (check-true (hash-ref offline-row 'offline #f))
+    (define-values (r5 rb5 ignore-r5) (request "POST" "/api/agents" (hash) reopen-token #t))
+    (check-equal? r5 "401")
+    (check-equal? (hash-ref rb5 'code) "account-required")
+
+    ;; Reopen (the admin restores the signed-out device): the row is
+    ;; active again and its token works.
+    (define-values (r6 rb6 ignore-r6) (request "POST" "/api/account/sessions/reopen" (hash 'id reopen-id) admin-session #t))
+    (check-equal? r6 "200")
+    (check-equal? (hash-ref (hash-ref rb6 'session) 'id) reopen-id)
+    (check-false (hash-ref (hash-ref rb6 'session) 'offline #f))
+    (define-values (r7 rb7 ignore-r7) (request "POST" "/api/agents" (hash) reopen-token #t))
+    (check-equal? r7 "200")
+
+    ;; An unknown session id answers 404 not-found; a member cannot reopen
+    ;; another account's session.
+    (define-values (r8 rb8 ignore-r8) (request "POST" "/api/account/sessions/reopen" (hash 'id "n_missing") admin-session #t))
+    (check-equal? r8 "404")
+    (check-equal? (hash-ref rb8 'code) "not-found")
+    (define-values (a1 ab1 ignore-a1) (request "POST" "/api/account/sessions" (hash) admin-session #t))
+    (define admin-row (for/or ([x (in-list (hash-ref ab1 'sessions))] #:when (hash-ref x 'current #f)) x))
+    (define-values (a2 ab2 ignore-a2) (request "POST" "/api/account/sessions/reopen" (hash 'id (hash-ref admin-row 'id)) reopen-token))
+    (check-equal? a2 "403")
+
     ;; Each account's roster comes from its own file: an agent stored for one
 ;; account is seen by that account only, and the default account's file
 ;; does not leak into it.
@@ -245,6 +293,35 @@
 (with-account default-account
   (lambda ()
     (check-false (for/or ([m (in-list (agents-now))]) (string=? (agents:agent-id m) "carol-agent")))))
+
+    ;; A freshly registered account lands in its own workspace: a second
+    ;; sign-in does not fall back to the default workspace, and its roster
+    ;; route answers 200.
+    (define-values (m1 mb1 ignore-m1) (request "POST" "/api/platform/registration-mode" (hash 'mode "open") admin-session #t))
+    (check-equal? m1 "200")
+    (define-values (g1 gb1 gc1) (request "POST" "/api/account/register" (hash 'name "Rookie" 'password "rookie-pass-123")))
+    (check-equal? g1 "200")
+    (define rookie-ws (hash-ref (hash-ref gb1 'workspace) 'id))
+    (define-values (g2 gb2 gc2) (request "POST" "/api/account/login" (hash 'name "Rookie" 'password "rookie-pass-123")
+                                          #f #f "Troupe-test/2"))
+    (check-equal? g2 "200")
+    (define rookie-token (cadr (regexp-match #px"troupe_session=([0-9a-f]+)" gc2)))
+    (define-values (g3 gb3 ignore-g3) (request "POST" "/api/workspaces" (hash) rookie-token))
+    (check-equal? g3 "200")
+    (check-equal? (hash-ref gb3 'current) rookie-ws)
+    (check-not-equal? (hash-ref gb3 'current) "default")
+    (define-values (g4 gb4 ignore-g4) (request "POST" "/api/agents" (hash) rookie-token #t))
+    (check-equal? g4 "200")
+
+    ;; A plan whose deadline has passed reports expired at read time,
+    ;; without restarting the server.
+    (define past (- (current-seconds) 60))
+    (define-values (p1 pb1 ignore-p1) (request "POST" "/api/platform/workspaces/plan"
+                                               (hash 'id "default" 'seats 0 'nodes 0 'expiresAt past)
+                                               admin-session #t))
+    (check-equal? p1 "200")
+    (define-values (p2 pb2 ignore-p2) (request "POST" "/api/account/me" (hash) admin-session #t))
+    (check-equal? (hash-ref (hash-ref pb2 'workspacePlan) 'expired) #t)
 
 (shutdown))
   (delete-directory/files root))

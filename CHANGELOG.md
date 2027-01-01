@@ -5,6 +5,12 @@ root `VERSION` file and `troupe/core/version.rkt` always hold the same value.
 
 ## [Unreleased]
 
+- **Sessions & workspaces**: a signed-out device session stays on file
+  flagged `offline` and can be reopened (`api/account/sessions/reopen`);
+  a session whose recorded workspace is no longer a membership falls back
+  to the account's first workspace at sign-in and request scope; plan
+  expiry is compared against the live clock instead of the boot-time
+  snapshot.
 - **Server entry**: `racket server.rkt --public` listens on loopback
   for a reverse proxy (Caddy, nginx) that terminates TLS and forwards
   `X-Forwarded-Proto`; sign-in cookies then carry `Secure`. The token

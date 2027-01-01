@@ -190,18 +190,19 @@
       (lambda ()
         (check-not-false (member "conv-project" (history-conversations)))))
 
-    ;; Guard: after Alice is removed from the project, her session still
-    ;; points there, so a protected route is refused with not-a-member.
+    ;; After Alice is removed from the project, her session still points
+    ;; there: the request scope falls back to her remaining workspace
+    ;; instead of refusing every route.
     (define-values (to-proj-s to-proj-j) (post "/api/workspaces/switch" (hash 'id project-id) alice))
     (check-equal? to-proj-s "200")
     (define-values (rm-s rm-j) (post "/api/workspaces/members/remove" (hash 'id project-id 'account "Alice") admin))
     (check-equal? rm-s "200")
     (define-values (guard-s guard-j) (post "/api/agents" (hash) alice))
-    (check-equal? guard-s "403")
-    (check-equal? (hash-ref guard-j 'code) "not-a-member")
-    ;; The workspaces route itself stays reachable so the session can recover.
+    (check-equal? guard-s "200")
+    ;; The session reports the fallback workspace.
     (define-values (ws-still-s ws-still-j) (post "/api/workspaces" (hash) alice))
     (check-equal? ws-still-s "200")
+    (check-equal? (hash-ref ws-still-j 'current) "default")
 
     ;; Bob was never added to the project; his view of it stays hidden.
     (define-values (bob-ws-s bob-ws-j) (post "/api/workspaces" (hash) bob))
