@@ -105,6 +105,10 @@
 
 (define (turn-running? id) (hash-has-key? active-turns id))
 
+;; The custodian build threads run under: the server's, not a page
+;; connection's, so the turn survives the response that started it.
+(define app-custodian (current-custodian))
+
 (define stored-apps (make-hash))   ;; apps file -> stored record list
 
 (define (apps-dir)
@@ -415,7 +419,10 @@ The page itself is still shown in a sandbox that cannot reach Troupe's own pages
   ;; and its outcome write back to this account's files, not the defaults.
   (define snapshot (account-snapshot (current-account) (current-workspace-id)))
   (hash-set! active-turns id #t)
-  (thread
+  ;; The build outlives the request that started it: a thread under the
+  ;; connection's custodian is shut down with the response before it runs.
+  (parameterize ([current-custodian app-custodian])
+   (thread
    (lambda ()
      (dynamic-wind
       void
@@ -441,7 +448,7 @@ The page itself is still shown in a sandbox that cannot reach Troupe's own pages
                       (if (string=? (application-status next) "failed")
                           (struct-copy application next [error (format "the turn ended without an entry page in ~a" (application-source a))])
                           next))])))))
-      (lambda () (hash-remove! active-turns id))))))
+      (lambda () (hash-remove! active-turns id)))))))
 
 ;; A "building" record with no running turn was interrupted (server restart,
 ;; archived mid-turn, dead thread): mark it failed with a retry prompt.
