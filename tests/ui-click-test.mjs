@@ -398,6 +398,109 @@ async function chatChecks(width, label) {
   check(label + ': no tool result ends with a dangling ·', tools.every((t) => !/·\s*$/.test(t.result)), JSON.stringify(tools));
 }
 
+async function toolExpandChecks(width, label) {
+  await open('/index.html?view=chat&chat=digest&lang=zh', width);
+
+  const initial = await evalJs(`(() => [...document.querySelectorAll('details.tool, details.thoughts')].map(d => ({
+    kind: d.className, open: d.open,
+    caret: !!d.querySelector('summary .caret'),
+    rows: d.querySelectorAll('.tool-row').length,
+    meta: d.querySelectorAll('.meta-chip').length,
+    more: !!d.querySelector('.output-more'),
+    items: d.querySelectorAll('.thought-item').length
+  })))()`);
+  check(label + ': every entry has an expand caret', initial.every((d) => d.caret), JSON.stringify(initial));
+  check(label + ': finished entries start folded', initial.filter((d) => d.kind === 'tool').every((d) => d.open === false), JSON.stringify(initial));
+  check(label + ': thoughts start folded', initial.filter((d) => d.kind === 'thoughts').every((d) => d.open === false), JSON.stringify(initial));
+  check(label + ': tool body exposes the command row', initial.some((d) => d.rows > 0), JSON.stringify(initial));
+  check(label + ': tool body exposes an exit code chip', initial.some((d) => d.meta > 0), JSON.stringify(initial));
+  check(label + ': long output offers a show-all toggle', initial.some((d) => d.more), JSON.stringify(initial));
+
+  // Answer the pending inline card before the rows underneath are reachable.
+  await evalJs(`(() => { const d = document.querySelector('.decision.confirm-card:not(.answered)'); const b = d && d.querySelector('.options button'); if (b) b.click(); })()`);
+  await sleep(200);
+  await evalJs(`(() => { const t = document.getElementById('transcript'); if (t) t.scrollTop = 0; })()`);
+  await sleep(100);
+
+  // The whole summary is the tap target: its centre reaches the summary, the
+  // row height meets the touch target, and tapping opens then folds it.
+  const first = await evalJs(`(() => {
+    const s = document.querySelector('details.tool summary'); const r = s.getBoundingClientRect();
+    const x = r.x + r.width / 2, y = r.y + r.height / 2; const top = document.elementFromPoint(x, y);
+    return { x, y, h: r.height, onSummary: !!(top && top.closest && top.closest('summary')) };
+  })()`);
+  const minH = width < 720 ? 44 : 40;
+  check(label + ': tool row centre reaches the summary', !!first && first.onSummary, JSON.stringify(first));
+  check(label + ': summary meets the touch row height', !!first && first.h >= minH, JSON.stringify(first));
+  await evalJs(`document.querySelector('details.tool summary').click()`);
+  const opened = await evalJs(`document.querySelector('details.tool').open`);
+  check(label + ': tapping a tool row expands it', opened === true, String(opened));
+  const bodyShown = await evalJs(`(() => { const b = document.querySelector('details.tool .tool-body'); return !!b; })()`);
+  check(label + ': expanded body renders the detail panel', bodyShown === true, String(bodyShown));
+  const more = await evalJs(`(() => { const d = document.querySelector('details.tool'); const b = d.querySelector('.output-more'); if (!b) return null; const pre = d.querySelector('pre'); const before = pre.textContent.length; b.click(); return { before, after: pre.textContent.length, label: b.textContent }; })()`);
+  check(label + ': long output show-all reveals the full text', !!more && more.after > more.before, JSON.stringify(more));
+  await evalJs(`document.querySelector('details.tool summary').click()`);
+  const folded = await evalJs(`document.querySelector('details.tool').open`);
+  check(label + ': tapping again folds the row', folded === false, String(folded));
+
+  // Thoughts group: tap to list every original note.
+  await evalJs(`document.querySelector('details.thoughts summary').click()`);
+  const thoughts = await evalJs(`(() => { const d = document.querySelector('details.thoughts'); return { open: d.open, items: [...d.querySelectorAll('.thought-item')].map((i) => i.querySelector('.thought-text').textContent.trim()) }; })()`);
+  check(label + ': thoughts expand to list each note', thoughts.open === true && thoughts.items.length === 3 && thoughts.items.every(Boolean), JSON.stringify(thoughts));
+
+  // Running entry opens on its own; folds again once it finishes.
+  await open('/index.html?view=chat&chat=digest&demo=working&lang=zh', width);
+  const run = await evalJs(`(() => { const items = threads[current.chat] || []; const t = items.find((i) => i.type === 'tool' && i.state === 'running'); return { found: !!t, cmd: t ? t.cmd : '' }; })()`);
+  check(label + ': running fixture entry is present', !!run && run.found, JSON.stringify(run));
+  const runOpen = await evalJs(`(() => { const d = [...document.querySelectorAll('details.tool')].find((x) => /troupe run/.test(x.querySelector('.cmd').textContent)); return d ? d.open : null; })()`);
+  check(label + ': running entry auto-expands', runOpen === true, String(runOpen));
+  const exposed = await evalJs(`typeof renderThread === 'function' && typeof threads !== 'undefined'`);
+  check(label + ': thread fixture and renderer are reachable for the finish probe', exposed === true, String(exposed));
+  await evalJs(`(() => { const t = (threads[current.chat] || []).find((i) => i.type === 'tool' && i.state === 'running'); if (t) { t.state = 'done'; t.expanded = false; } renderThread(); })()`);
+  const after = await evalJs(`(() => { const d = [...document.querySelectorAll('details.tool')].find((x) => /troupe run/.test(x.querySelector('.cmd').textContent)); return d ? d.open : null; })()`);
+  check(label + ': entry folds after it finishes', after === false, String(after));
+}
+
+async function decisionChecks(width, label) {
+  // Label maps: permission option ids and tool kinds localize to zh.
+  const labels = await evalJs(`(() => ({
+    allow: optionLabel('allow_once'), reject: optionLabel('reject_once'), stop: optionLabel('reject_always'),
+    kind: kindLabel('execute')
+  }))()`);
+  check(label + ': permission options localize to zh', labels.allow === '允许一次' && labels.reject === '拒绝' && labels.stop === '拒绝并停止', JSON.stringify(labels));
+  check(label + ': tool kind localizes to zh', labels.kind === '执行命令', JSON.stringify(labels));
+
+  // Pending confirmation: the card and its button row stay inside the viewport.
+  await open('/index.html?view=chat&chat=digest&lang=zh', width);
+  await evalJs(`(() => { threads[current.chat] = [{ type: 'decision', kind: 'confirm', pending: true,
+    q: { zh: 'Bash', en: 'Bash' }, detail: '执行命令',
+    options: [{ t: { zh: '允许一次', en: 'Allow once' }, v: 'allow_once' }, { t: { zh: '拒绝', en: 'Reject' }, v: 'reject_once' }, { t: { zh: '拒绝并停止', en: 'Reject and stop' }, v: 'reject_always' }] }]; renderThread(); })()`);
+  const pending = await evalJs(`(() => {
+    const card = document.querySelector('.decision.confirm-card');
+    if (!card) return null;
+    const btns = [...card.querySelectorAll('.options button')].map((b) => { const x = b.getBoundingClientRect(); return { label: b.textContent.trim(), right: Math.round(x.right) }; });
+    return { scrollW: card.scrollWidth, w: window.innerWidth, labels: btns.map((b) => b.label),
+      inside: card.scrollWidth <= window.innerWidth + 1 && btns.every((b) => b.right <= window.innerWidth + 1),
+      detail: card.querySelector('.detail').textContent.trim() };
+  })()`);
+  check(label + ': pending card stays inside the viewport', !!pending && pending.inside, JSON.stringify(pending));
+  check(label + ': pending card shows Chinese option buttons', !!pending && pending.labels.join('|') === '允许一次|拒绝|拒绝并停止', JSON.stringify(pending));
+  check(label + ': pending card shows the localized kind', !!pending && pending.detail === '执行命令', JSON.stringify(pending));
+
+  // Decided history entry: answer shown, no buttons, no modal backdrop.
+  await evalJs(`(() => { threads[current.chat] = [{ type: 'decision', kind: 'confirm', pending: false,
+    q: { zh: 'Bash', en: 'Bash' }, detail: '执行命令', answered: '允许一次',
+    options: [{ t: { zh: '允许一次', en: 'Allow once' }, v: 'allow_once' }] }]; renderThread(); })()`);
+  const decided = await evalJs(`(() => {
+    const card = document.querySelector('.decision');
+    if (!card) return null;
+    return { buttons: card.querySelectorAll('.options button').length, answer: (card.querySelector('.answer .a') || {}).textContent || '', modal: !!document.querySelector('.confirm'), header: card.querySelector('.kind').textContent.trim() };
+  })()`);
+  check(label + ': decided history question hides its buttons', !!decided && decided.buttons === 0, JSON.stringify(decided));
+  check(label + ': decided question shows the picked answer', !!decided && /允许一次/.test(decided.answer), JSON.stringify(decided));
+  check(label + ': decided question is not the modal backdrop', !!decided && !decided.modal, JSON.stringify(decided));
+}
+
 async function headerTwoLineChecks(width, label) {
   // The phone header is two lines only: line 1 title, line 2 subtitle · pills.
   // The pill row sits on the subtitle's own line (no wrapped third line), and
@@ -617,6 +720,10 @@ try {
   await agentMenuFlow(390, 'phone 390');
   await chatChecks(1280, 'desktop 1280');
   await chatChecks(390, 'phone 390');
+  await toolExpandChecks(1280, 'desktop 1280');
+  await toolExpandChecks(390, 'phone 390');
+  await decisionChecks(1280, 'desktop 1280');
+  await decisionChecks(390, 'phone 390');
   await headerTwoLineChecks(390, 'phone 390');
   await headerTwoLineChecks(360, 'phone 360');
   await appsChecks(1280, 'desktop 1280');

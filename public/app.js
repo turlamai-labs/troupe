@@ -11,6 +11,30 @@ var lang = 'zh';
 var $ = function (id) { return document.getElementById(id); };
 function L(zh, en) { return lang === 'zh' ? zh : en; }
 function S(pair) { if (!pair) return ''; return typeof pair === 'string' ? pair : (lang === 'zh' ? pair.zh : pair.en); }
+// Permission option ids and tool kinds arrive from the engine in English;
+// map them to the interface language, falling back to the raw label.
+var OPTION_LABELS = {
+  allow_once: ['允许一次', 'Allow once'],
+  allow_always: ['始终允许', 'Allow always'],
+  reject_once: ['拒绝', 'Reject'],
+  reject_always: ['拒绝并停止', 'Reject and stop'],
+  reject: ['拒绝', 'Reject'],
+  allow: ['允许', 'Allow'],
+  refused: ['已拒绝', 'Refused']
+};
+function optionLabel(id, fallback) {
+  var m = OPTION_LABELS[String(id || '').toLowerCase()];
+  return m ? L(m[0], m[1]) : (fallback != null && fallback !== '' ? String(fallback) : String(id || ''));
+}
+var KIND_LABELS = {
+  read: ['读取', 'Read'], edit: ['编辑', 'Edit'], write: ['写入', 'Write'],
+  execute: ['执行命令', 'Run a command'], bash: ['运行命令', 'Run a command'],
+  search: ['搜索', 'Search'], web: ['网页', 'Web']
+};
+function kindLabel(k) {
+  var m = KIND_LABELS[String(k || '').toLowerCase()];
+  return m ? L(m[0], m[1]) : (k ? String(k) : '');
+}
 function h(tag, cls, text) {
   var e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -233,12 +257,15 @@ var threads = {
     { type: 'user', text: { zh: '看一下昨天合进 main 的 PR，整理一份日报。', en: 'Look at the PRs merged into main yesterday and write a digest.' } },
     { type: 'agent', text: { zh: '好，我先列出昨天的提交和合并记录。', en: 'Sure. First the commits and merges from yesterday.' } },
     // Consecutive thinking/status notes collapse into one summary row.
-    { type: 'tool', kind: 'think', title: '继续处理任务中', state: 'done' },
-    { type: 'tool', kind: 'think', title: '继续处理任务中', state: 'done' },
-    { type: 'tool', kind: 'think', title: '继续处理任务中', state: 'done' },
-    { type: 'tool', kind: 'execute', title: 'git log', cmd: 'git log --since=yesterday --oneline main', state: 'done', ms: '0.4s',
-      out: 'a1f2c9e release: 0.3.0 to staging\n9b8c7d1 fix: settings file falls back to defaults\n7c6d5e4 feat: signed update feed' },
-    { type: 'tool', kind: 'search', title: '', cmd: 'gh pr list --state merged --limit 20 --json number,title', state: 'done', ms: '1.1s',
+    { type: 'tool', kind: 'think', title: '继续处理任务中', state: 'done', atStart: '09:40:12', atEnd: '09:40:14', ms: '2s',
+      thought: '先看昨天合进 main 的提交，确认有哪些 PR 进了线。' },
+    { type: 'tool', kind: 'think', title: '继续处理任务中', state: 'done', atStart: '09:40:14', atEnd: '09:40:16', ms: '2s',
+      thought: '再查这些 PR 的合并标题和跟进事项，凑成日报条目。' },
+    { type: 'tool', kind: 'think', title: '继续处理任务中', state: 'done', atStart: '09:40:16', atEnd: '09:40:18', ms: '2s',
+      thought: '最后把没关闭的测试失败单独标出来，提醒 Reviewer 复核。' },
+    { type: 'tool', kind: 'execute', title: 'git log', cmd: 'git log --since=yesterday --oneline main', state: 'done', ms: '0.4s', exitCode: 0,
+      out: 'a1f2c9e release: 0.3.0 to staging\n9b8c7d1 fix: settings file falls back to defaults\n7c6d5e4 feat: signed update feed\n31e8a02 refactor: split engine record lookup\n5d0c7be fix: quiet hours settings schema\n88f1d20 chore: update dev dependencies\n2a4e91f feat: workspace roster refresh' },
+    { type: 'tool', kind: 'search', title: '', cmd: 'gh pr list --state merged --limit 20 --json number,title', state: 'done', ms: '1.1s', exitCode: 0,
       out: '[{"number":412,"title":"Signed update feed"},{"number":409,"title":"Settings fallback"}]' },
     { type: 'tool', kind: 'read', title: '', cmd: 'notes/digest-2026-12-24.md', state: 'done', ms: '' },
     { type: 'handoff', to: 'reviewer', text: { zh: '请 <b>Reviewer</b> 复核 #412 没过的测试', en: 'Asked <b>Reviewer</b> to check the failing test in #412' }, done: true },
@@ -252,7 +279,7 @@ var threads = {
   ],
   build: [
     { type: 'user', text: { zh: '构建挂了，修一下。', en: 'The build is broken, fix it.' } },
-    { type: 'tool', cmd: 'raco test shared/engine/', state: 'fail', ms: '3m 12s', out: 'raco test: subprocess failed\n  shared/engine/updater-test.rkt: check-equal? failed' },
+    { type: 'tool', cmd: 'raco test shared/engine/', state: 'fail', ms: '3m 12s', exitCode: 1, out: 'raco test: subprocess failed\n  shared/engine/updater-test.rkt: check-equal? failed' },
     { type: 'error', title: { zh: '这一轮没有完成', en: 'This turn did not finish' }, text: { zh: '引擎节点在超时时间内没有回应。你发的消息还在，可以直接重试。', en: 'The engine node did not answer within the timeout. Your message is still here; retry when ready.' } }
   ],
   deps: [
@@ -739,7 +766,7 @@ function renderChatHead() {
     if (thread[i].type === 'agent' || thread[i].type === 'user') break;
   }
   var st = convState[c.id] || (c.state === 'failed' ? 'failed' : 'idle');
-  var pending = thread.some(function (it) { return it.type === 'decision' && !it.answered; });
+  var pending = thread.some(function (it) { return it.type === 'decision' && !it.answered && it.pending !== false; });
   var errKind = '';
   if (lastError && st !== 'working' && st !== 'offline') {
     errKind = /超时/.test(S(lastError.text || lastError.title || '')) ? 'timeout' : 'error';
@@ -788,38 +815,113 @@ function toolIconFor(it) {
   if (isThought(it)) return 'think';
   return 'terminal';
 }
+function toolCaret() {
+  var c = h('span', 'caret');
+  c.appendChild(icon('chevron'));
+  return c;
+}
+// A labelled meta chip in the expanded body; rendered only when present.
+function metaChip(label, value) {
+  if (value == null || value === '') return null;
+  var chip = h('span', 'meta-chip');
+  chip.appendChild(h('span', 'meta-k', label));
+  chip.appendChild(document.createTextNode(String(value)));
+  return chip;
+}
+var OUT_LINES = 5, OUT_CHARS = 300;
+// Long output: a short summary up front, with a toggle to reveal the rest.
+function outputBlock(out) {
+  var box = h('div', 'tool-output');
+  var full = String(out);
+  var lines = full.split('\n');
+  var long = lines.length > OUT_LINES || full.length > OUT_CHARS;
+  var summary = long ? lines.slice(0, OUT_LINES).join('\n').slice(0, OUT_CHARS) : full;
+  var pre = h('pre', null, summary);
+  box.appendChild(pre);
+  if (long) {
+    var more = h('button', 'output-more', L('展开全量', 'Show all'));
+    more.addEventListener('click', function (e) {
+      e.preventDefault(); e.stopPropagation();
+      var open = box.classList.toggle('full');
+      pre.textContent = open ? full : summary;
+      more.textContent = open ? L('收起', 'Collapse') : L('展开全量', 'Show all');
+    });
+    box.appendChild(more);
+  }
+  return box;
+}
+function toolBody(it) {
+  var body = h('div', 'tool-body');
+  var detail = false;
+  if (it.cmd) {
+    var row = h('div', 'tool-row');
+    row.appendChild(h('span', 'meta-k', L('命令', 'Command')));
+    row.appendChild(h('span', 'tool-cmd', it.cmd));
+    body.appendChild(row); detail = true;
+  }
+  var meta = h('div', 'tool-meta');
+  var ms = metaChip(L('耗时', 'Duration'), it.ms);
+  var ec = metaChip(L('退出码', 'Exit code'), it.exitCode);
+  if (ms) meta.appendChild(ms);
+  if (ec) meta.appendChild(ec);
+  if (meta.childNodes.length) { body.appendChild(meta); detail = true; }
+  if (it.atStart || it.atEnd) {
+    var times = h('div', 'tool-row');
+    times.appendChild(h('span', 'meta-k', L('时间', 'Time')));
+    times.appendChild(h('span', 'tool-cmd', (it.atStart || '?') + ' → ' + (it.atEnd || '?')));
+    body.appendChild(times); detail = true;
+  }
+  if (it.out) { body.appendChild(outputBlock(it.out)); detail = true; }
+  if (!detail) body.appendChild(h('div', 'tool-empty', L('没有可展开的详情。', 'No detail available.')));
+  return body;
+}
 function elTool(it) {
   var d = h('details', 'tool');
+  var running = it.state === 'running';
+  // Running rows open by themselves; finished rows stay folded unless the
+  // user pinned them open. The toggle event persists the user's choice.
+  d.open = running ? true : it.expanded === true;
   var s = document.createElement('summary');
   s.appendChild(icon(toolIconFor(it)));
   // The hub forwards the node's tool title (#91); fall back to the kind
   // (command) when no title was sent.
   var title = it.title || it.cmd || it.kind || '';
   s.appendChild(h('span', 'cmd', title));
-  var running = it.state === 'running';
   var r = h('span', 'result ' + (it.state === 'fail' ? 'fail' : running ? 'running' : ''));
   var label = it.state === 'done' ? L('完成', 'done') : it.state === 'fail' ? L('失败', 'failed') : L('运行中…', 'running…');
   // The duration/detail is a suffix after the label; the separator is
   // printed only when a detail follows, never as a dangling " ·".
   r.textContent = it.ms ? label + ' · ' + it.ms : label;
   s.appendChild(r);
+  s.appendChild(toolCaret());
   d.appendChild(s);
-  if (it.out) d.appendChild(h('pre', null, it.out));
+  d.appendChild(toolBody(it));
+  d.addEventListener('toggle', function () { it.expanded = d.open; });
   return d;
 }
 // A collapsed run of consecutive thinking/status notes: one summary line that
 // expands on tap to list each note.
 function elThoughts(group) {
   var d = h('details', 'thoughts');
+  var running = group.some(function (it) { return it.state === 'running'; });
+  d.open = running ? true : group.expanded === true;
   var s = document.createElement('summary');
   s.appendChild(icon('think'));
   s.appendChild(h('span', 'cmd', L('思考中', 'Thinking') + ' ×' + group.length));
+  s.appendChild(toolCaret());
+  d.appendChild(s);
   var list = h('div', 'thought-list');
   group.forEach(function (it) {
-    list.appendChild(h('div', 'thought-item', S(it.title || it.cmd || it.kind || '')));
+    var item = h('div', 'thought-item');
+    item.appendChild(h('div', 'thought-text', it.thought || it.title || it.cmd || it.kind || ''));
+    var parts = [];
+    if (it.ms) parts.push(it.ms);
+    if (it.atStart) parts.push(it.atStart + (it.atEnd ? ' → ' + it.atEnd : ''));
+    if (parts.length) item.appendChild(h('div', 'thought-meta', parts.join(' · ')));
+    list.appendChild(item);
   });
-  d.appendChild(s);
   d.appendChild(list);
+  d.addEventListener('toggle', function () { group.expanded = d.open; });
   return d;
 }
 // A card an application answered a tool call with: data the app gave,
@@ -867,19 +969,28 @@ function elArtifact(it) {
   return b;
 }
 function elDecision(it) {
-  var d = h('div', 'decision ' + (it.kind === 'confirm' ? 'confirm ' : '') + (it.answered ? 'answered' : ''));
+  // Buttons belong only to the in-flight question. A history record is
+  // decided: show the picked answer (or the refused fallback), no actions.
+  var pending = !it.answered && it.pending !== false;
+  // The card stays inline in the thread; confirmations only carry the
+  // warning edge, not the fixed modal backdrop used by confirmDialog.
+  var d = h('div', 'decision' + (it.kind === 'confirm' && pending ? ' confirm-card' : '') + (pending ? '' : ' answered'));
   var kind = h('span', 'kind'); kind.appendChild(icon(it.kind === 'confirm' ? 'alert' : 'chat'));
-  kind.appendChild(document.createTextNode(it.kind === 'confirm' ? L('需要你确认', 'Confirm') : L('智能体问你', 'Asked you')));
+  kind.appendChild(document.createTextNode(pending
+    ? (it.kind === 'confirm' ? L('需要你确认', 'Confirm') : L('智能体问你', 'Asked you'))
+    : L('已决定', 'Decided')));
   d.appendChild(kind);
   var q = h('div', 'q'); q.textContent = S(it.q);
   if (it.detail) q.appendChild(h('div', 'detail', S(it.detail)));
   d.appendChild(q);
-  if (it.answered) {
+  if (it.answered || !pending) {
     var ans = h('div', 'answer'); ans.appendChild(icon('check'));
-    var aa = h('span', 'a'); aa.textContent = typeof it.answered === 'string' ? L(it.answered, it.answeredEn || it.answered) : S(it.answered);
+    var aa = h('span', 'a');
+    aa.textContent = it.answered ? (typeof it.answered === 'string' ? it.answered : S(it.answered)) : L('已拒绝', 'Refused');
     ans.appendChild(aa); ans.appendChild(h('span', 'expiry', L('已回答', 'answered')));
     d.appendChild(ans);
-  } else {
+  }
+  if (pending) {
     var opts = h('div', 'options');
     it.options.forEach(function (o, i) {
       var label = typeof o === 'string' ? o : S(o.t);
@@ -903,6 +1014,7 @@ function elDecision(it) {
 }
 function answer(node, it, label, value) {
   it.answered = label;
+  it.pending = false;
   // A live engine question is answered through the Core.
   if (it.onAnswer && value) it.onAnswer(value);
   var fresh = elDecision(it); node.replaceWith(fresh);
@@ -1055,11 +1167,30 @@ function fromEvent(e) {
   if (e.type === 'aborted') return { type: 'aborted', text: t(e.text || '') };
   if (e.type === 'instructions') return { type: 'instructions', text: t(e.text || '') };
   if (e.type === 'card') return { type: 'card', app: e.app || '', tool: e.tool || '', card: e.card || {} };
-  if (e.type === 'tool') return { type: 'tool', id: e.toolCallId, title: e.title || '', kind: e.kind || '', state: e.status === 'completed' ? 'done' : e.status === 'failed' ? 'fail' : 'done', ms: '' };
+  if (e.type === 'tool') return {
+    type: 'tool', id: e.toolCallId, title: e.title || '', kind: e.kind || '',
+    state: e.status === 'completed' ? 'done' : e.status === 'failed' ? 'fail' : 'done',
+    // Detail fields are read defensively: the stored event currently carries
+    // only title/kind/status, so command, output, exit code and timing stay
+    // blank until the backend forwards them.
+    cmd: e.command || e.cmd || '', out: e.output || e.out || '',
+    exitCode: e.exitCode != null ? e.exitCode : null,
+    ms: e.duration || e.ms || '', atStart: e.startedAt || e.atStart || '',
+    atEnd: e.endedAt || e.atEnd || '', thought: e.thought || e.text || ''
+  };
   if (e.type === 'question') {
-    var chosen = e.answer === 'refused' ? L('已拒绝', 'refused') : e.answer;
-    return { type: 'decision', kind: e.kind === 'edit' || e.kind === 'execute' ? 'confirm' : 'ask', q: t(e.title), detail: e.kind,
-      options: (e.options || []).map(function (o) { return { t: t(o), v: o }; }), answered: chosen };
+    // A history record is a decided entry: it carries the picked option (or
+    // "refused") and never shows buttons again. Only the live in-flight
+    // question stays pending.
+    var decided = e.answer != null && e.answer !== '';
+    var chosen = decided ? optionLabel(e.answer, e.answer === 'refused' ? L('已拒绝', 'Refused') : e.answer) : null;
+    return { type: 'decision', kind: e.kind === 'edit' || e.kind === 'execute' ? 'confirm' : 'ask',
+      q: t(e.title), detail: kindLabel(e.kind), pending: false, answered: chosen,
+      options: (e.options || []).map(function (o) {
+        var id = typeof o === 'object' && o ? (o.optionId || o.id) : o;
+        var name = typeof o === 'object' && o ? o.name : o;
+        return { t: t(optionLabel(id, name)), v: id };
+      }) };
   }
   return { type: 'error', title: t(L('引擎没有回答', 'The engine did not answer')), text: t(e.text) };
 }
@@ -1257,8 +1388,16 @@ function toolLive(c, j) {
     items.splice(Math.max(0, items.length - 1), 0, t);
   }
   if (j.title) t.title = j.title;
+  if (j.command) t.cmd = j.command;
+  if (j.output) t.out = j.output;
+  if (j.exitCode != null) t.exitCode = j.exitCode;
+  if (j.duration) t.ms = j.duration;
+  var finished = j.status === 'completed' || j.status === 'failed';
   if (j.status === 'completed') t.state = 'done';
   else if (j.status === 'failed') t.state = 'fail';
+  // A running entry stays open while live; once it ends it folds away again,
+  // unless the user manually pinned it open.
+  if (finished) t.expanded = false;
   renderThread();
 }
 function finishTurn(c) {
@@ -1285,10 +1424,10 @@ function finishTurn(c) {
 // The engine asks before editing or running something: a confirmation
 // card in the thread, answered with the option the owner picks.
 function askLive(c, j) {
-  var detail = j.kind === 'edit' ? L('修改文件', 'Edit files') : j.kind === 'execute' ? L('运行命令', 'Run a command') : j.kind;
+  var detail = kindLabel(j.kind);
   if (document.hidden) pageNotify(L('智能体在等你回答', 'An agent waits for your answer'), j.title, true);
-  threads[c.id].push({ type: 'decision', kind: 'confirm', q: { zh: j.title, en: j.title }, detail: detail,
-    options: j.options.map(function (o) { return { t: { zh: o.name, en: o.name }, v: o.optionId }; }),
+  threads[c.id].push({ type: 'decision', kind: 'confirm', q: { zh: j.title, en: j.title }, detail: detail, pending: true,
+    options: j.options.map(function (o) { return { t: t(optionLabel(o.optionId, o.name)), v: o.optionId }; }),
     onAnswer: function (v) {
       fetch('/api/chat/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ conversation: c.id, optionId: v }) });
