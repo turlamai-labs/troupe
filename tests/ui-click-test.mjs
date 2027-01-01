@@ -583,6 +583,37 @@ async function welcomeChecks(width, label) {
   check(label + ': draft does not take a sidebar row', state.rows.every(r => r !== '空白对话' && !/新对话/.test(r)), JSON.stringify(state.rows));
 }
 
+const AUDIT_VIEWS = [
+  '/index.html?view=chat&chat=digest&lang=zh',
+  '/index.html?view=agents&lang=zh',
+  '/index.html?view=apps&lang=zh',
+  '/index.html?view=schedules&lang=zh',
+  '/index.html?view=settings&tab=account&lang=zh',
+  '/index.html?view=settings&tab=engines&lang=zh',
+  '/index.html?view=settings&tab=access&lang=zh',
+  '/index.html?view=settings&tab=devices&lang=zh',
+  '/index.html?view=settings&tab=notify&lang=zh',
+  '/index.html?view=settings&tab=connectors&lang=zh',
+  '/index.html?view=settings&tab=channels&lang=zh'
+];
+async function controlAuditChecks(width, label) {
+  for (const url of AUDIT_VIEWS) {
+    await open(url, width);
+    const scan = await evalJs(`(() => {
+      const banned = /本机|这台电脑|这台机器|undefined|NaN/;
+      const vw = innerWidth, overflow = [];
+      document.querySelectorAll('button,input,select,textarea,.nav-item,.pill,.card,.tool,.thoughts,.decision').forEach((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.width && r.right > vw + 1) overflow.push(el.tagName + '.' + (el.className || '').toString().slice(0, 24));
+      });
+      const m = (document.body.innerText || '').match(banned);
+      return { banned: m ? m[0] : null, overflow, vw };
+    })()`);
+    check(label + ' ' + url.split('view=')[1].split('&')[0] + ': no banned copy or undefined', !scan.banned, JSON.stringify(scan.banned));
+    check(label + ' ' + url.split('view=')[1].split('&')[0] + ': controls stay in the viewport', scan.overflow.length === 0, JSON.stringify(scan.overflow));
+  }
+}
+
 async function settingsChecks(width, label) {
   await open('/index.html?view=settings&tab=devices&lang=zh', width);
   const fold = await evalJs(`(() => { const f = document.querySelector('details.sessions-fold'); return f ? { open: f.open, rows: document.querySelectorAll('.session-row').length } : null; })()`);
@@ -734,6 +765,8 @@ try {
   await settingsChecks(390, 'phone 390');
   await notifyChecks(1280, 'desktop 1280');
   await notifyChecks(390, 'phone 390');
+  await controlAuditChecks(1280, 'desktop 1280');
+  await controlAuditChecks(390, 'phone 390');
   await sessionUndoChecks();
   await appsStatusChecks();
   await staticCopyChecks();
