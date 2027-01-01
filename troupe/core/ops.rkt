@@ -130,8 +130,18 @@
  (lambda (agent conversation text)
    (define m (find-any-agent agent))
    (unless m (error 'app-build "no agent named ~a" agent))
-   (chat-turn! (agent-engine m) conversation text void #f #f (agent-instructions m)
+   ;; The owner asked for this build: writes and commands inside the app's
+   ;; directory are allowed without a confirmation nobody is watching.
+   (chat-turn! (agent-engine m) conversation text void allow-build #f (agent-instructions m)
                (agent-id m) (agent-model m) (agent-skills m))))
+
+;; Answers a build turn's permission request with the engine's first
+;; allow option; with none on offer the request is refused.
+(define (allow-build params)
+  (for/first ([o (in-list (hash-ref params 'options '()))]
+              #:when (member (hash-ref o 'kind "") '("allow_once" "allow_always" "allow")))
+    (define id (hash-ref o 'optionId ""))
+    (if (non-empty-string? id) id (hash-ref o 'kind "allow_once"))))
 
 ;; A remote engine needs an online node to claim; a local engine runs in
 ;; process. No claim means the app waits instead of starting a doomed turn.

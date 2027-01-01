@@ -282,10 +282,16 @@
        (with-handlers ([exn:fail? (lambda (e) (cons 'error (exn-message e)))])
          (cond
            [(equal? method "session/request_permission")
-            (define choice ((acp-conn-on-permission c) (hash-ref msg 'params (hasheq))))
-            (hasheq 'outcome (if choice
-                                 (hasheq 'outcome "selected" 'optionId choice)
-                                 (hasheq 'outcome "cancelled")))]
+            (define params (hash-ref msg 'params (hasheq)))
+            (define choice ((acp-conn-on-permission c) params))
+            (hasheq 'outcome (cond
+                               [(not choice) (hasheq 'outcome "cancelled")]
+                               ;; Some agents offer options with an empty
+                               ;; optionId and only a kind; the kind is what
+                               ;; they accept back.
+                               [(non-empty-string? choice) (hasheq 'outcome "selected" 'optionId choice)]
+                               [else (hasheq 'outcome "selected"
+                                             'optionId (hash-ref (hash-ref params 'toolCall (hasheq)) 'kind "allow"))]))]
            [else (error 'acp "unsupported agent request ~a" method)])))
      (send-line c
                 (if (and (pair? result) (eq? (car result) 'error))
