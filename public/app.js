@@ -1793,6 +1793,7 @@ if (live) loadSchedules(function () { if (current.view === 'schedules') renderSc
 // be restored.
 var appDraft = false, appHistoryOpen = false, appTimers = [];
 function appPill(a) {
+  if (a.state === 'waiting') return pill('needs', L('等待节点上线', 'Waiting for node'));
   if (a.state === 'building') return pill('working', L('制作中', 'Building'));
   if (a.state === 'failed') return pill('failed', L('出错', 'Failed'));
   return pill('idle', L('可用', 'Ready'));
@@ -1823,6 +1824,43 @@ function post(op, body, after) {
   fetch('/api/' + op, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
     .then(function (r) { return r.json(); }).then(after)
     .catch(function (e) { setStatus(L('操作失败：', 'Failed: ') + errorReason(e.message), 'error'); });
+}
+// "Edge on Windows" (the server reads the user agent) reads the natural way
+// round in Chinese; a missing part is left out, never printed as undefined.
+function deviceLabel(device) {
+  var d = String(device || '').trim();
+  if (!d) return '';
+  var m = /^(.+?)\s+on\s+(.+)$/.exec(d);
+  if (!m) return d;
+  return lang === 'zh' ? m[2] + ' 上的 ' + m[1] : m[1] + ' on ' + m[2];
+}
+// Set by the devices tab when it renders, so a close/reopen response can
+// refresh the list in place without collapsing the panel.
+var renderSessionsList = null;
+// Reopen a signed-out session; the response carries the refreshed `sessions`
+// list, which re-renders the rows (the restored one drops its offline flag).
+function reopenSession(row, after) {
+  if (!live) { if (after) after(); return; }
+  fetch('/api/account/sessions/reopen', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: row.id }) })
+    .then(function (r) { return r.json(); }).then(function (j) {
+      if (!j.ok) { setStatus(L('恢复失败：' + (j.error || ''), 'Could not restore: ' + (j.error || ''))); if (after) after(); return; }
+      if (Array.isArray(j.sessions) && renderSessionsList) renderSessionsList(j.sessions);
+      if (after) after();
+    })
+    .catch(function (e) { setStatus(L('恢复失败：' + errorReason(e.message), 'Could not restore: ' + errorReason(e.message))); if (after) after(); });
+}
+// Sign a device out; the toast undo calls reopenSession. The refreshed list
+// comes from the server response, not a local row re-insert.
+function closeSession(row, after) {
+  var dev = deviceLabel(row.device) || L('未知设备', 'Unknown device');
+  if (!live) { setStatusAction(L('已下线 ' + dev, 'Signed out ' + dev), L('撤销', 'Undo'), function () {}); if (after) after(); return; }
+  fetch('/api/account/sessions/close', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: row.id }) })
+    .then(function (r) { return r.json(); }).then(function (j2) {
+      if (!j2.ok) { setStatus(L('下线失败：' + (j2.error || ''), 'Could not sign out: ' + (j2.error || ''))); if (after) after(); return; }
+      if (Array.isArray(j2.sessions) && renderSessionsList) renderSessionsList(j2.sessions);
+      setStatusAction(L('已下线 ' + dev, 'Signed out ' + dev), L('撤销', 'Undo'), function () { reopenSession(row); });
+    })
+    .catch(function (e) { setStatus(L('下线失败：' + errorReason(e.message), 'Could not sign out: ' + errorReason(e.message))); if (after) after(); });
 }
 var appErrors = { 'name-taken': ['已有同名应用', 'An app with this name exists'], 'bad-source': ['目录不对', 'Bad source directory'], 'no-way': ['还没有能做应用的引擎', 'No engine can build apps'], 'no-name': ['先给应用起个名字', 'Give the app a name'], 'not-found': ['找不到这个应用', 'App not found'] };
 function appErrorText(code) { var e = appErrors[code]; return e ? L(e[0], e[1]) : code; }
@@ -1926,16 +1964,19 @@ function renderAppsList() {
     var b = h('button', 'row-item'); b.setAttribute('aria-label', S(a.name));
     b.appendChild(h('span', 'app-tile', S(a.glyph)));
     var t = h('span', 't'); var l1 = h('span', 'l1'); l1.appendChild(h('span', 'name', S(a.name)));
+    if (a.state === 'waiting') l1.appendChild(h('span', 'pill needs', L('等待节点上线', 'Waiting for node')));
     if (a.state === 'building') l1.appendChild(h('span', 'pill working', L('制作中', 'Building')));
     if (a.state === 'failed') l1.appendChild(h('span', 'pill failed', L('出错', 'Failed')));
     t.appendChild(l1);
     t.appendChild(h('span', 'l2', S(a.desc)));
+    if (a.state === 'waiting') t.appendChild(h('span', 'l2', L('节点上线后自动开始制作', 'The build starts automatically when a node comes online')));
     if (a.state === 'failed') t.appendChild(h('span', 'l2 err', S(a.error)));
     b.appendChild(t);
     var side = h('span', 'side');
     var ow = h('span', 'owner'); ow.title = L('负责的智能体', 'Owning agent');
     ow.appendChild(h('span', 'avatar' + (o.builtIn ? ' accent' : ''), o.initial)); side.appendChild(ow);
     if (a.state === 'building') side.appendChild(h('span', 'when', L('正在做第 ', 'making v') + a.v + L(' 版', '')));
+    else if (a.state === 'waiting') side.appendChild(h('span', 'when', ''));
     else side.appendChild(h('span', 'when', (a.state === 'ready' ? 'v' + a.v + ' · ' : '') + (a.when || L('昨天', 'yesterday'))));
     // Pin: the app joins the sidebar; unpin takes it back out.
     var pin = h('span', 'pin' + (a.pinned ? ' on' : '')); pin.setAttribute('role', 'button'); pin.tabIndex = 0;
@@ -2048,7 +2089,12 @@ function renderAppOpen(a) {
   var note = $('appNote'); note.textContent = ''; note.hidden = a.state !== 'ready'; note.appendChild(icon('shield'));
   note.appendChild(document.createTextNode(L('这个页面运行在独立环境里，接触不到 Troupe 的登录信息和你的对话。', 'This page runs on its own; it cannot reach your Troupe sign-in or your conversations.')));
   var frame = $('appFrame'); frame.textContent = '';
-  if (a.state === 'building') {
+  if (a.state === 'waiting') {
+    var w = h('div', 'app-building');
+    w.appendChild(h('div', 't', L('等待节点上线', 'Waiting for a node to come online')));
+    w.appendChild(h('p', 'sub', L('节点上线后自动开始制作', 'The build starts automatically when a node comes online')));
+    frame.appendChild(w);
+  } else if (a.state === 'building') {
     var b = h('div', 'app-building');
     b.appendChild(h('div', 't', S(o.name) + L(' 正在做第 ', ' is making v') + a.v + L(' 版', '')));
     [62, 88, 74, 50, 80].forEach(function (p) { var s = h('div', 'skel'); s.style.width = p + '%'; b.appendChild(s); });
@@ -2058,8 +2104,8 @@ function renderAppOpen(a) {
   } else if (a.state === 'failed') {
     var e = h('div', 'turn-error app-fail'); var t = h('div', 't'); t.appendChild(icon('alert')); t.appendChild(document.createTextNode(S(a.error))); e.appendChild(t);
     e.appendChild(h('pre', null, a.log || ''));
-    var acts = h('div', 'actions'); var rb = h('button', 'sm', L('重试', 'Retry'));
-    rb.addEventListener('click', function () { requestAppChange(a, L('重试', 'Retry'), true); }); acts.appendChild(rb); e.appendChild(acts);
+    var acts = h('div', 'actions'); var rb = h('button', 'sm', L('制作失败 · 重试', 'Failed · Retry'));
+    rb.addEventListener('click', function () { retryApp(a); }); acts.appendChild(rb); e.appendChild(acts);
     frame.appendChild(e);
   } else {
     if (live && (a.backend || a.url)) {
@@ -2073,8 +2119,8 @@ function renderAppOpen(a) {
   var input = $('appInput'); var ph = L('告诉 ' + S(o.name) + ' 怎么改', 'Tell ' + S(o.name) + ' what to change');
   input.setAttribute('aria-label', ph); input.placeholder = ph;
   input.setAttribute('data-zh-placeholder', '告诉 ' + S(o.name) + ' 怎么改'); input.setAttribute('data-en-placeholder', 'Tell ' + S(o.name) + ' what to change');
-  input.disabled = a.state === 'building'; $('appSend').disabled = a.state === 'building';
-  $('appHint').textContent = a.state === 'building' ? L('正在制作，做完后可以继续提要求', 'Building; you can ask for changes once it is done') : a.state === 'ready' ? L('每次修改都会存成一个新版本', 'Each change is saved as a new version') : '';
+  input.disabled = a.state === 'building' || a.state === 'waiting'; $('appSend').disabled = a.state === 'building' || a.state === 'waiting';
+  $('appHint').textContent = a.state === 'building' ? L('正在制作，做完后可以继续提要求', 'Building; you can ask for changes once it is done') : a.state === 'waiting' ? L('等节点上线后自动开始制作', 'The build starts automatically when a node comes online') : a.state === 'ready' ? L('每次修改都会存成一个新版本', 'Each change is saved as a new version') : '';
 }
 function liveAppFrame(a) {
   var w = h('div', 'web'); w.style.padding = '0';
@@ -2163,6 +2209,30 @@ function requestAppChange(a, text, silent) {
     if (current.view === 'apps') renderApps();
     setStatus(S(a.name) + L('：第 ', ': v') + a.v + L(' 版可以打开了', ' is ready to open'));
   }, 2400));
+}
+// Retry a failed build. The dedicated apps/retry route resubmits the stored
+// brief; an older server that answers 404 falls back to apps/change with the
+// stored description.
+function retryApp(a) {
+  if (!live) { requestAppChange(a, L('重试', 'Retry'), true); return; }
+  fetch('/api/apps/retry', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.id }) })
+    .then(function (r) {
+      if (r.status === 404) return fallbackAppChange(a);
+      return r.json().then(function (j) {
+        if (!j.ok) { setStatus(appErrorText(j.error)); return; }
+        setStatus(L('已重新提交制作', 'Resubmitted to build'));
+        loadApps(function () { renderAppsNow(); });
+      });
+    })
+    .catch(function (e) { setStatus(L('重试失败：' + errorReason(e.message), 'Retry failed: ' + errorReason(e.message))); });
+}
+function fallbackAppChange(a) {
+  var brief = S(a.desc) || '';
+  post('apps/change', { id: a.id, text: brief }, function (j) {
+    if (!j.ok) { setStatus(appErrorText(j.error)); return; }
+    setStatus(L('已重新提交制作', 'Resubmitted to build'));
+    if (current.view === 'apps') renderApps();
+  });
 }
 $('appSend').addEventListener('click', function () {
   var a = appById(current.app); if (!a || a.state === 'building') return;
@@ -2677,49 +2747,39 @@ function renderSettings() {
     attachFold(fold, 'sessions');
     var sessionsDone = function (rows) {
       if (current.view !== 'settings' || settingsTab !== 'devices') return;
-      badge.textContent = String(rows.length);
-      if (!rows.length) { sessList.appendChild(settingRow(L('没有其他设备', 'No other devices'), null, null)); return; }
-      rows.sort(function (a, b) { return (b.last || 0) - (a.last || 0); });
-      rows.forEach(function (row) {
+      renderSessionsList = sessionsDone;
+      var list = rows || [];
+      badge.textContent = String(list.length);
+      sessList.textContent = '';
+      if (!list.length) { sessList.appendChild(settingRow(L('没有其他设备', 'No other devices'), null, null)); return; }
+      list.slice().sort(function (a, b) { return (b.last || 0) - (a.last || 0); }).forEach(function (row) {
         var right;
         // A session belonging to another account carries an `account` block;
-        // only an admin may sign that one out. Members see their own sessions.
+        // only an admin may act on that one. Members see their own sessions.
         var otherAccount = !!row.account && (!me || me.role !== 'admin');
         if (row.current) right = h('span', 'pill idle', L('当前设备', 'This device'));
+        else if (row.offline) {
+          var actions = h('span', 'row-actions');
+          actions.appendChild(pill('offline', L('已下线', 'Signed out')));
+          var restore = h('button', 'sm', L('恢复', 'Reopen'));
+          restore.addEventListener('click', function () {
+            restore.disabled = true;
+            reopenSession(row, function () { restore.disabled = false; });
+          });
+          actions.appendChild(restore);
+          right = actions;
+        }
         else if (otherAccount) right = h('span', 'pill offline', L('无权限', 'No access'));
         else {
           right = h('button', 'sm', L('下线', 'Sign out')); right.style.color = 'var(--danger)';
           right.addEventListener('click', function () {
             right.disabled = true;
-            fetch('/api/account/sessions/close', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: row.id }) })
-              .then(function (r) { return r.json(); }).then(function (j2) {
-                if (!j2.ok) { setStatus(L('下线失败：' + (j2.error || ''), 'Could not sign out: ' + (j2.error || ''))); right.disabled = false; return; }
-                // Do not re-render the list: that would collapse the panel and
-                // jump the rows. Pull this row out and offer undo in the toast.
-                var dev = deviceLabel(row.device) || name;
-                var next = rowEl.nextSibling;
-                rowEl.remove();
-                setStatusAction(L('已下线 ' + dev, 'Signed out ' + dev), L('撤销', 'Undo'), function () {
-                  if (next && next.parentNode) sessList.insertBefore(rowEl, next);
-                  else sessList.appendChild(rowEl);
-                });
-              })
-              .catch(function (e) { setStatus(L('下线失败：' + errorReason(e.message), 'Could not sign out: ' + errorReason(e.message))); right.disabled = false; });
+            closeSession(row, function () { right.disabled = false; });
           });
         }
-        // "Edge on Windows" (the server reads the user agent) reads the natural
-    // way round in Chinese; a part that is missing is left out, never
-    // printed as undefined.
-    function deviceLabel(device) {
-      var d = String(device || '').trim();
-      if (!d) return '';
-      var m = /^(.+?)\s+on\s+(.+)$/.exec(d);
-      if (!m) return d;
-      return lang === 'zh' ? m[2] + ' 上的 ' + m[1] : m[1] + ' on ' + m[2];
-    }
-    var who = row.name || (row.account && typeof row.account === 'object' ? row.account.name : '');
-    var dev = deviceLabel(row.device);
-    var name = [who, dev].filter(Boolean).join(' · ') || L('未知设备', 'Unknown device');
+        var who = row.name || (row.account && typeof row.account === 'object' ? row.account.name : '');
+        var dev = deviceLabel(row.device);
+        var name = [who, dev].filter(Boolean).join(' · ') || L('未知设备', 'Unknown device');
         var desc = row.last ? L('最近使用 ', 'Last used ') + relWhen(row.last) : L('最近使用时间未知', 'Last use unknown');
         var rowEl = h('div', 'session-row');
         var txt = h('span', 'txt'); txt.appendChild(h('div', 'l1', name)); txt.appendChild(h('div', 'l2', desc));
@@ -2731,7 +2791,8 @@ function renderSettings() {
       var now = Math.floor(Date.now() / 1000);
       sessionsDone([
         { id: 's1', device: 'Safari on iPhone', last: now - 3600, current: true, account: { id: 'ji', name: '吉人' } },
-        { id: 's2', device: 'Edge on Windows', last: now - 86400, account: { id: 'wang', name: '王必师' } }
+        { id: 's2', device: 'Edge on Windows', last: now - 86400, account: { id: 'wang', name: '王必师' } },
+        { id: 's3', device: 'Safari on Mac', last: now - 7200, offline: true, account: { id: 'ji', name: '吉人' } }
       ]);
     } else {
       fetch('/api/account/sessions', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {

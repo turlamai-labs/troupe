@@ -56,8 +56,62 @@ if (!browser) {
 // ---- static server for public/ ------------------------------------------
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json' };
-const server = http.createServer((req, res) => {
+
+// In-memory mock for the session and app routes the UI probes exercise. The
+// rest of the /api/* calls fall back to an empty ok response; the shell keeps
+// its fixtures when those fail.
+const mock = { reopenCalls: [], retryCalls: [], sessions: [], apps: [] };
+function seedMock() {
+  const now = Math.floor(Date.now() / 1000);
+  mock.reopenCalls = [];
+  mock.retryCalls = [];
+  mock.sessions = [
+    { id: 's1', device: 'Safari on iPhone', last: now - 3600, current: true, name: '吉人' },
+    { id: 's2', device: 'Edge on Windows', last: now - 86400, name: '王必师' }
+  ];
+  mock.apps = [
+    { id: 'standup', name: '站会抽签', agent: 'writer', status: 'failed', description: '每天随机挑两个人先讲。', error: '没有做完：Writer 的引擎没有登录。', version: 1, versions: [], icon: '站' },
+    { id: 'waitnote', name: '备忘整理', agent: 'assistant', status: 'waiting', description: '把散落在对话里的待办归到一处。', version: 0, versions: [], icon: '备' }
+  ];
+}
+seedMock();
+
+function readBody(req) {
+  return new Promise((res) => {
+    let b = '';
+    req.on('data', (c) => { b += c; });
+    req.on('end', () => { try { res(JSON.parse(b || '{}')); } catch { res({}); } });
+  });
+}
+
+const server = http.createServer(async (req, res) => {
   let p = decodeURIComponent(req.url.split('?')[0]);
+  if (p.startsWith('/api/')) {
+    const body = await readBody(req);
+    let payload = { ok: true };
+    if (p === '/api/account/sessions') payload = { ok: true, sessions: mock.sessions };
+    else if (p === '/api/account/sessions/close') {
+      const s = mock.sessions.find((x) => x.id === body.id);
+      if (s) s.offline = true;
+      payload = { ok: true, sessions: mock.sessions };
+    } else if (p === '/api/account/sessions/reopen') {
+      const s = mock.sessions.find((x) => x.id === body.id);
+      if (s) s.offline = false;
+      mock.reopenCalls.push(body.id);
+      payload = { ok: true, session: s || {}, sessions: mock.sessions };
+    } else if (p === '/api/apps') payload = { ok: true, artifacts: [], applications: mock.apps };
+    else if (p === '/api/apps/retry') {
+      mock.retryCalls.push(body.id);
+      const a = mock.apps.find((x) => x.id === body.id);
+      if (a) a.status = 'building';
+      payload = { ok: true, application: a || {} };
+    } else if (p === '/api/apps/change') payload = { ok: true };
+    else if (p === '/api/__mock') payload = { ok: true, reopenCalls: mock.reopenCalls, retryCalls: mock.retryCalls, sessions: mock.sessions };
+    else if (p === '/api/__reset') { seedMock(); payload = { ok: true }; }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(payload));
+    return;
+  }
   if (p === '/') p = '/index.html';
   const file = path.join(publicDir, path.normalize(p).replace(/^(\.\.[/\\])+/, ''));
   fs.readFile(file, (err, data) => {
@@ -66,6 +120,7 @@ const server = http.createServer((req, res) => {
     res.end(data);
   });
 });
+server.keepAliveTimeout = 0;
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const serverPort = server.address().port;
 const base = `http://127.0.0.1:${serverPort}`;
@@ -454,6 +509,75 @@ async function notifyChecks(width, label) {
   check(label + ': important-events toggle defaults on', state.important === true, JSON.stringify(state));
 }
 
+async function liveProbeBoot() {
+  // The shell treats window.glaze as the live Core marker. Inject it before
+  // app.js so these probes drive the real fetch paths against the mock server.
+  const injected = await send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.glaze = {};' });
+  return injected.result.identifier;
+}
+
+async function sessionUndoChecks() {
+  const sid = await liveProbeBoot();
+  await fetch(base + '/api/__reset', { method: 'POST' });
+  try {
+    await open('/index.html?view=settings&tab=devices&lang=zh', 390);
+    await sleep(300);
+    await evalJs(`(() => { const f = document.querySelector('details.sessions-fold'); const s = f && f.querySelector('summary'); if (s) s.click(); })()`);
+    await sleep(150);
+    const rows = await evalJs(`(() => [...document.querySelectorAll('.session-row')].map(r => ({
+      txt: r.querySelector('.l1').textContent.trim(),
+      offline: !!r.querySelector('.pill.offline'),
+      btn: r.querySelector('button') ? r.querySelector('button').textContent.trim() : null
+    })))()`);
+    check('devices: mock sessions render on the devices tab', Array.isArray(rows) && rows.length >= 2, JSON.stringify(rows));
+
+    await evalJs(`(() => { const row = [...document.querySelectorAll('.session-row')].find(r => /下线/.test(r.querySelector('button')?.textContent || '')); if (row) row.querySelector('button').click(); })()`);
+    await sleep(300);
+    const toast = await evalJs(`(() => { const t = document.querySelector('.toast'); return t ? { msg: t.querySelector('.msg').textContent.trim(), action: t.querySelector('button') ? t.querySelector('button').textContent.trim() : null } : null; })()`);
+    check('sign-out toast offers 撤销 undo', !!toast && /撤销/.test(toast.action || ''), JSON.stringify(toast));
+
+    await evalJs(`(() => { const b = [...document.querySelectorAll('.toast button')].find(x => /撤销/.test(x.textContent)); if (b) b.click(); })()`);
+    await sleep(300);
+    const after = await evalJs(`(() => [...document.querySelectorAll('.session-row')].map(r => ({
+      txt: r.querySelector('.l1').textContent.trim(), offline: !!r.querySelector('.pill.offline')
+    })))()`);
+    const state = await evalJs(`fetch('/api/__mock').then(r => r.json())`);
+    check('undo calls sessions/reopen', !!state && state.reopenCalls && state.reopenCalls.length > 0, JSON.stringify(state && state.reopenCalls));
+    check('restored session shows no 已下线 pill', Array.isArray(after) && after.every(r => !r.offline), JSON.stringify(after));
+  } finally {
+    if (sid) await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: sid });
+  }
+}
+
+async function appsStatusChecks() {
+  const sid = await liveProbeBoot();
+  await fetch(base + '/api/__reset', { method: 'POST' });
+  try {
+    await open('/index.html?view=apps&lang=zh', 1280);
+    await sleep(300);
+    const list = await evalJs(`(() => [...document.querySelectorAll('#appsList .row-item')].map(r => ({
+      name: r.querySelector('.name')?.textContent.trim(),
+      pill: r.querySelector('.pill')?.textContent.trim() || null,
+      line: [...r.querySelectorAll('.l2')].map(x => x.textContent.trim()).join(' / ')
+    })))()`);
+    const waiting = (list || []).find(a => /备忘整理/.test(a.name || ''));
+    check('waiting app shows 等待节点上线 pill', !!waiting && /等待节点上线/.test(waiting.pill || ''), JSON.stringify(waiting));
+    check('waiting app note says it starts when a node comes online', !!waiting && /节点上线后自动开始制作/.test(waiting.line || ''), JSON.stringify(waiting));
+
+    await evalJs(`(() => { const r = [...document.querySelectorAll('#appsList .row-item')].find(x => /站会抽签/.test(x.textContent)); if (r) r.click(); })()`);
+    await sleep(300);
+    const retry = await evalJs(`(() => { const b = [...document.querySelectorAll('#appFrame button')].find(x => /重试/.test(x.textContent)); return b ? b.textContent.trim() : null; })()`);
+    check('failed app retry button reads 制作失败 · 重试', !!retry && /制作失败/.test(retry), retry);
+
+    await evalJs(`(() => { const b = [...document.querySelectorAll('#appFrame button')].find(x => /重试/.test(x.textContent)); if (b) b.click(); })()`);
+    await sleep(300);
+    const state = await evalJs(`fetch('/api/__mock').then(r => r.json())`);
+    check('retry calls apps/retry', !!state && state.retryCalls && state.retryCalls.length > 0, JSON.stringify(state && state.retryCalls));
+  } finally {
+    if (sid) await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: sid });
+  }
+}
+
 async function staticCopyChecks() {
   // Regression for #109: an aborted init must not leave the sidebar / nav /
   // buttons blank. The copy lives in the static HTML, and each render step is
@@ -503,6 +627,8 @@ try {
   await settingsChecks(390, 'phone 390');
   await notifyChecks(1280, 'desktop 1280');
   await notifyChecks(390, 'phone 390');
+  await sessionUndoChecks();
+  await appsStatusChecks();
   await staticCopyChecks();
 } finally {
   ws.close();
