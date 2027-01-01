@@ -626,19 +626,20 @@ label { font-size: 13px; }
 .queued { display: flex; align-items: center; gap: 4px; align-self: flex-end; max-width: 85%; padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3); border: 1px dashed var(--border); border-radius: var(--radius-card); color: var(--muted); font-size: 13px; }
 .queued span { overflow-wrap: anywhere; }
 
-/* Tool call: one quiet mono row; expands to its output in place. */
+/* Tool call: one quiet mono row; the whole summary taps to expand its
+   command, timing, exit code and output in place. */
 .tool { border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-1); overflow: hidden; }
 .tool summary {
   list-style: none;
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  height: 32px;
+  min-height: 40px;
   padding: 0 var(--space-2) 0 var(--space-3);
   font-family: var(--mono);
   font-size: 12px;
   color: var(--muted);
-  cursor: default;
+  cursor: pointer;
 }
 .tool summary::-webkit-details-marker { display: none; }
 .tool summary:hover { background: var(--surface-2); }
@@ -648,24 +649,24 @@ label { font-size: 13px; }
 .tool summary .result { font-size: 12px; color: var(--success); white-space: nowrap; }
 .tool summary .result.fail { color: var(--error); }
 .tool summary .result.running { color: var(--accent); }
-/* Collapsed run of consecutive thinking/status notes: one summary line that
-   expands on tap to list each note. Real tool calls keep their own card. */
-.thoughts { border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-1); }
-.thoughts summary {
-  list-style: none;
-  display: flex; align-items: center; gap: var(--space-2);
-  height: 32px; padding: 0 var(--space-2) 0 var(--space-3);
-  font-size: 12px; color: var(--muted); cursor: pointer;
-}
-.thoughts summary::-webkit-details-marker { display: none; }
-.thoughts summary svg { width: 14px; height: 14px; flex: none; }
-.thoughts summary .cmd { flex: 1; min-width: 0; }
-.thoughts .thought-list { display: flex; flex-direction: column; gap: var(--space-1); padding: 0 var(--space-3) var(--space-2); }
-.thoughts .thought-item { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tool pre {
+/* Expand caret: points down when folded, up when open. */
+.tool summary .caret, .thoughts summary .caret { flex: none; color: var(--muted); display: inline-flex; }
+.tool summary .caret svg, .thoughts summary .caret svg { width: 14px; height: 14px; transform: rotate(90deg); transition: transform 0.15s; }
+.tool[open] summary .caret svg, .thoughts[open] summary .caret svg { transform: rotate(-90deg); }
+
+.tool-body { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) var(--space-3) var(--space-3); border-top: 1px solid var(--border); }
+.tool-row { display: flex; gap: var(--space-2); align-items: baseline; min-width: 0; }
+.tool-row .meta-k { flex: none; font-size: 12px; color: var(--muted); }
+.tool-cmd { font-family: var(--mono); font-size: 12px; color: var(--text); overflow-wrap: anywhere; min-width: 0; }
+.tool-meta { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.meta-chip { display: inline-flex; gap: var(--space-1); align-items: baseline; font-size: 12px; color: var(--text); }
+.meta-chip .meta-k { color: var(--muted); }
+.tool-empty { font-size: 12px; color: var(--muted); }
+.tool-output { display: flex; flex-direction: column; gap: var(--space-1); }
+.tool-output pre {
   margin: 0;
-  padding: var(--space-2) var(--space-3);
-  border-top: 1px solid var(--border);
+  padding: var(--space-2);
+  border-radius: var(--radius-control);
   background: var(--inset);
   font-family: var(--mono);
   font-size: 12px;
@@ -677,6 +678,24 @@ label { font-size: 13px; }
   max-height: 220px;
   overflow: auto;
 }
+.output-more { align-self: flex-start; border: 0; background: none; padding: 0; font-size: 12px; color: var(--accent); cursor: pointer; }
+
+/* Collapsed run of consecutive thinking/status notes: one summary line that
+   expands on tap to list each note. Real tool calls keep their own card. */
+.thoughts { border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-1); }
+.thoughts summary {
+  list-style: none;
+  display: flex; align-items: center; gap: var(--space-2);
+  min-height: 40px; padding: 0 var(--space-2) 0 var(--space-3);
+  font-size: 12px; color: var(--muted); cursor: pointer;
+}
+.thoughts summary::-webkit-details-marker { display: none; }
+.thoughts summary svg { width: 14px; height: 14px; flex: none; }
+.thoughts summary .cmd { flex: 1; min-width: 0; }
+.thoughts .thought-list { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) var(--space-3) var(--space-3); border-top: 1px solid var(--border); }
+.thoughts .thought-item { display: flex; flex-direction: column; gap: var(--space-1); }
+.thoughts .thought-text { font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
+.thoughts .thought-meta { font-size: 12px; color: var(--muted); }
 
 /* Artifact: a file the agent produced; opens in the detail panel. */
 .artifact {
@@ -723,10 +742,15 @@ label { font-size: 13px; }
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+  min-width: 0;
+  max-width: 100%;
 }
-.decision.confirm { border-left-color: var(--warning); }
+/* The pending confirmation stays inline in the thread; the card keeps the
+   warning edge, its button row wraps, and it never crosses the viewport. */
+.decision.confirm-card { border-left-color: var(--warning); }
+.decision .options button { white-space: nowrap; }
 .decision .kind { font-size: 12px; color: var(--accent); font-weight: 500; display: inline-flex; align-items: center; gap: var(--space-2); }
-.decision.confirm .kind { color: var(--warning); }
+.decision.confirm-card .kind { color: var(--warning); }
 .decision .q { font-size: 14px; line-height: 1.55; user-select: text; -webkit-user-select: text; overflow-wrap: anywhere; }
 .decision .q .detail { font-family: var(--mono); font-size: 12px; background: var(--inset); border-radius: var(--radius-control); padding: var(--space-2) var(--space-3); margin-top: var(--space-2); white-space: pre-wrap; user-select: text; -webkit-user-select: text; overflow-wrap: anywhere; }
 .decision .options { display: flex; flex-wrap: wrap; gap: var(--space-2); }
@@ -1177,7 +1201,7 @@ input, select, textarea { accent-color: var(--accent); }
   .side-agent .more::before, .recent .conv .more::before { inset: 0; }
   .row-item .side .pin { width: 44px; height: 44px; }
   .send { width: 44px; height: 44px; }
-  .tool summary { min-height: 44px; }
+  .tool summary, .thoughts summary { min-height: 44px; }
   .switch { min-width: 44px; min-height: 44px; }
 }
 
