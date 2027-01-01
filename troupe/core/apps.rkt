@@ -23,7 +23,10 @@
          racket/string
          (only-in "artifacts.rkt" artifact-describe)
          (only-in "app-manifest.rkt" read-manifest app-manifest-links app-manifest-tools app-link-target app-link-describe app-tool-name app-tool-description app-tool-input-schema app-tool-endpoint)
-         (only-in "history.rkt" current-history-dir))
+         (only-in "history.rkt" current-history-dir)
+         (only-in "account-id.rkt" current-apps-file current-account current-workspace-id)
+         (only-in "accounts.rkt" account-snapshot restore-snapshot
+                  account-ids account-workspaces with-workspace))
 
 (provide string-keys
 (struct-out application)
@@ -43,6 +46,11 @@
          application-sync!
          application-create!
          application-change!
+         application-retry!
+         current-app-can-run?
+         apps-reconcile!
+         apps-reconcile-all!
+         turn-running?
          application-update!
          application-restore!
          application-set-archived!
@@ -64,21 +72,18 @@
       (unless (positive? (string-length value))
         (raise-argument-error who (format "non-empty string for ~a" label) value)))
     (unless (member status application-states)
-      (raise-argument-error who "(or/c \"building\" \"ready\" \"failed\")" status))
+      (raise-argument-error who "(or/c \"building\" \"waiting\" \"ready\" \"failed\")" status))
     (unless (exact-nonnegative-integer? version)
       (raise-argument-error who "non-negative integer" version))
     (unless (list? versions)
       (raise-argument-error who "list of versions" versions))
     (values id name description icon agent conversation source status version versions stamp archived pinned error)))
 
-;; building: a turn that writes the files is running; ready: the entry
-;; page exists; failed: nothing to open (the turn ended without one).
-(define application-states '("building" "ready" "failed"))
-
-;; Where the records live; one file for the whole troupe, next to the
-;; roster. Version copies live beside it under apps/<id>/v<n>/.
-(define current-apps-file
-  (make-parameter (build-path (find-system-path 'pref-dir) "Troupe" "apps.json")))
+;; building: a turn that writes the files is running; waiting: no online
+;; node can run the engine yet, the build starts when one comes up; ready:
+;; the entry page exists; failed: nothing to open (the turn ended without
+;; one, or it was interrupted).
+(define application-states '("building" "waiting" "ready" "failed"))
 
 ;; Runs one turn for an agent in a conversation: (agent-id conversation
 ;; text). The operation table sets it to the chat path; nothing here
@@ -86,6 +91,19 @@
 (define current-app-build-turn!
   (make-parameter (lambda (agent conversation text)
                     (error 'app-build "no turn runner is configured"))))
+
+;; Whether the owning agent can run a build turn right now: an online node
+;; for a remote engine, or a local engine. The shell wires the real check;
+;; tests stub it. #t by default so a plain caller runs the turn at once.
+(define current-app-can-run?
+  (make-parameter (lambda (agent) #t)))
+
+;; App ids whose build/change turn thread is still running. A "building"
+;; record with no entry here was interrupted (server restart, dead thread)
+;; and is reconciled to failed instead of hanging at 制作中.
+(define active-turns (make-hash))
+
+(define (turn-running? id) (hash-has-key? active-turns id))
 
 (define stored-apps (make-hash))   ;; apps file -> stored record list
 
@@ -388,23 +406,68 @@ The page itself is still shown in a sandbox that cannot reach Troupe's own pages
 ;; Runs a build or change turn on its own and finishes the app when the
 ;; turn ends: the files are the truth, so the result is read back from
 ;; the directory. Errors of the turn are kept on the app for the page.
+;; The outcome is recorded even if the app was archived in the meantime.
 (define (run-application-turn! a text note)
   (define id (application-id a))
+  (define agent (application-agent a))
+  (define conversation (application-conversation a))
+  ;; Capture the account/workspace scope before the thread: the build turn
+  ;; and its outcome write back to this account's files, not the defaults.
+  (define snapshot (account-snapshot (current-account) (current-workspace-id)))
+  (hash-set! active-turns id #t)
   (thread
    (lambda ()
-     (define outcome
-       (with-handlers ([exn:fail? (lambda (e) (exn-message e))])
-         ((current-app-build-turn!) (application-agent a) (application-conversation a) text)
-         #f))
-     (define current (find-app id))
-     (when (and current (not (application-archived current)))
-       (cond [outcome (apps-store! (struct-copy application current [status "failed"] [error outcome]))]
-             [else
-              ;; The turn may have left the files as they were; then
-              ;; nothing new is kept.
-              (define synced (application-sync! (struct-copy application current [status "ready"]) note))
-              (when (string=? (application-status synced) "failed")
-                (apps-store! (struct-copy application synced [error (format "the turn ended without an entry page in ~a" (application-source a))])))])))))
+     (dynamic-wind
+      void
+      (lambda ()
+        (restore-snapshot snapshot
+          (lambda ()
+            (define outcome
+              (with-handlers ([exn:fail? (lambda (e) (exn-message e))])
+                ((current-app-build-turn!) agent conversation text)
+                #f))
+            (define current (find-app id))
+            (when current
+              (cond [outcome (apps-store! (struct-copy application current [status "failed"] [error outcome]))]
+                    [else
+                     ;; Inspect the files through a non-archived copy so the
+                     ;; outcome is recorded even when the app was archived in
+                     ;; the meantime; the archived flag is then put back.
+                     (define archived (application-archived current))
+                     (define probe (struct-copy application current [archived #f] [status "ready"]))
+                     (define synced (application-sync! probe note))
+                     (define next (struct-copy application synced [archived archived]))
+                     (apps-store!
+                      (if (string=? (application-status next) "failed")
+                          (struct-copy application next [error (format "the turn ended without an entry page in ~a" (application-source a))])
+                          next))])))))
+      (lambda () (hash-remove! active-turns id))))))
+
+;; A "building" record with no running turn was interrupted (server restart,
+;; archived mid-turn, dead thread): mark it failed with a retry prompt.
+;; Called at server start and on every apps listing.
+(define (apps-reconcile!)
+  (for ([a (in-list (apps-all))])
+    (when (string=? (application-status a) "building")
+      (unless (turn-running? (application-id a))
+        (apps-store! (struct-copy application a [status "failed"] [error "构建被中断，请重试"]))))))
+
+;; Reconcile every account's workspaces, not just the one the caller's
+;; scope points at: a build interrupted by a restart sits in its own file.
+(define (apps-reconcile-all!)
+  (for ([account (in-list (account-ids))])
+    (for ([ws (in-list (map (lambda (w) (hash-ref w 'id "")) (account-workspaces account)))])
+      (when (not (string=? ws ""))
+        (with-workspace account ws (lambda () (apps-reconcile!)))))))
+
+;; Stores the record as building and starts its turn when an engine can
+;; run it right now; otherwise it waits for an online node.
+(define (start-or-wait! a prompt note)
+  (if ((current-app-can-run?) (application-agent a))
+      (let ([building (apps-store! (struct-copy application a [status "building"] [error ""]))])
+        (run-application-turn! building prompt note)
+        building)
+      (apps-store! (struct-copy application a [status "waiting"] [error ""]))))
 
 ;; Pick a name not already in use: `base`, then `base 2`, `base 3`, …
 (define (unique-name base taken)
@@ -431,16 +494,24 @@ The page itself is still shown in a sandbox that cannot reach Troupe's own pages
          (define id (fresh-application-id nm (map application-id (apps-all))))
          (define a (application id nm (or description "") (or icon "") agent conversation source
                                (if from "ready" "building") 0 '() "" #f #f ""))
-         (define stored (if from (application-sync! (apps-store! a)) (apps-store! a)))
-         (when brief (run-application-turn! stored (build-prompt stored brief) "built from the brief"))
+         (define stored
+           (if from
+               (application-sync! (apps-store! a))
+               (start-or-wait! a (build-prompt a brief) "built from the brief")))
          stored]))
 
 ;; A change request: the owning agent gets one turn in the app's
 ;; conversation with the request and the directory named.
 (define (application-change! a text)
-  (define building (apps-store! (struct-copy application a [status "building"] [error ""])))
-  (run-application-turn! building (change-prompt building text) "")
-  building)
+  (start-or-wait! a (change-prompt a text) ""))
+
+;; Re-runs the build prompt for a failed or waiting (interrupted) app.
+;; Returns the app, or 'not-retryable while it is building or ready.
+(define (application-retry! a)
+  (cond [(member (application-status a) '("failed" "waiting"))
+         (define next (start-or-wait! a (build-prompt a "") ""))
+         (or (find-app (application-id a)) next)]
+        [else 'not-retryable]))
 
 ;; New settings, and optionally a new source directory: the live files
 ;; are then kept as a version before the new ones are looked at.

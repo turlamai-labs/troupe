@@ -69,6 +69,11 @@ jobs:
       - name: Markdown renderer regression
         run: raco test tests/md-render-test.rkt
 
+      # Account, workspace and device-session routes over a loopback server
+      # on a temporary installation root.
+      - name: Account and session HTTP regression
+        run: raco test tests/accounts-test.rkt tests/workspaces-test.rkt tests/node-sharing-test.rkt
+
       # Real-click UI regression (public/ over CDP in headless Edge/Chrome).
       # Skips on runners without a Chromium; windows-latest runs it for real.
       - name: UI click regression

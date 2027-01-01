@@ -18,7 +18,7 @@
          racket/string
          (only-in "accounts.rkt" account-name find-workspace workspaces-load)
          (only-in "account-http.rkt" request-account current-http-request)
-         (only-in "entitlements.rkt" entitlement-now workspace-plan
+         (only-in "entitlements.rkt" entitlement-current workspace-plan
                   workspace-plan-value code-value code-create!
                   code-record code-revoke! codes-list workspace-set-plan!)
          (only-in "platform.rkt" platform-admin?)
@@ -35,7 +35,7 @@
 ;; `days` from now; both absent or non-positive mean never (#f).
 (define (code-expiry expires-at days)
   (cond [(and (number? expires-at) (> expires-at 0)) expires-at]
-        [(and (number? days) (> days 0)) (+ (entitlement-now) (* days day-seconds))]
+        [(and (number? days) (> days 0)) (+ (entitlement-current) (* days day-seconds))]
         [else #f]))
 
 (define (workspace-members ws) (hash-ref ws 'members '()))
@@ -68,9 +68,9 @@
 (define (adjust-workspace ws name seats nodes expires-at extend-days)
   (define existing (workspace-plan ws))
   (define current-expiry (hash-ref existing 'expiresAt #f))
-  (define base-expiry (if (and current-expiry (> current-expiry (entitlement-now)))
+  (define base-expiry (if (and current-expiry (> current-expiry (entitlement-current)))
                           current-expiry
-                          (entitlement-now)))
+                          (entitlement-current)))
   (define new-expiry
     (cond [(and (number? expires-at) (> expires-at 0)) expires-at]
           [(and (number? extend-days) (> extend-days 0))

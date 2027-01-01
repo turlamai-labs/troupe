@@ -129,9 +129,9 @@
 (check-false (for/or ([n (in-list (hash-ref close-offline 'nodes))]
                       #:when (equal? (hash-ref n 'nodeId) node-c)) #t))
 (define close-again (post "/api/nodes/close" (hash 'nodeId node-c) (session-headers alice)))
-(check-equal? (hash-ref close-again 'error) "no-such-node")
+(check-equal? (hash-ref close-again 'code) "no-such-node")
 (define close-missing (post "/api/nodes/close" (hash 'nodeId "n_missing") (session-headers alice)))
-(check-equal? (hash-ref close-missing 'error) "no-such-node")
+(check-equal? (hash-ref close-missing 'code) "no-such-node")
 (define close-online (post "/api/nodes/close" (hash 'nodeId node-a) (session-headers admin)))
 (check-true (hash-ref close-online 'ok #f) (format "~s" close-online))
 

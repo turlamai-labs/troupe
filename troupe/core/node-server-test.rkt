@@ -15,7 +15,7 @@
          racket/string
          racket/tcp
          "accounts.rkt"
-         (only-in "node-server.rkt" nodes-reload!)
+         (only-in "node-server.rkt" nodes-reload! current-offline-age)
          (only-in "chat.rkt" current-question-timeout)
          "../../server.rkt")
 
@@ -27,7 +27,10 @@
                  ;; The timeout test below needs the hub's silence cutoff
                  ;; measured in fractions of a second; every answering turn
                  ;; finishes well before this.
-                 [current-question-timeout 0.6])
+                 [current-question-timeout 0.6]
+                 ;; The offline cutoff is shrunk too: an event/answer poll
+                 ;; must keep the node online past it while a turn waits.
+                 [current-offline-age 0.8])
     (troupe-serve! #:port port)))
 (define glaze-token (cadr (regexp-match #px"glaze-token=([a-z0-9]+)" url)))
 (define glaze-cookie (string-append "glaze_token=" glaze-token))
@@ -318,6 +321,16 @@
                                                 'options (list (hasheq 'id "allow" 'label "允许一次")))))
             'ok #f))
 
+;; A turn blocked on the owner's reply stays online: the question event
+;; refreshes lastSeen the way a poll does, so the node is not judged
+;; offline while it waits for the answer.
+(define lastSeen-before (hash-ref node-rec 'lastSeen 0))
+(define nodes-while-question
+  (for/or ([n (in-list (hash-ref (post "/api/nodes" #f (session-headers session)) 'nodes))])
+    (and (equal? (hash-ref n 'nodeId) node-id) n)))
+(check-true (hash-ref nodes-while-question 'online #f))
+(check-true (>= (hash-ref nodes-while-question 'lastSeen 0) lastSeen-before))
+
 (define (wait-frame frames name)
   (let loop ([kept '()])
     (define f (sync/timeout #f frames))
@@ -565,6 +578,18 @@
 (check-equal? (hash-ref poll-cancelled 'code) "job-cancelled")
 (check-true (hash-ref poll-cancelled 'cancelled #f))
 (check-equal? (hash-ref poll-cancelled 'jobId) job-t-id)
+
+;; After a timed-out/failed job the node still picks up the next one.
+(define conv-next "node-next")
+(define-values (chat-tn frames-n) (chat-thread agent-id conv-next "next"))
+(define poll-n (post "/api/node/poll" (hash 'nodeId node-id 'engines engines) node-headers))
+(define job-n (hash-ref poll-n 'job))
+(check-not-false job-n)
+(check-equal? (hash-ref job-n 'conversation) conv-next)
+(void (post "/api/node/event"
+      (hash 'nodeId node-id 'jobId (hash-ref job-n 'jobId) 'type "done" 'stopReason "end_turn")
+      node-headers))
+(void (thread-wait chat-tn))
 
 ;; The event endpoint answers the same way for a finished job.
 (define ev-cancelled

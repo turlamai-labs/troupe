@@ -28,6 +28,7 @@
          (only-in "accounts.rkt" troupe-root workspaces-load workspaces-save!))
 
 (provide entitlement-now
+         entitlement-current
          internal-plan
          workspace-plan
          workspace-plan-value
@@ -52,7 +53,11 @@
          code-value)
 
 ;; The clock the registry reads; tests advance it instead of sleeping.
-(define entitlement-now (make-parameter (current-seconds)))
+;; #f means "now": the parameter is captured once at module load, so a
+;; long-running server must compare against the live clock instead of the
+;; boot time.
+(define entitlement-now (make-parameter #f))
+(define (entitlement-current) (or (entitlement-now) (current-seconds)))
 
 ;; ---------- plans ---------------------------------------------------------------------------
 
@@ -92,7 +97,7 @@
 
 ;; Whether the plan's deadline has passed. A plan without an expiry never
 ;; expires; a missing workspace record does not count as expired.
-(define (workspace-expired? ws [now (entitlement-now)])
+(define (workspace-expired? ws [now (entitlement-current)])
   (and ws (let ([e (workspace-expires-at ws)]) (and e (> now e)))))
 
 ;; A seat is free when the limit is unlimited (0) or the member count is
@@ -212,7 +217,7 @@
                           'nodes (non-negative-int (hash-ref plan 'nodes #f))
                           'expiresAt (truthy-expiry (hash-ref plan 'expiresAt #f)))
             'note (string-trim (or note ""))
-            'created (entitlement-now)
+            'created (entitlement-current)
             'usedBy #f
             'workspace #f
             'usedAt #f
@@ -225,7 +230,7 @@
 (define (code-bind! code account-id ws-id)
   (define c (code-record code))
   (and (code-usable? code)
-       (let ([now (entitlement-now)])
+       (let ([now (entitlement-current)])
          (update-code!
           code
           (lambda (x) (hash-set* x 'usedBy account-id 'workspace ws-id 'usedAt now)))
