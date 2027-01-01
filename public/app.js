@@ -161,7 +161,7 @@ function modelLabelFor(agent) {
   return m;
 }
 // An engine record from the live roster, else the fixture entry.
-function engineRecord(id) { return (liveEngines && liveEngines[id]) || engines.filter(function (e) { return e.id === id; })[0]; }
+function engineRecord(id) { return (liveEngines && liveEngines[id]) || (engines || []).filter(function (e) { return e.id === id; })[0]; }
 function engineModels(e) { var m = e && e.models; return Array.isArray(m) && m.length ? m.slice() : ['default']; }
 // The engine's resolved default model, refreshed with each heartbeat; empty
 // when the node could not read one from its config.
