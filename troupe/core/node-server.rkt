@@ -87,6 +87,7 @@
               'platform (hash-ref rec 'platform)
               'engines (hash-ref rec 'engines)
               'runtimes (hash-ref rec 'runtimes #f)
+              'models (hash-ref rec 'models #f)
               'workspace (hash-ref rec 'workspace default-workspace-id)
               'shared (and (hash-ref rec 'shared #f) #t)
               'lastSeen (hash-ref rec 'lastSeen 0))))
@@ -122,6 +123,16 @@
          (define v (hash-ref value r #f))
          (values r (and (string? v) (non-empty-string? (string-trim v))
                         (string-trim v))))))
+
+;; The per-engine current default model the node read from its own config:
+;; engine id -> model string or #f. An older client sends no models at all;
+;; the normalized value is #f then, which the page reads as unknown.
+(define (normalize-models value)
+  (and (hash? value)
+       (for/hasheq ([(k x) (in-hash value)])
+         (values (if (string? k) (string->symbol k) k)
+                 (and (string? x) (non-empty-string? (string-trim x))
+                      (string-trim x))))))
 
 ;; Old clients sent "<Platform> · <hostname>"; the stored name is the
 ;; plain hostname, so the leading platform segment is stripped here too.
@@ -168,7 +179,7 @@
 ;; 'workspace-expired or 'node-limit; node-id is #f when refused. An
 ;; existing record (hint, same session or same-name takeover) is reused,
 ;; so re-registration does not count against the node limit.
-(define (node-register! account token name platform engines runtimes [hint #f])
+(define (node-register! account token name platform engines runtimes models [hint #f])
   (define clean-name (strip-platform-prefix name))
   (define ws (current-workspace-id))
   (define ws-record (find-workspace ws))
@@ -213,6 +224,9 @@
          ;; An older client reports no runtimes: keep whatever the record
          ;; already carried instead of wiping it to unknown.
          (when runtimes (hash-set! rec 'runtimes runtimes))
+         ;; The per-engine default model refreshes every heartbeat; an older
+         ;; client sends none, so keep the last reported map.
+         (when models (hash-set! rec 'models models))
          (hash-set! rec 'lastSeen (current-seconds))
          (hash-set! rec 'token token)
          ;; The workspace the registering session belongs to; sharing stays
@@ -277,6 +291,7 @@
           'platform (hash-ref rec 'platform)
           'engines (hash-ref rec 'engines)
           'runtimes (hash-ref rec 'runtimes #f)
+          'models (hash-ref rec 'models #f)
           'online (node-online? rec)
           'workspace (hash-ref rec 'workspace default-workspace-id)
           'shared (and (hash-ref rec 'shared #f) #t)
@@ -303,13 +318,19 @@
           rec))))
   (append-map
    (lambda (rec)
+     (define models (hash-ref rec 'models #f))
      (for/list ([e (in-list (hash-ref rec 'engines '()))])
-       (hasheq 'id (format "node:~a:~a" (hash-ref rec 'nodeId) (hash-ref e 'id ""))
-               'name (format "~a · ~a" (hash-ref e 'name (hash-ref e 'id "")) (hash-ref rec 'name))
-               'protocol "node"
-               'installed (and (hash-ref e 'installed #f) #t)
-               'device (hash-ref rec 'name)
-               'nodeId (hash-ref rec 'nodeId))))
+       (define eid (hash-ref e 'id ""))
+       (define default-model
+         (and models (hash-ref models (string->symbol eid) (hash-ref models eid #f))))
+       (define entry
+         (hasheq 'id (format "node:~a:~a" (hash-ref rec 'nodeId) eid)
+                 'name (format "~a · ~a" (hash-ref e 'name eid) (hash-ref rec 'name))
+                 'protocol "node"
+                 'installed (and (hash-ref e 'installed #f) #t)
+                 'device (hash-ref rec 'name)
+                 'nodeId (hash-ref rec 'nodeId)))
+       (if default-model (hash-set entry 'defaultModel default-model) entry)))
    visible))
 
 ;; ---------- jobs ----------------------------------------------------------------
@@ -548,10 +569,11 @@
           'vault (job-vault)
           'skills (job-skill-values job known)))
 
-(define (node-poll! rec engines held-job-id known)
+(define (node-poll! rec engines held-job-id known [models #f])
   (call-with-semaphore nodes-lock
     (lambda ()
       (hash-set! rec 'engines engines)
+      (when models (hash-set! rec 'models models))
       (hash-set! rec 'lastSeen (current-seconds))))
   (save-nodes!)
   (define node-id (hash-ref rec 'nodeId))
@@ -722,7 +744,8 @@
 
 (define-api-routes node-routes
   [(POST "api/node/register" #:returns GValue)
-   (node-register [name GString] [platform GString] [engines GValue] [nodeId GString ""] [runtimes (goptional GValue) #f])
+   (node-register [name GString] [platform GString] [engines GValue] [nodeId GString ""]
+                  [runtimes (goptional GValue) #f] [models (goptional GValue) #f])
    (define token (request-session-token (current-http-request)))
    (if (not token)
        (node-error-response 401 "account-required" "sign in first")
@@ -730,6 +753,7 @@
                      (node-register! (current-account) token name platform
                                      (normalize-engines (symbolize engines))
                                      (normalize-runtimes (symbolize runtimes))
+                                     (normalize-models (symbolize models))
                                      (if (string=? nodeId "") #f nodeId))])
          (case outcome
            [(workspace-expired) (node-error-response 403 "workspace-expired" "已到期，请联系开通方")]
@@ -738,11 +762,11 @@
 
   [(POST "api/node/poll" #:returns GValue)
    (node-poll [nodeId GString] [engines GValue] [jobId (goptional GString) ""]
-              [skillHashes (goptional GValue) (hasheq)])
+              [skillHashes (goptional GValue) (hasheq)] [models (goptional GValue) #f])
    (define rec (node-auth-response (current-account) nodeId))
    (if (response? rec) rec
        (node-poll! rec (normalize-engines (symbolize engines)) jobId
-                   (symbolize skillHashes)))]
+                   (symbolize skillHashes) (normalize-models (symbolize models))))]
 
   [(POST "api/node/event" #:returns GValue)
    (node-event)

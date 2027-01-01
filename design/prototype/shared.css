@@ -57,7 +57,11 @@
   --radius-sm: var(--radius-control);
   --radius-md: var(--radius-control);
   --radius-lg: var(--radius-card);
-  --control-h: 36px;
+  /* Control height tokens: primary controls 40px desktop / 44px phone;
+     inline compact actions (rewind, fork, seg chips, small buttons) stay
+     36px; list rows use --row-h. Never hard-code a control height. */
+  --control-h: 40px;
+  --control-h-inline: 36px;
   --row-h: 36px;
   --sidebar-w: 248px;
   --detail-w: minmax(320px, 38%);
@@ -130,7 +134,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  height: 36px;
+  height: var(--row-h);
   padding: 0 var(--space-3);
   border: none;
   border-radius: var(--radius-control);
@@ -188,7 +192,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .section-label .icon-btn:hover { color: var(--text); }
 /* Pinned apps under the Apps entry. */
 .side-apps { display: flex; flex-direction: column; gap: 2px; margin: 0 0 var(--space-1); }
-.side-app { display: flex; align-items: center; gap: var(--space-2); width: 100%; height: 28px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-control); background: transparent; color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.side-app { display: flex; align-items: center; gap: var(--space-2); width: 100%; height: var(--control-h-inline); padding: 0 var(--space-2); border: 0; border-radius: var(--radius-control); background: transparent; color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .side-app:hover { background: var(--bg-alt); }
 .side-app[aria-current="true"] { background: var(--bg-alt); font-weight: 600; }
 .side-app .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -201,7 +205,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   align-items: center;
   gap: var(--space-2);
   width: 100%;
-  height: 36px;
+  height: var(--row-h);
   padding: 0 var(--space-2);
   border: none;
   border-radius: var(--radius-control);
@@ -219,7 +223,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
    halo below) — never hover-only, since touch has no hover. */
 button.more { border: none; background: transparent; padding: 0; cursor: pointer; font: inherit; }
 .side-agent .more {
-  width: 40px; height: 40px; flex: none;
+  width: var(--control-h); height: var(--control-h); flex: none;
   display: inline-flex; align-items: center; justify-content: center;
   border-radius: var(--radius-control);
   color: var(--muted);
@@ -243,7 +247,7 @@ button.more { border: none; background: transparent; padding: 0; cursor: pointer
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  height: 36px;
+  height: var(--row-h);
   padding: 0 var(--space-3) 0 var(--space-2);
   border: none;
   border-radius: var(--radius-control);
@@ -263,7 +267,7 @@ button.more { border: none; background: transparent; padding: 0; cursor: pointer
 .recent .conv .time { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 /* The row's "more" (rename, archive, delete) is a persistent trailing
    button; the row itself opens the conversation. */
-.recent .conv .more { position: relative; flex: none; width: 40px; height: 40px; margin-left: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-control); color: var(--muted); }
+.recent .conv .more { position: relative; flex: none; width: var(--control-h); height: var(--control-h); margin-left: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-control); color: var(--muted); }
 .recent .conv .more svg { width: 14px; height: 14px; }
 .recent .conv .more:hover { background: var(--surface-2); color: var(--text); }
 /* Archived conversations under the recent list, the same rows as
@@ -440,7 +444,7 @@ button.destructive:hover { filter: brightness(1.08); }
 .confirm-card p.sub { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .confirm-row { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-4); }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
-button.sm { height: 28px; padding: 0 var(--space-3); font-size: 13px; }
+button.sm { height: var(--control-h-inline); padding: 0 var(--space-3); font-size: 13px; }
 button.sm svg { width: 14px; height: 14px; }
 .skill-actions { display: inline-flex; gap: var(--space-2); flex-wrap: wrap; justify-content: flex-end; }
 .icon-btn { width: var(--control-h); padding: 0; }
@@ -464,7 +468,7 @@ label { font-size: 13px; }
 .field .error-text { font-size: 12px; color: var(--error); }
 
 .seg { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-control); overflow: hidden; background: var(--surface-1); }
-.seg button { border: none; border-radius: 0; height: 28px; background: transparent; color: var(--muted); padding: 0 12px; font-size: 13px; }
+.seg button { border: none; border-radius: 0; height: var(--control-h-inline); background: transparent; color: var(--muted); padding: 0 12px; font-size: 13px; }
 .seg button + button { border-left: 1px solid var(--border); }
 .seg button[aria-selected="true"] { background: var(--bg-selected); color: var(--text); }
 
@@ -862,7 +866,7 @@ table.data th {
   position: sticky; top: 0; z-index: 1;
   background: var(--bg);
   color: var(--muted); font-weight: 500; text-align: left;
-  padding: 0 var(--space-3); height: 36px;
+  padding: 0 var(--space-3); height: var(--row-h);
   border-bottom: 1px solid var(--border); white-space: nowrap;
 }
 table.data td { padding: 0 var(--space-3); height: 44px; border-bottom: 1px solid var(--border); vertical-align: middle; }
@@ -932,6 +936,11 @@ td.files { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
 #appsList .row-item .l2 { white-space: normal; }
 #appsList .row-item .l2.err { color: var(--error); }
 .app-help { margin: var(--space-3) 0 0; font-size: 13px; color: var(--muted); max-width: 52ch; }
+/* Apps header: the primary action reaches the control height and stays
+   vertically centred in the head; the empty state is one centred paragraph
+   on a limited width. */
+#addApp { height: var(--control-h); }
+#appsList .empty { align-items: center; text-align: center; margin-inline: auto; max-width: 40ch; }
 #appsList .row-item .side .when { font-size: 12px; color: var(--muted); white-space: nowrap; }
 #appsList .row-item .side .owner { display: inline-flex; }
 #appsList .row-item .side .owner .avatar { width: 20px; height: 20px; font-size: 11px; }
@@ -939,7 +948,7 @@ td.files { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
 .app-draft { padding: var(--space-3); border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: var(--space-2); }
 .app-draft textarea, .app-draft input { width: 100%; }
 .app-draft .row { display: flex; align-items: center; gap: var(--space-2); }
-.app-draft select { height: 28px; font-size: 13px; }
+.app-draft select { height: var(--control-h-inline); font-size: 13px; }
 
 .apps-open { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #appHead { position: relative; }
@@ -1048,7 +1057,7 @@ td.files { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
   font-size: 13px; line-height: 1.5;
 }
 .toast .msg { flex: 1; min-width: 0; user-select: text; -webkit-user-select: text; }
-.toast button { height: 28px; padding: 0 var(--space-3); font-size: 13px; }
+.toast button { height: var(--control-h-inline); padding: 0 var(--space-3); font-size: 13px; }
 .toast.error { border-color: var(--error); }
 .toast.error .msg { color: var(--error); }
 
@@ -1106,6 +1115,9 @@ input, select, textarea { accent-color: var(--accent); }
   .settings-body { padding: var(--space-4) var(--space-3); }
   .setting { flex-wrap: wrap; }
   .setting .stack { min-width: 0; width: 100%; }
+  /* The quiet-period picker wraps under its label instead of squeezing the
+     text column; the two time fields keep a full-width row. */
+  .setting > .quiet-times { flex-basis: 100%; width: 100%; }
   table.data th, table.data td { padding: 0 var(--space-2); }
   /* Narrow tables become stacked rows: label + value pairs, no columns. */
   .card table.data thead { display: none; }
@@ -1119,6 +1131,9 @@ input, select, textarea { accent-color: var(--accent); }
   .card .row-item .side > span:first-child { display: none; }
   .section-head { flex-wrap: wrap; }
   .apps-open .page-head { padding: 0 var(--space-2); gap: var(--space-2); }
+  /* The apps list head drops its subtitle on phones; the title and action
+     fill the narrow row. */
+  #viewApps .page-head .sub { display: none; }
   #appHead .app-tile, #appHead .owner, #appHead .history-label { display: none; }
   .app-history { right: var(--space-2); left: var(--space-2); width: auto; }
   .app-stage { padding: var(--space-3); }
@@ -1182,4 +1197,4 @@ input, select, textarea { accent-color: var(--accent); }
 .login-card .field { flex-direction: column; align-items: stretch; gap: var(--space-1); }
 .login-card input { width: 100%; min-width: 0 !important; }
 .login-card .login-error { min-height: 18px; font-size: 13px; color: var(--error); }
-.login-card button.primary { height: 36px; margin-top: var(--space-1); }
+.login-card button.primary { height: var(--control-h); margin-top: var(--space-1); }

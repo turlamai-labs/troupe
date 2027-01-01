@@ -37,6 +37,7 @@
          (only-in "../../troupe/engines/status.rkt" engine-statuses)
          (only-in "../../troupe/engines/registry.rkt" engine-by-id)
          (only-in "../../troupe/engines/models.rkt" models-for-engine set-engine-model-extensions!)
+         (only-in "../../troupe/engines/default-model.rkt" engine-default-model)
          (only-in "../../troupe/core/skills.rkt" list-workspace-skills read-workspace-skill
                   read-workspace-skill-record
                   create-workspace-skill! create-workspace-skill-entries!
@@ -120,9 +121,16 @@
 ;; report no model list here; the node's own engine choice applies.
 (define (engine-with-models entry)
   (define id (hash-ref entry 'id ""))
+  (define with-models
+    (if (string-prefix? id "node:")
+        (hash-set entry 'models '())
+        (hash-set entry 'models (models-for-engine id))))
+  ;; The local engine's own default model, read from its config; node
+  ;; engines already carry `defaultModel` from the node record.
   (if (string-prefix? id "node:")
-      (hash-set entry 'models '())
-      (hash-set entry 'models (models-for-engine id))))
+      with-models
+      (let ([dm (engine-default-model id)])
+        (if dm (hash-set with-models 'defaultModel dm) with-models))))
 
 ;; Map a skills library refusal to its HTTP status: a duplicate is a 409,
 ;; a missing skill a 404, every other refusal a 400 with its own code.

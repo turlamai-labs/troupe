@@ -6,12 +6,12 @@
 
 - 代码：`troupe/core/node-server.rkt`（节点注册表、内存任务表、节点与设备路由）；远程回合的挂钩装在 `troupe/core/chat.rkt`，由 `shared/engine/main.rkt` 启动时 `install-node-hooks!` 接好。
 - 常量：轮询间隔 25 秒；离线判定 60 秒无事件；节点 id 前缀 `n_`，任务 id 前缀 `j_`；提问超时沿用 `current-question-timeout`（默认 600 秒），按节点最后一个事件重置。
-- 持久化：节点记录写 `$TROUPE_ROOT/nodes.json`，只存 nodeId、账号、名字、平台、引擎列表、运行时 `runtimes`、所属工作区 `workspace`、共享标记 `shared`、lastSeen；会话 token 只在内存里，不进文件。任务只在回合期间存在。
+- 持久化：节点记录写 `$TROUPE_ROOT/nodes.json`，只存 nodeId、账号、名字、平台、引擎列表、运行时 `runtimes`、各引擎当前默认模型 `models`、所属工作区 `workspace`、共享标记 `shared`、lastSeen；会话 token 只在内存里，不进文件。任务只在回合期间存在。
 - 节点路由不在免登录名单里，和其他 API 一样经 `wrap-routes-for-accounts` 按账号会话鉴权。
 
 ## 引擎 id
 
-节点上的引擎在服务器上的 id：`node:<nodeId>:<engineId>`，如 `node:n_abc123:claude-code`；`node:auto:<engineId>` 不指定节点，派发时解析到当前账号可见、最近在线、且带该引擎的节点。`engineId` 是节点本地的引擎 id（registry 的 id）。节点引擎出现在 `POST /api/engines` 的 `engines` 列表里，字段：`id, name, protocol:"node", installed:<节点最近一次上报的可用性>, device:<节点名>, nodeId`。`name` 为 `<本地引擎名> · <节点名>`。可见范围：本人节点，加上当前工作区里被所有者 `shared` 出来的节点；工作区不同的节点互不可见。
+节点上的引擎在服务器上的 id：`node:<nodeId>:<engineId>`，如 `node:n_abc123:claude-code`；`node:auto:<engineId>` 不指定节点，派发时解析到当前账号可见、最近在线、且带该引擎的节点。`engineId` 是节点本地的引擎 id（registry 的 id）。节点引擎出现在 `POST /api/engines` 的 `engines` 列表里，字段：`id, name, protocol:"node", installed:<节点最近一次上报的可用性>, device:<节点名>, nodeId, defaultModel:<节点从该引擎自己的配置读到的当前默认模型，读不到则不带此字段>`。`name` 为 `<本地引擎名> · <节点名>`。可见范围：本人节点，加上当前工作区里被所有者 `shared` 出来的节点；工作区不同的节点互不可见。
 
 ## 会话
 
@@ -21,13 +21,15 @@
 
 ## 路由
 
-### POST /api/node/register  {name, platform, engines:[{id,name,installed}], runtimes?, nodeId?}
-注册或重新关联节点。记录带上注册会话所在的工作区 `workspace`；新记录默认 `shared:false`。`nodeId` 可选：桌面端把上次注册得到的 nodeId 作为提示带回。若该提示指向本账号已有的记录，直接复用那条记录——保留用户改过的名字，只更新 platform/engines/会话/lastSeen；不再沿用同名接管的改名行为。无 `nodeId` 提示时，同一会话重复注册返回同一个 nodeId；同一账号下同名设备用新会话注册（桌面端重启后重新登录）接管原 nodeId，旧会话随后的请求一律 401，挂起中的任务以错误结束。都不匹配时新建记录，名字在同一工作区内去重（重名加 `(2)` 后缀）。响应 `{ok:true, nodeId, interval:25}`。服务端记录：nodeId、所属账号、会话 token、name、platform、engines、runtimes、workspace、shared、lastSeen（=现在）。会话被下线（session 关闭）后，该节点的请求一律 401，节点应停止并提示重新登录。
+### POST /api/node/register  {name, platform, engines:[{id,name,installed}], runtimes?, models?, nodeId?}
+注册或重新关联节点。记录带上注册会话所在的工作区 `workspace`；新记录默认 `shared:false`。`nodeId` 可选：桌面端把上次注册得到的 nodeId 作为提示带回。若该提示指向本账号已有的记录，直接复用那条记录——保留用户改过的名字，只更新 platform/engines/会话/lastSeen；不再沿用同名接管的改名行为。无 `nodeId` 提示时，同一会话重复注册返回同一个 nodeId；同一账号下同名设备用新会话注册（桌面端重启后重新登录）接管原 nodeId，旧会话随后的请求一律 401，挂起中的任务以错误结束。都不匹配时新建记录，名字在同一工作区内去重（重名加 `(2)` 后缀）。响应 `{ok:true, nodeId, interval:25}`。服务端记录：nodeId、所属账号、会话 token、name、platform、engines、runtimes、models、workspace、shared、lastSeen（=现在）。会话被下线（session 关闭）后，该节点的请求一律 401，节点应停止并提示重新登录。
 
 `runtimes` 可选：节点探测本机可用的运行时，`{racket:"<版本>"|false, python:"<版本>"|false, node:"<版本>"|false}`。程序在 PATH 上能找到、且 `--version` 能在短超时内答出版本号才算可用；节点不安装任何东西。旧客户端不带这个字段，中枢把它当作未知，不清空已有记录。
 
-### POST /api/node/poll {nodeId, engines:[{id,name,installed}], jobId?, skillHashes?}
-长轮询。更新 lastSeen 与 engines。`jobId` 可选：节点把它当前仍在跑的任务带上。`skillHashes` 可选：节点把本地已缓存的技能按 `{name: hash}` 上报，中枢据此跳过未改动技能的文件重发（见下文「任务技能目录」）。有任务立即返回；无任务最多等 25 秒。响应
+`models` 可选：每个引擎在它自己配置里的当前默认模型，`{<engineId>:"<模型>"|false}`。Claude Code 读 `ANTHROPIC_MODEL` 环境变量，否则读 `~/.claude/settings.json` 的 `model`；Codex 读 `~/.codex/config.toml` 的 `model`；读不到或配置损坏记 `false`，不猜。节点每次注册/轮询刷新这个映射；旧客户端不带字段时中枢保留上次上报值。页面在引擎默认项后标注「引擎默认（当前 X）」。
+
+### POST /api/node/poll {nodeId, engines:[{id,name,installed}], jobId?, skillHashes?, models?}
+长轮询。更新 lastSeen、engines，以及可选的 `models` 各引擎默认模型映射。`jobId` 可选：节点把它当前仍在跑的任务带上。`skillHashes` 可选：节点把本地已缓存的技能按 `{name: hash}` 上报，中枢据此跳过未改动技能的文件重发（见下文「任务技能目录」）。有任务立即返回；无任务最多等 25 秒。响应
 - `{ok:true, job:null}`（无任务）
 - `{ok:true, job:{jobId, conversation, engine:"<本地 engineId>", text, instructions, agentId|null, model, vault, skills:[{name, hash, files?, runtime:[...]}]}}`。`runtime` 是该技能需要的运行时（racket/python/node，也可能含更新客户端才认识的名字），由中枢在组任务时算好：技能 SKILL.md 前端 `runtime:` 声明优先；缺省时按 `scripts/` 下的文件后缀推断（`.rkt`→racket，`.py`→python，`.js`/`.mjs`→node）。`hash`/`files` 见下文「任务技能目录」。
 - `{ok:false, code:"job-cancelled", jobId, cancelled:true}`：`jobId` 对应的任务在中枢已经结束（超时或被用户取消），节点却还拿着它。节点收到后必须结束本地回合并回到轮询，不要再认领新任务。
@@ -64,7 +66,7 @@ jobId 不属于本节点 → 404 `no such job`；任务在中枢已结束（超�
 中枢把超时（超过 `question-timeout` 秒没有任何事件）和用户取消都记为任务结束，任务记录带 `cancelled:true`。节点通过三条途径之一得知回合该停：事件回流收到 `job-cancelled`、轮询带上旧 `jobId` 收到 `job-cancelled`，或 `/api/node/cancel` 报告 `cancelled/finished`。收到后节点必须在几秒内结束本地回合：ACP 引擎发 `session/cancel` 后关闭会话（关闭连接、结束进程树）；无头引擎结束其进程；然后丢弃本轮选项、释放回合占用，恢复轮询。一个被取消的回合不得再阻塞节点的轮询。用户取消在对话历史里写一条 `aborted` 条目；超时写 `error` 条目。
 
 ### POST /api/nodes  （页面用，账号会话）
-列出当前工作区里的节点：`{ok:true, nodes:[{nodeId, name, platform, engines, runtimes, online, workspace, shared, lastSeen, running, sessionId}], default:"auto"|<nodeId>}`。`runtimes` 为节点上报的 `{racket,python,node}` 版本或 `false`；旧节点没有这个字段。
+列出当前工作区里的节点：`{ok:true, nodes:[{nodeId, name, platform, engines, runtimes, models, online, workspace, shared, lastSeen, running, sessionId}], default:"auto"|<nodeId>}`。`runtimes` 为节点上报的 `{racket,python,node}` 版本或 `false`；旧节点没有这个字段。
 - `workspace`：节点注册时所在的工作区 id；列表只含当前工作区的节点。
 - `shared`：节点所有者是否把它共享给同工作区其他成员，默认 `false`。
 - `online`：lastSeen 距今 ≤ 60 秒。
@@ -100,7 +102,7 @@ jobId 不属于本节点 → 404 `no such job`；任务在中枢已结束（超�
 请求未指定引擎时，按账号默认节点生成：默认 `"auto"` → `node:auto:<默认引擎id>`；固定 nodeId → `node:<nodeId>:<默认引擎id>`。
 
 ## 服务器内存
-中枢不跑引擎，也不把自己登记成节点：它只存数据、提供网页和路由。每节点：一个长轮询线程（25 s）、一个小 JSON 记录（持久化到 `$TROUPE_ROOT/nodes.json`，只存 nodeId/account/name/platform/engines/workspace/shared/lastSeen，不存 token）。job 只在回合期间存在。
+中枢不跑引擎，也不把自己登记成节点：它只存数据、提供网页和路由。每节点：一个长轮询线程（25 s）、一个小 JSON 记录（持久化到 `$TROUPE_ROOT/nodes.json`，只存 nodeId/account/name/platform/engines/runtimes/models/workspace/shared/lastSeen，不存 token）。job 只在回合期间存在。
 
 ## 无头节点安装（Linux）
 

@@ -150,6 +150,16 @@ function engineName(id) {
 // The chosen model shown in the header and detail: "default" (and the
 // legacy empty marker) read as the engine's own default.
 function modelLabel(model) { return (!model || model === '—' || model === 'default') ? L('引擎默认', 'Engine default') : model; }
+// The label for an agent's chosen model: "default" resolves to the engine's
+// own current default when the node reported one, else the generic default.
+function modelLabelFor(agent) {
+  var m = agent && agent.model;
+  if (!m || m === '—' || m === 'default') {
+    var dm = engineDefaultModel(agent.engineId || agent.engine);
+    return dm ? L('引擎默认（当前 ', 'Engine default (current ') + dm + '）' : L('引擎默认', 'Engine default');
+  }
+  return m;
+}
 // An engine record from the live roster, else the fixture entry.
 function engineRecord(id) { return (liveEngines && liveEngines[id]) || engines.filter(function (e) { return e.id === id; })[0]; }
 function engineModels(e) { var m = e && e.models; return Array.isArray(m) && m.length ? m.slice() : ['default']; }
@@ -685,7 +695,7 @@ function renderChatHead() {
   else if (split.node === 'auto') nodePart = L('自动', 'Auto');
   else if (split.node !== 'local') nodePart = L(nodeName(split.node), 'on ' + nodeName(split.node));
   var enginePart = a.engine || '';
-  var modelPart = modelLabel(a.model) || '';
+  var modelPart = modelLabelFor(a) || '';
   var approvalPart = a.approval ? S(a.approval) : '';
   var isNarrow = window.matchMedia('(max-width: 720px)').matches;
   // Phones keep engine · node on the meta line; model and approval mode move
@@ -1403,7 +1413,7 @@ function renderAgents() {
   $('mAvatar').textContent = a.initial; $('mAvatar').className = 'avatar lg' + (a.builtIn ? ' accent' : '');
   $('mName').textContent = S(a.name);
   var p = $('mPill'); p.className = 'pill ' + (a.state === 'needs' ? 'needs' : a.state === 'working' ? 'working' : a.state === 'offline' ? 'offline' : 'idle'); p.textContent = agentLabel(a);
-  $('mEngineSub').textContent = L('引擎：', 'Engine: ') + a.engine + ' · ' + L('模型 ', 'model ') + modelLabel(a.model) + (a.state === 'offline' ? ' · ' + L('未登录', 'not signed in') : '');
+  $('mEngineSub').textContent = L('引擎：', 'Engine: ') + a.engine + ' · ' + L('模型 ', 'model ') + modelLabelFor(a) + (a.state === 'offline' ? ' · ' + L('未登录', 'not signed in') : '');
   $('mInstructions').textContent = S(a.instructions);
   var sk = $('mSkills'); sk.textContent = '';
   (a.skills || []).forEach(function (s) { sk.appendChild(tag(s, true)); });

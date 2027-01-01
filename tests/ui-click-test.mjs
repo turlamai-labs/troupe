@@ -211,6 +211,45 @@ async function agentMenuFlow(width, label) {
   check(label + ': #eModel is a SELECT', !!model && model.tag === 'SELECT', JSON.stringify(model));
   check(label + ': #eModel carries a default option', !!model && model.options.indexOf('default') >= 0, JSON.stringify(model && model.options));
 
+  if (width < 720) {
+    // Phone editor: title must not clip, the instructions textarea must keep
+    // its row height, and the last control must remain reachable without
+    // scrolling past the viewport.
+    const title = await evalJs(`(() => {
+      const el = document.getElementById('mName');
+      if (!el) return null;
+      return { sw: el.scrollWidth, cw: el.clientWidth, clipped: el.scrollWidth > el.clientWidth + 1, text: el.textContent };
+    })()`);
+    check(label + ': agent title is not clipped on phone', !!title && !title.clipped, JSON.stringify(title));
+
+    const ta = await evalJs(`(() => {
+      const el = document.getElementById('eInstructions');
+      if (!el) return null;
+      return { h: el.offsetHeight, rows: el.rows };
+    })()`);
+    check(label + ': instructions textarea keeps its row height', !!ta && ta.h >= 110, JSON.stringify(ta));
+
+    const last = await evalJs(`(() => {
+      const form = document.getElementById('mEditForm');
+      if (!form) return null;
+      const controls = [...form.querySelectorAll('input,select,textarea,button')].filter((el) => el.offsetParent !== null);
+      const last = controls[controls.length - 1];
+      if (!last) return null;
+      let p = last.parentElement; let scroller = null;
+      while (p) {
+        const cs = getComputedStyle(p);
+        if ((cs.overflowY === 'auto' || cs.overflowY === 'scroll') && p.scrollHeight > p.clientHeight) { scroller = p; break; }
+        p = p.parentElement;
+      }
+      const r = last.getBoundingClientRect();
+      const reachable = scroller
+        ? (r.bottom - scroller.getBoundingClientRect().top + scroller.scrollTop) <= scroller.scrollHeight + 24
+        : r.bottom <= window.innerHeight + 24;
+      return { bottom: Math.round(r.bottom), vh: window.innerHeight, reachable, clipped: !reachable, scroller: scroller ? scroller.className : null, id: last.id };
+    })()`);
+    check(label + ': last editor control is reachable in its scroll parent', !!last && last.reachable, JSON.stringify(last));
+  }
+
   await evalJs('const s = document.querySelector(".sheet"); if (s) s.remove();');
 }
 
@@ -308,6 +347,21 @@ async function appsChecks(width, label) {
   await open('/index.html?view=apps&lang=zh', width);
   const before = await evalJs(`[...document.querySelectorAll('#appsList .row-item .name')].map(n => n.textContent.trim())`);
   check(label + ': apps list has fixture apps', before.length > 0, JSON.stringify(before));
+
+  const head = await evalJs(`(() => {
+    const btn = document.getElementById('addApp');
+    const bar = btn ? btn.closest('.page-head') : null;
+    if (!btn || !bar) return null;
+    const b = btn.getBoundingClientRect(), h = bar.getBoundingClientRect();
+    return { h: getComputedStyle(btn).height, centered: Math.abs((b.top + b.bottom) / 2 - (h.top + h.bottom) / 2) <= 2 };
+  })()`);
+  check(label + ': apps header button reaches control height and is centred',
+    !!head && head.centered && parseFloat(head.h) >= 36, JSON.stringify(head));
+
+  if (width < 720) {
+    const sub = await evalJs(`(() => { const s = document.querySelector('#viewApps .page-head .sub'); return s ? getComputedStyle(s).display : null; })()`);
+    check(label + ': apps subtitle hidden on phone', sub === 'none', sub);
+  }
 
   // Open the first app page, then go back: opening must not archive it.
   await evalJs(`(() => { const r = document.querySelector('#appsList .row-item'); if (r) r.click(); })()`);
