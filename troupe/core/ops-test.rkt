@@ -52,7 +52,7 @@
 (check-equal? (operation-table-names troupe-operations)
               '("agents.archive" "agents.create" "agents.delete" "agents.get" "agents.list" "agents.update"
                 "apps.archive" "apps.backend" "apps.backend.stop" "apps.call" "apps.change" "apps.create" "apps.get" "apps.list" "apps.pin"
-                "apps.restore" "apps.tools" "apps.update"
+                "apps.restore" "apps.retry" "apps.tools" "apps.update"
                 "chat" "chat.send" "conversation.read" "delivery.message" "delivery.tick" "status"))
 
 (let ([status (ok-value "status")])
