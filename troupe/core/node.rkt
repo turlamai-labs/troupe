@@ -351,7 +351,7 @@
     (if (directory-exists? root)
         (for/list ([f (in-list (find-files file-exists? root))]
                    #:when (and (<= (file-size f) 4000000)
-                               (not (regexp-match? #rx"\.(png|jpg|jpeg|gif|webp|zip|woff2?|ttf|exe)$" (path->string f)))))
+                               (not (regexp-match? #rx"\\.(png|jpg|jpeg|gif|webp|zip|woff2?|ttf|exe)$" (path->string f)))))
           (hasheq 'path (string-replace (path->string (find-relative-path base f)) "\\" "/")
                   'content (file->string f)))
         '()))
