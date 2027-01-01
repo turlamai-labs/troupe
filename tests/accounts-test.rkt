@@ -229,6 +229,17 @@
     (check-equal? s18 "200")
     (check-false (session-open! "Bob" "bob-password-2"))
 
+    ;; Removing an account drops the workspaces it owned alone; a shared
+    ;; workspace keeps its other members.
+    (define carol (account-create! "Carol" "carol-password-1"))
+    (define carol-ws (workspace-create! "carol" "Carol space"))
+    (define carol-shared (workspace-create! "carol" "Shared space"))
+    (workspace-add-member! (hash-ref carol-shared 'id) default-account "member")
+    (account-remove! "carol")
+    (check-false (find-workspace (hash-ref carol-ws 'id)))
+    (check-pred hash? (find-workspace (hash-ref carol-shared 'id)))
+    (check-pred hash? (find-workspace "default"))
+
     ;; Signing out ends the session and clears the cookie.
     (define-values (s19 ignore-s19 c19) (request "POST" "/api/account/logout" (hash) alice-session-2))
     (check-equal? s19 "200")

@@ -340,8 +340,8 @@
     (void))
 
   ;; Long-polls for the owner's answer to the engine's question.
-  ;; Returns the chosen option id, or #f to refuse when the answer
-  ;; came back null / the job finished.
+  ;; Returns the chosen option id, or #f when the job finished unanswered;
+  ;; a null optionId without finished means keep waiting.
   (define (wait-answer node-id jobId)
     (let loop ()
       (define res (post-json server token "/api/node/answer"
@@ -354,7 +354,9 @@
          (cond
            [(hash-ref j 'finished #f) #f]
            [(hash-ref j 'optionId #f) => (lambda (v) (and (non-empty-string? v) v))]
-           [else #f])]
+           ;; No answer yet: finished is #f and optionId is null, keep
+           ;; polling instead of treating it as a refusal.
+           [else (sleep-stop (current-node-answer-interval)) (loop)])]
         [(eq? kind 'unauthorized)
          (raise (exn:fail "session signed out while waiting for an answer"
                           (current-continuation-marks)))]

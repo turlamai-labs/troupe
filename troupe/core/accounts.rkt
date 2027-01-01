@@ -32,9 +32,9 @@
          racket/port
          racket/random
          (prefix-in id: "account-id.rkt")
+         (only-in "account-id.rkt" current-apps-file)
          (prefix-in agents: "agents.rkt")
          (only-in "app-backends.rkt" current-backends-dir)
-         (only-in "apps.rkt" current-apps-file)
          (only-in "audit.rkt" audit-file)
          (only-in "connectors.rkt" current-connectors-file)
          (only-in "chat.rkt" current-workspace)
@@ -222,13 +222,18 @@
 
 (define (account-remove! id)
   (accounts-save! (filter (lambda (a) (not (equal? (hash-ref a 'id #f) id))) (accounts-load)))
-  ;; The account leaves every workspace it belonged to.
-  (workspaces-save!
-   (for/list ([ws (in-list (workspaces-load))])
-     (hash-set ws 'members
-               (for/list ([m (in-list (workspace-members ws))]
-                          #:unless (string=? (hash-ref m 'account #f) id))
-                 m))))
+  ;; The account leaves every workspace. A workspace it owned alone goes
+  ;; with the account; one with other members keeps them.
+  (define kept-workspaces
+    (filter values
+      (for/list ([ws (in-list (workspaces-load))])
+        (define kept-members
+          (for/list ([m (in-list (workspace-members ws))]
+                     #:unless (string=? (hash-ref m 'account #f) id))
+            m))
+        (define sole-owner? (null? kept-members))
+        (and (not sole-owner?) (hash-set ws 'members kept-members)))))
+  (workspaces-save! kept-workspaces)
   (sessions-close-account! id)
   (when (directory-exists? (account-dir id))
     (delete-directory/files (account-dir id)))

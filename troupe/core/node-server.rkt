@@ -44,12 +44,16 @@
          install-node-hooks!
          nodes-reload!
          nodes-in-workspace
-         load-nodes)
+         load-nodes
+         node-claim
+         current-offline-age)
 
 ;; ---------- constants ----------------------------------------------------------
 
 (define poll-interval 25)    ;; seconds a poll waits for a job
-(define offline-age 60)      ;; seconds since lastSeen before a node is offline
+;; Seconds since lastSeen before a node is offline. A parameter so a test
+;; can shrink the cutoff instead of waiting a minute.
+(define current-offline-age (make-parameter 60))
 
 ;; ---------- node registry -----------------------------------------------------
 
@@ -162,7 +166,14 @@
             #t)))
 
 (define (node-online? rec)
-  (> offline-age (- (current-seconds) (hash-ref rec 'lastSeen 0))))
+  (> (current-offline-age) (- (current-seconds) (hash-ref rec 'lastSeen 0))))
+
+;; A running turn reports events and answers through its own long polls, so
+;; those requests refresh lastSeen too: a node blocked waiting for an owner's
+;; reply must not be judged offline just because it is not polling.
+(define (touch-node! rec)
+  (call-with-semaphore nodes-lock
+    (lambda () (hash-set! rec 'lastSeen (current-seconds)))))
 
 (define (find-node node-id)
   (call-with-semaphore nodes-lock
@@ -394,11 +405,18 @@
     (define waited (sync/timeout (remaining-timeout job) (hash-ref job 'done-ch)))
     (cond
       [(not waited)
+       ;; A pending question means the turn is blocked on an owner's reply,
+       ;; not on a silent node; say so instead of blaming the engine.
+       (define message
+         (if (unbox (hash-ref job 'question))
+             "等待授权超时，请重试并在提示出现时允许"
+             "引擎节点在超时时间内没有回应。"))
        (finish-job! job (hasheq 'status 'error 'cancelled #t
-                                'message "引擎节点在超时时间内没有回应。"
+                                'message message
                                 'reply (unbox (hash-ref job 'reply))))
        (define outcome (unbox (hash-ref job 'outcome)))
-       (raise (exn:fail (hash-ref outcome 'message "") (current-continuation-marks)))]
+       (raise (exn:fail (hash-ref outcome 'message "") (current-continuation-marks)))
+      ]
       [else
        (define outcome (unbox (hash-ref job 'outcome)))
        (when (eq? (hash-ref outcome 'status) 'error)
@@ -667,7 +685,8 @@
   (if (member status '(done cancelled error))
       (node-json (hasheq 'ok #t 'optionId #f 'finished #t))
       (let ([v (sync/timeout (current-question-timeout) (hash-ref job 'answer-ch))])
-        (node-json (hasheq 'ok #t 'optionId v)))))
+        ;; finished #f tells the node to keep waiting, not to refuse.
+        (node-json (hasheq 'ok #t 'optionId v 'finished #f)))))
 
 (define (node-close! account node-id)
   (define rec (find-node node-id))
@@ -707,6 +726,7 @@
   (cond
     [(response? rec) rec]
     [else
+     (touch-node! rec)
      (define job (lookup-job job-id))
      (cond
        [(or (not job) (not (equal? (hash-ref job 'nodeId) node-id)))
@@ -775,7 +795,10 @@
   [(POST "api/node/answer" #:returns GValue)
    (node-answer [nodeId GString] [jobId GString])
    (define job (node-job-response (current-account) nodeId jobId))
-   (if (response? job) job (node-answer-poll! job))]
+   (if (response? job) job
+       (let ([rec (find-node nodeId)])
+         (when rec (touch-node! rec))
+         (node-answer-poll! job)))]
 
   [(POST "api/node/cancel" #:returns GValue)
    (node-cancel [nodeId GString] [jobId GString])

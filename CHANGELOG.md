@@ -10,7 +10,18 @@ root `VERSION` file and `troupe/core/version.rkt` always hold the same value.
   a session whose recorded workspace is no longer a membership falls back
   to the account's first workspace at sign-in and request scope; plan
   expiry is compared against the live clock instead of the boot-time
-  snapshot.
+  snapshot. Removing an account also drops the workspaces it was the only
+  member of.
+- **Apps**: build states are `building` / `waiting` / `ready` / `failed`;
+  a build with no running turn is reconciled to `failed` on boot and on
+  every listing; `waiting` starts when an online node can run the engine;
+  `api/apps/retry` re-runs a failed or interrupted build; the build thread
+  runs under the caller's account/workspace scope.
+- **Nodes**: event and answer requests refresh the node heartbeat, so a
+  turn blocked on an authorization reply is not judged offline; an
+  unanswered permission request times out with a clear message instead of
+  being reported as a silent node; a `null` optionId without `finished`
+  keeps the node polling for the answer.
 - **Server entry**: `racket server.rkt --public` listens on loopback
   for a reverse proxy (Caddy, nginx) that terminates TLS and forwards
   `X-Forwarded-Proto`; sign-in cookies then carry `Secure`. The token
