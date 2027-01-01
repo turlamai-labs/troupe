@@ -91,6 +91,19 @@
 (define flat (post "/api/agents/create" (hash 'name "平铺" 'engine "doubao")))
 (check-false (hash-ref flat 'ok #f))
 
+;; Preferences: load and round-trip over HTTP. The settings map must be a
+;; valid GValue — the jsexpr? schema rejects a string-keyed hash, which made
+;; both /api/settings and /api/settings/save answer "internal error".
+(define (pref s k) (or (hash-ref s k #f) (hash-ref s (symbol->string k) #f)))
+(define settings-before (post "/api/settings" (hash)))
+(check-true (hash-ref settings-before 'ok #f) (format "~s" settings-before))
+(define saved (post "/api/settings/save" (hash 'key "notify.quiet" 'value #t)))
+(check-true (hash-ref saved 'ok #f) (format "~s" saved))
+(check-equal? (pref (hash-ref saved 'settings) 'notify.quiet) #t)
+(define settings-after (post "/api/settings" (hash)))
+(check-true (hash-ref settings-after 'ok #f) (format "~s" settings-after))
+(check-equal? (pref (hash-ref settings-after 'settings) 'notify.quiet) #t)
+
 ;; The LAN entry: a proxy on another port forwards to the loopback
 ;; server with the headers that name the phone rewritten, so the page,
 ;; the token gate and the cookie behave exactly as on loopback.

@@ -30,5 +30,18 @@
   (check-false (file-exists? (build-path wsdir "instructions.md")))
   (check-equal? (workspace-instructions) ""))
 
+;; Quiet window parsing and membership: a same-day interval and one that
+;; crosses midnight.
+(check-equal? (hhmm->minutes "23:00") (* 23 60))
+(check-equal? (hhmm->minutes "08:05") (+ (* 8 60) 5))
+(check-false (hhmm->minutes "bad"))
+(check-true (minutes-in-window? (* 3 60) (* 23 60) (* 8 60)))
+(check-false (minutes-in-window? (* 12 60) (* 23 60) (* 8 60)))
+(check-true (minutes-in-window? (* 23 60) (* 23 60) (* 8 60)))
+(check-true (minutes-in-window? (* 7 60) (* 23 60) (* 8 60)))
+;; A daytime window does not wrap around.
+(check-true (minutes-in-window? (* 13 60) (* 12 60) (* 18 60)))
+(check-false (minutes-in-window? (* 20 60) (* 12 60) (* 18 60)))
+
 (delete-file file)
 (delete-directory/files wsdir)

@@ -19,6 +19,7 @@
          racket/string
          racket/tcp
          "../engines/status.rkt"
+         "../engines/default-model.rkt"
          "chat.rkt"
          "runtime.rkt")
 
@@ -453,6 +454,7 @@
       (define payload (make-hasheq))
       (hash-set! payload 'nodeId node-id)
       (hash-set! payload 'engines (engines-payload))
+      (hash-set! payload 'models (default-models-payload))
       (when (unbox held-job) (hash-set! payload 'jobId (unbox held-job)))
       (when (> (hash-count known-skills) 0)
         (hash-set! payload 'skillHashes
@@ -494,7 +496,8 @@
         (hasheq 'name name
                 'platform (platform-name)
                 'engines (engines-payload)
-                'runtimes (runtimes-payload runtimes)))
+                'runtimes (runtimes-payload runtimes)
+                'models (default-models-payload)))
       (define payload
         (if (non-empty-string? (or hint ""))
             (hash-set base-payload 'nodeId hint)

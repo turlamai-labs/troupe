@@ -406,20 +406,30 @@ The page itself is still shown in a sandbox that cannot reach Troupe's own pages
               (when (string=? (application-status synced) "failed")
                 (apps-store! (struct-copy application synced [error (format "the turn ended without an entry page in ~a" (application-source a))])))])))))
 
+;; Pick a name not already in use: `base`, then `base 2`, `base 3`, …
+(define (unique-name base taken)
+  (let loop ([candidate base] [n 2])
+    (if (for/or ([t (in-list taken)]) (string-ci=? (string-trim t) (string-trim candidate)))
+        (loop (format "~a ~a" base n) (add1 n))
+        candidate)))
+
 ;; A new application. Exactly one of `from` (a directory the agent
 ;; already wrote, relative to the conversation's directory) and `brief`
 ;; (what to build, handed to the owning agent). Returns the app or an
-;; error symbol: 'name-taken, 'bad-source, 'no-way.
+;; error symbol: 'name-taken, 'bad-source, 'no-way. A blank name defaults
+;; to 新应用 and is auto-numbered on collision; an explicit duplicate is
+;; still refused.
 (define (application-create! name description icon agent conversation from brief)
   (define taken (map application-name (apps-all)))
-  (cond [(string=? (string-trim name) "") 'no-name]
-        [(for/or ([n (in-list taken)]) (string-ci=? (string-trim n) (string-trim name))) 'name-taken]
+  (define blank? (string=? (string-trim name) ""))
+  (cond [(and (not blank?) (for/or ([n (in-list taken)]) (string-ci=? (string-trim n) (string-trim name)))) 'name-taken]
         [(and from (not (source-valid? from))) 'bad-source]
         [(and (not from) (not brief)) 'no-way]
         [else
-         (define source (or from (format "apps/~a" (application-slug (string-trim name)))))
-         (define id (fresh-application-id (string-trim name) (map application-id (apps-all))))
-         (define a (application id (string-trim name) (or description "") (or icon "") agent conversation source
+         (define nm (if blank? (unique-name "新应用" taken) (string-trim name)))
+         (define source (or from (format "apps/~a" (application-slug nm))))
+         (define id (fresh-application-id nm (map application-id (apps-all))))
+         (define a (application id nm (or description "") (or icon "") agent conversation source
                                (if from "ready" "building") 0 '() "" #f #f ""))
          (define stored (if from (application-sync! (apps-store! a)) (apps-store! a)))
          (when brief (run-application-turn! stored (build-prompt stored brief) "built from the brief"))

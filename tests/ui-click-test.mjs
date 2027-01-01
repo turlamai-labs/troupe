@@ -211,6 +211,45 @@ async function agentMenuFlow(width, label) {
   check(label + ': #eModel is a SELECT', !!model && model.tag === 'SELECT', JSON.stringify(model));
   check(label + ': #eModel carries a default option', !!model && model.options.indexOf('default') >= 0, JSON.stringify(model && model.options));
 
+  if (width < 720) {
+    // Phone editor: title must not clip, the instructions textarea must keep
+    // its row height, and the last control must remain reachable without
+    // scrolling past the viewport.
+    const title = await evalJs(`(() => {
+      const el = document.getElementById('mName');
+      if (!el) return null;
+      return { sw: el.scrollWidth, cw: el.clientWidth, clipped: el.scrollWidth > el.clientWidth + 1, text: el.textContent };
+    })()`);
+    check(label + ': agent title is not clipped on phone', !!title && !title.clipped, JSON.stringify(title));
+
+    const ta = await evalJs(`(() => {
+      const el = document.getElementById('eInstructions');
+      if (!el) return null;
+      return { h: el.offsetHeight, rows: el.rows };
+    })()`);
+    check(label + ': instructions textarea keeps its row height', !!ta && ta.h >= 110, JSON.stringify(ta));
+
+    const last = await evalJs(`(() => {
+      const form = document.getElementById('mEditForm');
+      if (!form) return null;
+      const controls = [...form.querySelectorAll('input,select,textarea,button')].filter((el) => el.offsetParent !== null);
+      const last = controls[controls.length - 1];
+      if (!last) return null;
+      let p = last.parentElement; let scroller = null;
+      while (p) {
+        const cs = getComputedStyle(p);
+        if ((cs.overflowY === 'auto' || cs.overflowY === 'scroll') && p.scrollHeight > p.clientHeight) { scroller = p; break; }
+        p = p.parentElement;
+      }
+      const r = last.getBoundingClientRect();
+      const reachable = scroller
+        ? (r.bottom - scroller.getBoundingClientRect().top + scroller.scrollTop) <= scroller.scrollHeight + 24
+        : r.bottom <= window.innerHeight + 24;
+      return { bottom: Math.round(r.bottom), vh: window.innerHeight, reachable, clipped: !reachable, scroller: scroller ? scroller.className : null, id: last.id };
+    })()`);
+    check(label + ': last editor control is reachable in its scroll parent', !!last && last.reachable, JSON.stringify(last));
+  }
+
   await evalJs('const s = document.querySelector(".sheet"); if (s) s.remove();');
 }
 
@@ -219,15 +258,30 @@ async function centreOf(selector) {
 }
 
 async function chatChecks(width, label) {
+  // Error turn: subtitle, header/pill fit, placeholder, send/retry radius.
   await open('/index.html?view=chat&chat=build&demo=error&lang=zh', width);
 
   const meta = await evalJs('document.getElementById("chatMeta").textContent');
   check(label + ': subtitle has no dangling " · · "', !/·\s*·/.test(meta) && !/^\s*·/.test(meta) && !/·\s*$/.test(meta), meta);
   check(label + ': subtitle parts are all non-empty', meta.split('·').every((p) => p.trim().length > 0), meta);
+  // The node label stands alone in zh: no leading "在 " or space before it.
+  check(label + ': subtitle node label has no leading 在', !/·\s*在/.test(meta) && !/^在\s/.test(meta), meta);
   if (width < 720) {
     const rects = await evalJs('document.getElementById("chatMeta").getClientRects().length');
     check(label + ': subtitle is one line on phone', rects === 1, 'rects=' + rects);
   }
+
+  // The model/approval pill row must stay inside the header, never on the
+  // bottom divider.
+  const headFit = await evalJs(`(() => {
+    const head = document.querySelector('.chat-head');
+    const tags = document.getElementById('chatMetaTags');
+    const h = head.getBoundingClientRect();
+    if (!tags || tags.hidden) return { inside: true, tagsBottom: null, headBottom: h.bottom };
+    const t = tags.getBoundingClientRect();
+    return { inside: t.bottom <= h.bottom + 1, tagsBottom: t.bottom, headBottom: h.bottom };
+  })()`);
+  check(label + ': meta pill row does not straddle the header divider', !!headFit.inside, JSON.stringify(headFit));
 
   const status = await evalJs('document.getElementById("chatStateText").textContent');
   check(label + ': error turn reads 超时', status === '超时', status);
@@ -243,7 +297,43 @@ async function chatChecks(width, label) {
   })()`);
   check(label + ': send and retry use the same radius token', radii.send != null && radii.send === radii.retry, JSON.stringify(radii));
 
+  const bubble = await evalJs(`(() => {
+    const b = document.querySelector('.msg.user .body');
+    return b ? getComputedStyle(b).borderRadius : null;
+  })()`);
+  check(label + ': user bubble uses the bubble radius token', bubble === '18px', bubble);
+
+  // Working turn: the status pill is accent blue (not idle grey); send and
+  // stop share the control height and radius.
+  await open('/index.html?view=chat&chat=digest&demo=working&lang=zh', width);
+  const working = await evalJs(`(() => {
+    const state = document.getElementById('chatState');
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--accent)'; document.body.appendChild(probe);
+    const accent = getComputedStyle(probe).color; probe.remove();
+    return { cls: state.className, text: document.getElementById('chatStateText').textContent, color: getComputedStyle(state).color, accent };
+  })()`);
+  check(label + ': working turn reads 工作中', working.text === '工作中', working.text);
+  check(label + ': working pill is accent blue, not idle grey', /working/.test(working.cls) && working.color === working.accent, JSON.stringify(working));
+
+  const controls = await evalJs(`(() => {
+    const send = document.getElementById('sendBtn');
+    const stop = document.getElementById('stopBtn');
+    const cs = (el) => el ? { r: getComputedStyle(el).borderRadius, h: getComputedStyle(el).height } : null;
+    return { send: cs(send), stop: cs(stop) };
+  })()`);
+  check(label + ': send and stop share height and control radius',
+    controls.send && controls.stop && controls.send.h === controls.stop.h && controls.send.r === controls.stop.r,
+    JSON.stringify(controls));
+
+  // Digest: collapsed thoughts, real tool cards keep their own rows.
   await open('/index.html?view=chat&chat=digest&lang=zh', width);
+  const thoughts = await evalJs(`(() => {
+    const t = document.querySelector('.thoughts summary .cmd');
+    return t ? t.textContent.trim() : null;
+  })()`);
+  check(label + ': consecutive thoughts collapse into one ×N row', thoughts === '思考中 ×3', thoughts);
+
   const tools = await evalJs(`[...document.querySelectorAll('.tool')].map(d => ({
     cmd: d.querySelector('.cmd').textContent,
     result: d.querySelector('.result').textContent
@@ -253,11 +343,95 @@ async function chatChecks(width, label) {
   check(label + ': no tool result ends with a dangling ·', tools.every((t) => !/·\s*$/.test(t.result)), JSON.stringify(tools));
 }
 
+async function appsChecks(width, label) {
+  await open('/index.html?view=apps&lang=zh', width);
+  const before = await evalJs(`[...document.querySelectorAll('#appsList .row-item .name')].map(n => n.textContent.trim())`);
+  check(label + ': apps list has fixture apps', before.length > 0, JSON.stringify(before));
+
+  const head = await evalJs(`(() => {
+    const btn = document.getElementById('addApp');
+    const bar = btn ? btn.closest('.page-head') : null;
+    if (!btn || !bar) return null;
+    const b = btn.getBoundingClientRect(), h = bar.getBoundingClientRect();
+    return { h: getComputedStyle(btn).height, centered: Math.abs((b.top + b.bottom) / 2 - (h.top + h.bottom) / 2) <= 2 };
+  })()`);
+  check(label + ': apps header button reaches control height and is centred',
+    !!head && head.centered && parseFloat(head.h) >= 36, JSON.stringify(head));
+
+  if (width < 720) {
+    const sub = await evalJs(`(() => { const s = document.querySelector('#viewApps .page-head .sub'); return s ? getComputedStyle(s).display : null; })()`);
+    check(label + ': apps subtitle hidden on phone', sub === 'none', sub);
+  }
+
+  // Open the first app page, then go back: opening must not archive it.
+  await evalJs(`(() => { const r = document.querySelector('#appsList .row-item'); if (r) r.click(); })()`);
+  await sleep(200);
+  const openVisible = await evalJs(`!document.getElementById('appsOpenPane').hidden`);
+  check(label + ': tapping an app opens its page', openVisible, '');
+
+  await evalJs(`(() => { const b = document.querySelector('#appHead .back'); if (b) b.click(); })()`);
+  await sleep(200);
+  const after = await evalJs(`[...document.querySelectorAll('#appsList .row-item .name')].map(n => n.textContent.trim())`);
+  check(label + ': opening an app does not archive it (list unchanged)', JSON.stringify(before) === JSON.stringify(after), JSON.stringify({ before, after }));
+}
+
+async function welcomeChecks(width, label) {
+  await open('/index.html?view=chat&lang=zh', width);
+  await evalJs(`newChat('assistant')`);
+  const state = await evalJs(`(() => {
+    const draft = /^new-/.test(current.chat);
+    const title = document.getElementById('chatName').textContent;
+    const welcome = !!document.querySelector('.welcome');
+    const rows = [...document.querySelectorAll('#sideConvs .conv .title')].map(t => t.textContent.trim());
+    return { draft, title, welcome, rows };
+  })()`);
+  check(label + ': draft titles the page 新对话', state.draft && state.title === '新对话', JSON.stringify(state));
+  check(label + ': welcome block shows in the empty thread', state.welcome === true, JSON.stringify(state));
+  check(label + ': draft does not take a sidebar row', state.rows.every(r => r !== '空白对话' && !/新对话/.test(r)), JSON.stringify(state.rows));
+}
+
+async function settingsChecks(width, label) {
+  await open('/index.html?view=settings&tab=devices&lang=zh', width);
+  const fold = await evalJs(`(() => { const f = document.querySelector('details.sessions-fold'); return f ? { open: f.open, rows: document.querySelectorAll('.session-row').length } : null; })()`);
+  check(label + ': sessions fold lists devices', !!fold && fold.rows >= 1, JSON.stringify(fold));
+  await evalJs(`(() => { const f = document.querySelector('details.sessions-fold'); const s = f && f.querySelector('summary'); if (s) s.click(); })()`);
+  const expanded = await evalJs(`document.querySelector('details.sessions-fold').open`);
+  check(label + ': sessions fold expands on tap', expanded === true, String(expanded));
+  await evalJs(`(() => { const b = [...document.querySelectorAll('.session-row button')].find(x => /下线|Sign out/.test(x.textContent)); if (b) b.click(); })()`);
+  await sleep(300);
+  const stillOpen = await evalJs(`document.querySelector('details.sessions-fold').open`);
+  check(label + ': sessions fold stays expanded after sign-out', stillOpen === true, String(stillOpen));
+}
+
+async function notifyChecks(width, label) {
+  await open('/index.html?view=settings&tab=notify&lang=zh', width);
+  // Simulate the Core returning quiet hours on; the period and exemption
+  // controls follow.
+  await evalJs(`liveSettings = { 'notify.quiet': true, 'notify.quietStart': '23:00', 'notify.quietEnd': '08:00' }; renderSettings();`);
+  const state = await evalJs(`(() => {
+    const times = [...document.querySelectorAll('.quiet-time')].map(t => t.value);
+    const impRow = [...document.querySelectorAll('.setting')].find(r => { const l = r.querySelector('.l'); return l && /重要事件/.test(l.textContent); });
+    const important = impRow ? impRow.querySelector('.switch input').checked : null;
+    const labels = [...document.querySelectorAll('.setting .l')].map(x => x.textContent.trim());
+    return { times, important, labels };
+  })()`);
+  check(label + ': quiet period shows start and end times', state.times.length === 2 && state.times[0] === '23:00' && state.times[1] === '08:00', JSON.stringify(state));
+  check(label + ': important-events toggle defaults on', state.important === true, JSON.stringify(state));
+}
+
 try {
   await agentMenuFlow(1280, 'desktop 1280');
   await agentMenuFlow(390, 'phone 390');
   await chatChecks(1280, 'desktop 1280');
   await chatChecks(390, 'phone 390');
+  await appsChecks(1280, 'desktop 1280');
+  await appsChecks(390, 'phone 390');
+  await welcomeChecks(1280, 'desktop 1280');
+  await welcomeChecks(390, 'phone 390');
+  await settingsChecks(1280, 'desktop 1280');
+  await settingsChecks(390, 'phone 390');
+  await notifyChecks(1280, 'desktop 1280');
+  await notifyChecks(390, 'phone 390');
 } finally {
   ws.close();
   proc.kill();

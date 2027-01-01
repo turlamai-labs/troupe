@@ -79,7 +79,7 @@ if (agentBlock) {
 }
 
 // ---- conversation sidebar row ---------------------------------------------------------
-const convBlock = rowBlock("conversation row", "!c.archived; }).forEach(function (c) {");
+const convBlock = rowBlock("conversation row", "!c.archived && !/^new-/.test(c.id); }).forEach(function (c) {");
 if (convBlock) {
   const vars = trackElements(convBlock);
   const row = Object.values(vars).find((v) => v.cls === "conv");

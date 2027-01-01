@@ -61,7 +61,12 @@
   (check-equal? (application-create! "Other" "" "" "assistant" "c1" #f #f) 'no-way)
   (check-equal? (application-create! "Other" "" "" "assistant" "c1" "../escape" #f) 'bad-source)
   (check-equal? (application-create! "Other" "" "" "assistant" "c1" "C:/x" #f) 'bad-source)
-  (check-equal? (application-create! "  " "" "" "assistant" "c1" "x" #f) 'no-name)
+  ;; A blank name defaults to 新应用 and auto-numbers on collision; an
+  ;; explicit duplicate is still refused.
+  (define blank-one (application-create! "  " "" "" "assistant" "c1" "tools/kanban" #f))
+  (check-equal? (application-name blank-one) "新应用")
+  (define blank-two (application-create! "" "" "" "assistant" "c1" "tools" #f))
+  (check-equal? (application-name blank-two) "新应用 2")
 
   ;; A directory without an entry page cannot be opened.
   (define empty-dir (application-create! "Empty" "" "" "assistant" "c1" "tools" #f))

@@ -13,6 +13,8 @@
          settings
          setting-ref
          setting-set!
+         hhmm->minutes
+         minutes-in-window?
          current-workspace-instructions-file
          workspace-instructions
          set-workspace-instructions!
@@ -80,3 +82,17 @@
   (for/hash ([(k v) (in-hash (settings))]) (values (symbol->string k) v)))
 
 (provide settings-value)
+
+;; "HH:MM" -> minutes since midnight; #f when the value is missing or bad.
+(define (hhmm->minutes s)
+  (define m (and (string? s) (regexp-match #px"^(\\d{1,2}):(\\d{2})$" s)))
+  (and m (let ([h (string->number (cadr m))] [mi (string->number (caddr m))])
+           (and (<= 0 h 23) (<= 0 mi 59) (+ (* h 60) mi)))))
+
+;; Whether `now` (minutes since midnight) is inside the quiet window. A
+;; start after end crosses midnight; a missing bound means "no window".
+(define (minutes-in-window? now start end)
+  (cond [(not start) #f]
+        [(not end) #f]
+        [(<= start end) (and (>= now start) (<= now end))]
+        [else (or (>= now start) (< now end))]))

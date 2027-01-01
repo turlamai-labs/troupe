@@ -106,8 +106,9 @@
 
 (define engines (list (hasheq 'id "claude-code" 'name "Claude Code" 'installed #t)))
 (define runtimes (hasheq 'racket "9.0" 'python #f 'node "22.23.2"))
+(define models (hasheq 'claude-code "claude-sonnet-4.5"))
 (define register
-  (post "/api/node/register" (hash 'name "MacBook Pro" 'platform "macos" 'engines engines 'runtimes runtimes)
+  (post "/api/node/register" (hash 'name "MacBook Pro" 'platform "macos" 'engines engines 'runtimes runtimes 'models models)
         (session-headers node-session)))
 (check-true (hash-ref register 'ok #f) (format "~s" register))
 (define node-id (hash-ref register 'nodeId))
@@ -118,6 +119,23 @@
   (post "/api/node/register" (hash 'name "MacBook Pro" 'platform "macos" 'engines engines)
         (session-headers node-session)))
 (check-equal? (hash-ref again 'nodeId) node-id)
+
+;; A heartbeat (re-register) refresh updates the reported default model in
+;; place, then the first-reported value is restored for the checks below.
+(define _refresh
+  (post "/api/node/register"
+        (hash 'name "MacBook Pro" 'platform "macos" 'engines engines
+              'models (hasheq 'claude-code "claude-opus-4"))
+        (session-headers node-session)))
+(define nodes-mid (post "/api/nodes" #f (session-headers session)))
+(define node-mid
+  (for/or ([n (in-list (hash-ref nodes-mid 'nodes))])
+    (and (equal? (hash-ref n 'nodeId) node-id) n)))
+(check-equal? (hash-ref node-mid 'models) (hasheq 'claude-code "claude-opus-4"))
+(post "/api/node/register"
+      (hash 'name "MacBook Pro" 'platform "macos" 'engines engines
+            'models (hasheq 'claude-code "claude-sonnet-4.5"))
+      (session-headers node-session))
 
 ;; A restarted desktop signs in again and registers the same device:
 ;; it takes the node over under the same nodeId, so engines agents point
@@ -157,6 +175,8 @@
 ;; The reported runtimes are stored on the record and listed back.
 (check-equal? (hash-ref node-rec 'runtimes)
               (hasheq 'racket "9.0" 'python #f 'node "22.23.2"))
+;; The per-engine default model the node read is stored and listed back.
+(check-equal? (hash-ref node-rec 'models) (hasheq 'claude-code "claude-sonnet-4.5"))
 
 ;; The node engine shows up in the engines list with the node fields.
 (define engines-list (post "/api/engines" #f (session-headers session)))
@@ -171,6 +191,7 @@
 (check-equal? (hash-ref listed 'nodeId) node-id)
 (check-true (hash-ref listed 'installed #f))
 (check-equal? (hash-ref listed 'name) "Claude Code · MacBook Pro")
+(check-equal? (hash-ref listed 'defaultModel #f) "claude-sonnet-4.5")
 
 ;; Rename: 1-40 chars, persisted to the record. An empty or too-long name
 ;; is refused.
