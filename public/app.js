@@ -278,14 +278,30 @@ var bgTasks = [
 // ---- language / theme ---------------------------------------------------------
 function applyLang() {
   document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
-  document.querySelectorAll('[data-zh]').forEach(function (e) { e.textContent = e.getAttribute(lang === 'zh' ? 'data-zh' : 'data-en'); });
-  document.querySelectorAll('[data-zh-placeholder]').forEach(function (e) { e.setAttribute('placeholder', e.getAttribute(lang === 'zh' ? 'data-zh-placeholder' : 'data-en-placeholder')); });
-  $('langToggle').textContent = lang === 'zh' ? 'EN' : '中文';
-  $('themeToggle').setAttribute('aria-label', L('切换浅色/深色外观', 'Switch light/dark appearance'));
+  // Each copy pass and each render step is isolated: one failing panel must
+  // not blank the rest of the sidebar or abort the boot sequence.
+  try {
+    document.querySelectorAll('[data-zh]').forEach(function (e) {
+      var v = e.getAttribute(lang === 'zh' ? 'data-zh' : 'data-en');
+      if (v != null) e.textContent = v;
+    });
+  } catch (e) { console.error('applyLang: copy labels failed', e); }
+  try {
+    document.querySelectorAll('[data-zh-placeholder]').forEach(function (e) {
+      e.setAttribute('placeholder', e.getAttribute(lang === 'zh' ? 'data-zh-placeholder' : 'data-en-placeholder'));
+    });
+  } catch (e) { console.error('applyLang: placeholders failed', e); }
+  try {
+    $('langToggle').textContent = lang === 'zh' ? 'EN' : '中文';
+    $('themeToggle').setAttribute('aria-label', L('切换浅色/深色外观', 'Switch light/dark appearance'));
+  } catch (e) { console.error('applyLang: chrome failed', e); }
   // The footer says which data the page shows; `live` is set below
   // (hoisted var) before the first applyLang runs at boot.
   document.title = 'Troupe';
-  renderRecent(); renderChatHead(); renderThread(); renderAgents(); renderSchedules(); renderApps(); renderSettings();
+  var steps = [renderRecent, renderChatHead, renderThread, renderAgents, renderSchedules, renderApps, renderSettings];
+  steps.forEach(function (fn) {
+    try { fn(); } catch (e) { console.error('applyLang: render step ' + (fn.name || '?') + ' failed', e); }
+  });
 }
 var darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
 function effectiveDark() {
@@ -1396,6 +1412,9 @@ var selectedAgent = 'assistant';
 // conversations, as the Core refuses to delete those.
 var syncAgentDelete = function () {};
 function renderAgents() {
+  // Test seam: the click test sets this to abort one render step, proving the
+  // other panels and the static sidebar copy survive an isolated failure.
+  if (typeof window !== 'undefined' && window.__troupeBreakRender === 'renderAgents') throw new Error('injected render break');
   var box = $('memberList'); box.textContent = '';
   agents.forEach(function (a) {
     var b = h('button', 'row-item'); b.setAttribute('aria-current', a.id === selectedAgent ? 'true' : 'false');
@@ -2872,8 +2891,9 @@ function refreshWorkspace(after) {
 // with a chevron; tapping opens the switcher.
 function renderWorkspaceButton() {
   var name = (workspace && workspace.name) || (me && me.name) || L('工作区', 'Workspace');
-  $('workspaceName').textContent = name;
-  $('workspaceAvatar').textContent = (name || '?').slice(0, 1);
+  var el = $('workspaceName'); if (!el) return;
+  el.textContent = name;
+  var av = $('workspaceAvatar'); if (av) av.textContent = (name || '?').slice(0, 1);
 }
 function wsMenuItem(button, item) {
   if (item.checked) {
@@ -3697,21 +3717,28 @@ document.addEventListener('contextmenu', function (e) {
   if (app === 'new') appDraft = true; else if (app && appById(app)) current.app = app;
   if (q && q.get('history') === '1') appHistoryOpen = true;
   var demo = q && q.get('demo');
-  if (demo === 'working') { convState[current.chat] = 'working'; convById(current.chat).state = 'working'; threads[current.chat].push({ type: 'tool', cmd: 'troupe run --conversation ' + current.chat, state: 'running', ms: '' }); }
-  if (demo === 'offline') { $('offline').hidden = false; convState[current.chat] = 'offline'; }
-  if (demo === 'error') current.chat = 'build';
-  applyLang();
-  show((q && q.get('view')) || 'chat', { chat: current.chat });
+  try {
+    if (demo === 'working') { convState[current.chat] = 'working'; convById(current.chat).state = 'working'; threads[current.chat].push({ type: 'tool', cmd: 'troupe run --conversation ' + current.chat, state: 'running', ms: '' }); }
+    if (demo === 'offline') { $('offline').hidden = false; convState[current.chat] = 'offline'; }
+    if (demo === 'error') current.chat = 'build';
+  } catch (e) { console.error('boot: demo fixture failed', e); }
+  try { applyLang(); } catch (e) { console.error('boot: applyLang failed', e); }
+  try { show((q && q.get('view')) || 'chat', { chat: current.chat }); } catch (e) { console.error('boot: show failed', e); }
   // The roster comes from the Core before anything is edited: the
   // fixture agents never stand in for the owner's own.
-  if (live) refreshAgents(function () { if (current.view === 'chat') renderThread(); });
+  try { if (live) refreshAgents(function () { if (current.view === 'chat') renderThread(); }); }
+  catch (e) { console.error('boot: refreshAgents failed', e); }
   // Workspace list and current workspace for the sidebar switcher and the
   // workspace settings tab; fixtures stand in when the Core is offline.
-  refreshWorkspace(function () { if (current.view === 'settings') renderSettings(); });
+  try { refreshWorkspace(function () { if (current.view === 'settings') renderSettings(); }); }
+  catch (e) { console.error('boot: refreshWorkspace failed', e); }
   // Phone: without an explicit page the sidebar is the landing screen.
-  if (current.narrow && !(q && (q.get('view') || q.get('chat')))) { current.open = false; syncLayout(); }
-  if (q && q.get('panel') === '1') { var art = threads[current.chat].filter(function (i) { return i.type === 'artifact'; })[0]; if (art) openDetail(art.name); }
-  if (q && q.get('lang') === 'en' && $('input').getAttribute('data-en-placeholder')) $('input').placeholder = $('input').getAttribute('data-en-placeholder');
+  try { if (current.narrow && !(q && (q.get('view') || q.get('chat')))) { current.open = false; syncLayout(); } }
+  catch (e) { console.error('boot: layout failed', e); }
+  try {
+    if (q && q.get('panel') === '1') { var art = threads[current.chat].filter(function (i) { return i.type === 'artifact'; })[0]; if (art) openDetail(art.name); }
+    if (q && q.get('lang') === 'en' && $('input').getAttribute('data-en-placeholder')) $('input').placeholder = $('input').getAttribute('data-en-placeholder');
+  } catch (e) { console.error('boot: panel/lang failed', e); }
   // Layout probe for review: lists what is wider than the viewport.
   if (q && q.get('probe') === '1') setTimeout(function () {
     var vw = document.documentElement.clientWidth, wide = [];

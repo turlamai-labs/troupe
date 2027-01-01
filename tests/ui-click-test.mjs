@@ -343,6 +343,41 @@ async function chatChecks(width, label) {
   check(label + ': no tool result ends with a dangling ·', tools.every((t) => !/·\s*$/.test(t.result)), JSON.stringify(tools));
 }
 
+async function headerTwoLineChecks(width, label) {
+  // The phone header is two lines only: line 1 title, line 2 subtitle · pills.
+  // The pill row sits on the subtitle's own line (no wrapped third line), and
+  // the .who block never exceeds the two line heights. Checked at 390 and 360.
+  await open('/index.html?view=chat&chat=build&demo=error&lang=zh', width);
+  const head = await evalJs(`(() => {
+    const who = document.querySelector('.chat-head .who');
+    const name = document.getElementById('chatName');
+    const metaRow = document.querySelector('.chat-head .meta-row');
+    const meta = metaRow ? metaRow.querySelector('.meta') : null;
+    const tags = document.getElementById('chatMetaTags');
+    if (!who || !name || !meta || !metaRow) return null;
+    const wr = who.getBoundingClientRect();
+    const nr = name.getBoundingClientRect();
+    const mr = meta.getBoundingClientRect();
+    const tr = tags && !tags.hidden ? tags.getBoundingClientRect() : null;
+    const rowH = metaRow.getBoundingClientRect().height;
+    const expected = nr.height + rowH + 2;
+    const tagsCs = tags && !tags.hidden ? getComputedStyle(tags) : null;
+    return {
+      whoH: Math.round(wr.height),
+      expected: Math.ceil(expected),
+      twoLines: wr.height <= expected + 2,
+      pillTop: tr ? Math.round(tr.top) : null,
+      metaTop: Math.round(mr.top),
+      aligned: tr ? Math.abs(tr.top - mr.top) <= 2 : true,
+      tagsWrap: tagsCs ? tagsCs.flexWrap : 'n/a',
+      pillCount: tags ? tags.querySelectorAll('.tag').length : 0
+    };
+  })()`);
+  check(label + ': header .who is two lines, no third row', !!head && head.twoLines, JSON.stringify(head));
+  check(label + ': model/approval pills sit on the subtitle line', !!head && head.aligned && head.pillCount > 0, JSON.stringify(head));
+  check(label + ': pill row never wraps', !!head && head.tagsWrap === 'nowrap', JSON.stringify(head));
+}
+
 async function appsChecks(width, label) {
   await open('/index.html?view=apps&lang=zh', width);
   const before = await evalJs(`[...document.querySelectorAll('#appsList .row-item .name')].map(n => n.textContent.trim())`);
@@ -419,11 +454,47 @@ async function notifyChecks(width, label) {
   check(label + ': important-events toggle defaults on', state.important === true, JSON.stringify(state));
 }
 
+async function staticCopyChecks() {
+  // Regression for #109: an aborted init must not leave the sidebar / nav /
+  // buttons blank. The copy lives in the static HTML, and each render step is
+  // fault-isolated. A script injected before app.js aborts one render; we then
+  // assert the static labels still carry text and the shell finished loading
+  // (rawFetch is bound at script completion).
+  const injected = await send('Page.addScriptToEvaluateOnNewDocument', {
+    source: "window.__troupeBreakRender = 'renderAgents';"
+  });
+  const scriptId = injected.result && injected.result.identifier;
+  try {
+    await open('/index.html?view=chat&lang=zh', 1280);
+    const labels = await evalJs(`(() => {
+      const pick = (sel) => { const el = document.querySelector(sel); return el ? el.textContent.trim() : null; };
+      return {
+        newChat: pick('#newChat span'),
+        agentsLabel: pick('.section-label .grow, .section-label > span'),
+        convsLabel: [...document.querySelectorAll('.section-label')].map(s => s.textContent.trim()).join('|'),
+        nav: [...document.querySelectorAll('.sidebar .nav-item .grow')].map(s => s.textContent.trim()),
+        workspace: pick('#workspaceName'),
+        lang: pick('#langToggle')
+      };
+    })()`);
+    const all = [labels.newChat, labels.agentsLabel, labels.workspace, labels.lang].concat(labels.nav || []);
+    const nonEmpty = all.every((t) => t && t.length > 0);
+    check('sidebar/nav static labels survive a broken render', nonEmpty, JSON.stringify(labels));
+    check('conversation section label is present', !!(labels.convsLabel && /对话/.test(labels.convsLabel)), JSON.stringify(labels));
+    const fetchType = await evalJs('typeof rawFetch');
+    check('shell finished loading (rawFetch bound)', fetchType === 'function', fetchType);
+  } finally {
+    if (scriptId) await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: scriptId });
+  }
+}
+
 try {
   await agentMenuFlow(1280, 'desktop 1280');
   await agentMenuFlow(390, 'phone 390');
   await chatChecks(1280, 'desktop 1280');
   await chatChecks(390, 'phone 390');
+  await headerTwoLineChecks(390, 'phone 390');
+  await headerTwoLineChecks(360, 'phone 360');
   await appsChecks(1280, 'desktop 1280');
   await appsChecks(390, 'phone 390');
   await welcomeChecks(1280, 'desktop 1280');
@@ -432,6 +503,7 @@ try {
   await settingsChecks(390, 'phone 390');
   await notifyChecks(1280, 'desktop 1280');
   await notifyChecks(390, 'phone 390');
+  await staticCopyChecks();
 } finally {
   ws.close();
   proc.kill();
