@@ -249,6 +249,11 @@
 ;; through the hooks installed here.
 (void (install-node-hooks!))
 
+;; A build that was running when the server stopped has no live turn any
+;; more: reconcile every account's interrupted build to failed on boot
+;; instead of hanging at 制作中.
+(void (apps:apps-reconcile-all!))
+
 ;; The custodian turns run under. A page's connection owns only the
 ;; relay of events, so a page that goes away mid-turn (a phone browser
 ;; on a slow network, a long silence from the engine) does not take the
@@ -744,6 +749,11 @@
    (apps-change [id GString] [text GString])
    (define a (apps:find-app id))
    (if a (app-outcome (apps:application-change! a text)) (hasheq 'ok #f 'error "not-found"))]
+
+  [(POST "api/apps/retry" #:returns GValue)
+   (apps-retry [id GString])
+   (define a (apps:find-app id))
+   (if a (app-outcome (apps:application-retry! a)) (hasheq 'ok #f 'error "not-found"))]
 
   [(POST "api/apps/update" #:returns GValue)
    (apps-update [id GString] [name GString] [description GString] [icon GString] [from GString])

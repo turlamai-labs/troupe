@@ -21,6 +21,7 @@
          "accounts.rkt")
 (require (only-in "accounts.rkt" session-account session-record session-workspace
                   session-set-workspace! sessions-of-account session-close-by-id!
+                  session-reopen-by-id! resolve-session-workspace
                   account-snapshot restore-snapshot
                   account-record account-name account-ids accounts-load
                   find-workspace workspace-members workspace-member-role
@@ -108,6 +109,16 @@
 ;; in the default workspace.
 (define (request-workspace req)
   (session-workspace (request-session-record req)))
+
+;; The workspace a request should run in: the session's recorded one when
+;; the account still belongs to it, otherwise the account's first workspace.
+;; A stored session can point at a workspace the account left (or one it
+;; never joined, as with a freshly registered account), so the request
+;; scope falls back instead of refusing every route.
+(define (request-effective-workspace req)
+  (define account (request-account req))
+  (define ws (request-workspace req))
+  (if account (or (resolve-session-workspace account ws) ws) ws))
 
 ;; The name of the device a sign-in came from, read from the User-Agent
 ;; header: "<browser> on <system>", or "unknown" when the header says
@@ -234,7 +245,7 @@
      (hasheq 'ok #f 'error "account-required")]
     [else
      (define a (or (account-record id) (hasheq 'id id 'name "Owner" 'role "admin" 'created 0)))
-     (define current (request-workspace req))
+     (define current (request-effective-workspace req))
      (define ws (find-workspace current))
      (hasheq 'ok #t 'account (account->value a) 'claimed (not (null? (accounts-load)))
              'workspace current
@@ -444,6 +455,36 @@
          (hasheq 'ok #t 'sessions (refresh-rows))]
         [else (error-response 404 "no such session" "not-found")])])]
 
+  ;; Reopens a signed-out session by the id the list shows. The owner may
+  ;; reopen their own session; reopening another account's session is
+  ;; admin-only. Unknown or expired ids answer 404 not-found.
+  [(POST "api/account/sessions/reopen" #:returns GValue)
+   (account-sessions-reopen [id GString])
+   (define req (current-http-request))
+   (define token (request-session-token req))
+   (define account (and token (session-account token)))
+   (define (refresh-rows)
+     (define rows
+       (if (request-admin req)
+           (append-map (lambda (aid) (sessions-of-account aid token)) (account-ids))
+           (sessions-of-account account token)))
+     (map name-row rows))
+   (cond
+     [(not account) (error-response 401 "account required" "account-required")]
+     [else
+      (define all (append-map (lambda (aid) (sessions-of-account aid token)) (account-ids)))
+      (define target
+        (for/or ([row (in-list all)])
+          (and (string-prefix? (hash-ref row 'id "") id) (hash-ref row 'account ""))))
+      (cond
+        [(and target (not (equal? target account)) (not (request-admin req)))
+         (error-response 403 "admin only" "forbidden")]
+        [(session-reopen-by-id! (or target account) id)
+         (define rows (refresh-rows))
+         (define row (for/or ([r (in-list rows)] #:when (string-prefix? (hash-ref r 'id "") id)) r))
+         (hasheq 'ok #t 'session (or row (hasheq)) 'sessions rows)]
+        [else (error-response 404 "no such session" "not-found")])])]
+
   [(POST "api/accounts" #:returns GValue)
    (accounts)
    (if (request-admin (current-http-request))
@@ -460,7 +501,7 @@
    (cond
      [(not id) (error-response 401 "account required" "account-required")]
      [else
-      (define current (request-workspace req))
+      (define current (request-effective-workspace req))
       (hasheq 'ok #t 'current current
               'instructions (workspace-instructions)
               'workspaces
@@ -656,7 +697,12 @@
                     (define ws (request-workspace req))
                     (if (or id open?)
                         (let* ([aid (or id default-account)]
-                               [ws-rec (find-workspace ws)]
+                               ;; A session can point at a workspace the
+                               ;; account left (or never joined): fall back
+                               ;; to the account's first membership instead
+                               ;; of refusing every route.
+                               [effective-ws (or (and id (resolve-session-workspace aid ws)) ws)]
+                               [ws-rec (find-workspace effective-ws)]
                                ;; Before the first claim there are no
                                ;; accounts and no workspaces: the owner's
                                ;; shell runs as the default account.
@@ -666,11 +712,16 @@
                                [result
                                 (if (and (not open?) (not member?))
                                     (error-response 403 "当前工作区已不可用" "not-a-member")
-                                    (with-workspace aid ws
-                                      (lambda ()
-                                        (define r (apply h req captured))
-                                        (set-box! snapshot-box (account-snapshot aid ws))
-                                        r)))])
+                                    (let ([token (request-session-token req)])
+                                      ;; Persist the corrected workspace so
+                                      ;; later reads report the fallback.
+                                      (when (and token (not (equal? effective-ws ws)))
+                                        (session-set-workspace! token effective-ws))
+                                      (with-workspace aid effective-ws
+                                        (lambda ()
+                                          (define r (apply h req captured))
+                                          (set-box! snapshot-box (account-snapshot aid effective-ws))
+                                          r))))])
                           (wrap-streaming result (unbox snapshot-box)))
                         (error-response 401 "account required" "account-required"))))
                 (route-permission r) (route-resource r) (route-schema r) (route-named-types r)))

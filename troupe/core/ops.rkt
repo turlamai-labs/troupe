@@ -30,6 +30,7 @@
          "apps.rkt"
          (only-in "app-backends.rkt" backend-state-value backend-stop! backend-has?)
          (only-in "app-tools.rkt" call-app-tool!)
+         (only-in "node-server.rkt" node-claim)
          "version.rkt")
 
 (provide troupe-schema
@@ -46,7 +47,7 @@
 ;; The schema the operation types reference. Revision bumps whenever a
 ;; record, enum, parameter or result changes in a way adapters must notice.
 (define troupe-schema
-  (make-app-schema "io.turlamai.troupe.core" 10
+  (make-app-schema "io.turlamai.troupe.core" 11
                    #:records
                    (list (schema-record "Agent"
                                         (list (schema-field "id" String)
@@ -120,7 +121,7 @@
                    #:enums
                    (list (schema-enum "AgentState" '(idle working needs offline))
                          (schema-enum "ConversationState" '(running ended))
-                         (schema-enum "AppState" '(building ready failed))
+                         (schema-enum "AppState" '(building waiting ready failed))
                          (schema-enum "AppBackendState" '(absent installing stopped starting running failed)))))
 
 ;; Applications get their turns the same way the chat operation does:
@@ -129,8 +130,28 @@
  (lambda (agent conversation text)
    (define m (find-any-agent agent))
    (unless m (error 'app-build "no agent named ~a" agent))
-   (chat-turn! (agent-engine m) conversation text void #f #f (agent-instructions m)
+   ;; The owner asked for this build: writes and commands inside the app's
+   ;; directory are allowed without a confirmation nobody is watching.
+   (chat-turn! (agent-engine m) conversation text void allow-build #f (agent-instructions m)
                (agent-id m) (agent-model m) (agent-skills m))))
+
+;; Answers a build turn's permission request with the engine's first
+;; allow option; with none on offer the request is refused.
+(define (allow-build params)
+  (for/first ([o (in-list (hash-ref params 'options '()))]
+              #:when (member (hash-ref o 'kind "") '("allow_once" "allow_always" "allow")))
+    (define id (hash-ref o 'optionId ""))
+    (if (non-empty-string? id) id (hash-ref o 'kind "allow_once"))))
+
+;; A remote engine needs an online node to claim; a local engine runs in
+;; process. No claim means the app waits instead of starting a doomed turn.
+(current-app-can-run?
+ (lambda (agent)
+   (define m (find-any-agent agent))
+   (and m
+        (with-handlers ([exn:fail? (lambda (_) #f)])
+          (node-claim (agent-engine m))
+          #t))))
 
 ;; Every application the owner sees, each brought up to date with its
 ;; files first; the one changed last comes first.
@@ -138,6 +159,12 @@
   (for/fold ([t 0]) ([v (in-list (application-versions a))]) (max t (list-ref v 1))))
 
 (define (apps-now)
+  (apps-reconcile!)
+  ;; Waiting builds start once a node comes online and the list is read.
+  (for ([a (in-list (apps-listed))])
+    (when (and (string=? (application-status a) "waiting")
+               ((current-app-can-run?) (application-agent a)))
+      (application-retry! a)))
   (define shown
     (for/list ([a (in-list (apps-listed))])
       (with-handlers ([exn:fail? (lambda (_) a)]) (application-sync! a))))
@@ -594,6 +621,21 @@
                       (if a
                           (application-value (application-change! a (hash-ref input "text")))
                           (application-not-found (hash-ref input "id")))))
+    (make-operation "apps.retry"
+                    (list (schema-parameter "id" String))
+                    (reference-type "App")
+                    (list not-found invalid-argument)
+                    #:description "Re-run the build prompt for a failed or waiting application. Read apps.get later for the result."
+                    #:permission 'write
+                    #:handler
+                    (lambda (input)
+                      (define a (find-app (hash-ref input "id")))
+                      (cond [(not a) (application-not-found (hash-ref input "id"))]
+                            [else
+                             (define outcome (application-retry! a))
+                             (if (symbol? outcome)
+                                 (make-app-error invalid-argument "the application is not in a retryable state" (hash "id" (hash-ref input "id")))
+                                 (application-value (or (find-app (application-id a)) outcome)))])))
     (make-operation "apps.restore"
                     (list (schema-parameter "id" String)
                           (schema-parameter "version" Int64))

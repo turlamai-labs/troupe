@@ -20,6 +20,7 @@
          racket/async-channel
          racket/file
          racket/list
+         racket/path
          racket/set
          racket/string
          (only-in "../engines/registry.rkt" engine-by-id engine-name engine)
@@ -27,14 +28,14 @@
          (only-in "account-id.rkt" current-account current-workspace-id default-workspace-id)
          (only-in "accounts.rkt" troupe-root session-account session-close! session-close-by-id! session-prefix
                   account-default-node account-set-default-node!
-                  find-workspace workspace-admin?)
+                  find-workspace workspace-admin? with-workspace)
          (only-in "account-http.rkt" request-session-token request-admin current-http-request
                   read-only-response)
          (only-in "entitlements.rkt" workspace-expired? node-available?)
          (only-in "chat.rkt" current-question-timeout
                   current-remote-claim current-remote-start current-remote-wait
                   current-remote-cancel current-remote-answer)
-         (only-in "history.rkt" history-append! history-summary)
+         (only-in "history.rkt" history-append! history-summary current-history-dir)
          (only-in "settings.rkt" setting-ref)
          (only-in "skills.rkt" read-workspace-skill read-workspace-skill-runtime
                   read-workspace-skill-dispatch))
@@ -44,12 +45,16 @@
          install-node-hooks!
          nodes-reload!
          nodes-in-workspace
-         load-nodes)
+         load-nodes
+         node-claim
+         current-offline-age)
 
 ;; ---------- constants ----------------------------------------------------------
 
 (define poll-interval 25)    ;; seconds a poll waits for a job
-(define offline-age 60)      ;; seconds since lastSeen before a node is offline
+;; Seconds since lastSeen before a node is offline. A parameter so a test
+;; can shrink the cutoff instead of waiting a minute.
+(define current-offline-age (make-parameter 60))
 
 ;; ---------- node registry -----------------------------------------------------
 
@@ -161,8 +166,24 @@
                      #:when (string=? (hash-ref rec 'workspace default-workspace-id) ws-id))
             #t)))
 
+;; lastSeen is whole seconds for the API; the online judgement also keeps a
+;; millisecond stamp so a sub-second offline age (tests) is not decided by
+;; which side of a second boundary a request lands on.
+(define (see-node! rec)
+  (hash-set! rec 'lastSeen (current-seconds))
+  (hash-set! rec 'lastSeenMs (current-inexact-milliseconds)))
+
 (define (node-online? rec)
-  (> offline-age (- (current-seconds) (hash-ref rec 'lastSeen 0))))
+  (> (* 1000 (current-offline-age))
+     (- (current-inexact-milliseconds)
+        (hash-ref rec 'lastSeenMs (* 1000 (hash-ref rec 'lastSeen 0))))))
+
+;; A running turn reports events and answers through its own long polls, so
+;; those requests refresh lastSeen too: a node blocked waiting for an owner's
+;; reply must not be judged offline just because it is not polling.
+(define (touch-node! rec)
+  (call-with-semaphore nodes-lock
+    (lambda () (see-node! rec))))
 
 (define (find-node node-id)
   (call-with-semaphore nodes-lock
@@ -227,7 +248,7 @@
          ;; The per-engine default model refreshes every heartbeat; an older
          ;; client sends none, so keep the last reported map.
          (when models (hash-set! rec 'models models))
-         (hash-set! rec 'lastSeen (current-seconds))
+         (see-node! rec)
          (hash-set! rec 'token token)
          ;; The workspace the registering session belongs to; sharing stays
          ;; an opt-in kept across re-registration.
@@ -381,6 +402,8 @@
             'question (box #f)
             'sinks (hasheq 'on-chunk on-chunk 'on-question on-question 'on-tool on-tool)
             'lastEvent (box (current-seconds))
+            'workspace (current-workspace-id)
+            'account (current-account)
             'outcome (box #f)))
   (call-with-semaphore jobs-lock (lambda () (hash-set! jobs job-id job)))
   (define rec (lookup-node (current-account) node-id))
@@ -394,11 +417,18 @@
     (define waited (sync/timeout (remaining-timeout job) (hash-ref job 'done-ch)))
     (cond
       [(not waited)
+       ;; A pending question means the turn is blocked on an owner's reply,
+       ;; not on a silent node; say so instead of blaming the engine.
+       (define message
+         (if (unbox (hash-ref job 'question))
+             "等待授权超时，请重试并在提示出现时允许"
+             "引擎节点在超时时间内没有回应。"))
        (finish-job! job (hasheq 'status 'error 'cancelled #t
-                                'message "引擎节点在超时时间内没有回应。"
+                                'message message
                                 'reply (unbox (hash-ref job 'reply))))
        (define outcome (unbox (hash-ref job 'outcome)))
-       (raise (exn:fail (hash-ref outcome 'message "") (current-continuation-marks)))]
+       (raise (exn:fail (hash-ref outcome 'message "") (current-continuation-marks)))
+      ]
       [else
        (define outcome (unbox (hash-ref job 'outcome)))
        (when (eq? (hash-ref outcome 'status) 'error)
@@ -574,7 +604,7 @@
     (lambda ()
       (hash-set! rec 'engines engines)
       (when models (hash-set! rec 'models models))
-      (hash-set! rec 'lastSeen (current-seconds))))
+      (see-node! rec)))
   (save-nodes!)
   (define node-id (hash-ref rec 'nodeId))
   ;; The node reports the job it still thinks it holds. If that job already
@@ -634,6 +664,24 @@
      (history-append! conversation event)
      (define on-tool (hash-ref sinks 'on-tool #f))
      (when on-tool (on-tool event))]
+    [("files")
+     ;; Files the node built for an application under apps/<id>/, written
+     ;; into the conversation's directory as a local engine would have.
+     (for ([f (in-list (hash-ref body 'files '()))]
+           #:when (hash? f))
+       (define rel (hash-ref f 'path ""))
+       (define content (hash-ref f 'content ""))
+       (when (and (non-empty-string? rel)
+                  (regexp-match? #rx"^apps/[^/]+/" rel)
+                  (not (string-contains? rel "\\"))
+                  (not (for/or ([part (in-list (explode-path rel))]) (equal? part 'up)))
+                  (<= (string-length content) 4000000))
+         (with-workspace (hash-ref job 'account (current-account)) (hash-ref job 'workspace default-workspace-id)
+           (lambda ()
+             (define file (build-path (current-history-dir) conversation rel))
+             (make-directory* (path-only file))
+             (with-output-to-file file #:exists 'replace
+               (lambda () (display content)))))))]
     [("question")
      (define q (hash-ref body 'question (hasheq)))
      (define options
@@ -667,7 +715,8 @@
   (if (member status '(done cancelled error))
       (node-json (hasheq 'ok #t 'optionId #f 'finished #t))
       (let ([v (sync/timeout (current-question-timeout) (hash-ref job 'answer-ch))])
-        (node-json (hasheq 'ok #t 'optionId v)))))
+        ;; finished #f tells the node to keep waiting, not to refuse.
+        (node-json (hasheq 'ok #t 'optionId v 'finished #f)))))
 
 (define (node-close! account node-id)
   (define rec (find-node node-id))
@@ -707,6 +756,7 @@
   (cond
     [(response? rec) rec]
     [else
+     (touch-node! rec)
      (define job (lookup-job job-id))
      (cond
        [(or (not job) (not (equal? (hash-ref job 'nodeId) node-id)))
@@ -775,7 +825,10 @@
   [(POST "api/node/answer" #:returns GValue)
    (node-answer [nodeId GString] [jobId GString])
    (define job (node-job-response (current-account) nodeId jobId))
-   (if (response? job) job (node-answer-poll! job))]
+   (if (response? job) job
+       (let ([rec (find-node nodeId)])
+         (when rec (touch-node! rec))
+         (node-answer-poll! job)))]
 
   [(POST "api/node/cancel" #:returns GValue)
    (node-cancel [nodeId GString] [jobId GString])

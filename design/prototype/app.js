@@ -1579,7 +1579,7 @@ function renderSettings() {
   function setting(label, desc, control) { var r = h('div', 'setting'); var t = h('span', 'txt'); t.appendChild(h('div', 'l', label)); if (desc) t.appendChild(h('div', 'd', desc)); r.appendChild(t); if (control) r.appendChild(control); return r; }
   function toggle(on, onChange) { var l = h('label', 'switch'); var i = document.createElement('input'); i.type = 'checkbox'; i.checked = !!on; i.addEventListener('change', function () { onChange(i.checked); }); l.appendChild(i); return l; }
   if (settingsTab === 'engines') {
-    var s = section(L('引擎', 'Engines'), L('智能体思考用的工具。登录一次，所有智能体共用；也可以直接用这台电脑上已经登录的命令行工具。', 'The tools agents think with. Sign in once and every agent shares it, or reuse a CLI that is already signed in on this computer.'));
+    var s = section(L('引擎', 'Engines'), L('智能体思考用的工具。登录一次，所有智能体共用；也可以直接用本地已经登录的命令行工具。', 'The tools agents think with. Sign in once and every agent shares it, or reuse a CLI that is already signed in locally.'));
     var card = h('div', 'card'); card.style.padding = '0 16px';
     engines.forEach(function (e) {
       var control, desc;
@@ -1633,7 +1633,7 @@ function renderSettings() {
     var s4 = section(L('访问', 'Access'), L('从别的设备连接到这台服务器。', 'Reach this server from other devices.'));
     if (live) {
       var c4l = h('div', 'card'); c4l.style.padding = '0 16px';
-      c4l.appendChild(setting(L('局域网地址', 'Local address'), L('Troupe 现在是这台电脑上的应用，还没有开放局域网访问；开放后这里会显示地址。', 'Troupe is an app on this computer for now; no LAN access yet. The address will show here when it opens.'), h('span', 'pill offline', L('未开放', 'Not open'))));
+      c4l.appendChild(setting(L('局域网地址', 'Local address'), L('Troupe 目前运行在本地，还没有开放局域网访问；开放后这里会显示地址。', 'Troupe runs locally for now; no LAN access yet. The address will show here when it opens.'), h('span', 'pill offline', L('未开放', 'Not open'))));
       c4l.appendChild(setting(L('公网访问', 'Public address'), L('公网地址随服务器版本提供。', 'A public address comes with the server version.'), h('span', 'pill offline', L('未开放', 'Not open'))));
       s4.appendChild(c4l);
     } else {

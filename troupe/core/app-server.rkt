@@ -20,7 +20,7 @@
          racket/tcp
          racket/string
          "net.rkt"
-         (only-in "apps.rkt" find-app application-source-path application-archived application-status)
+         (only-in "apps.rkt" find-app app-scope application-source-path application-archived application-status)
          (only-in "app-backends.rkt" backend-ensure-running! backend-state-status backend-state-port backend-state-error app-token!))
 
 (provide start-app-server!
@@ -177,6 +177,17 @@
         [(not (origin-allowed? (third req) port)) (respond out 403 '() #"forbidden")]
         [else (route! in out port (first req) (second req) (third req))]))
 
+;; Runs thunk in the account and workspace that own the application:
+;; the record, its files and its backend all live under that scope.
+(define (in-app-scope id thunk)
+  (define s (app-scope id))
+  (if s
+      (let loop ([bindings s])
+        (if (null? bindings)
+            (thunk)
+            (parameterize ([(caar bindings) (cdar bindings)]) (loop (cdr bindings)))))
+      (thunk)))
+
 (define (route! in out port method target headers)
   (define path (car (string-split target "?")))
   (define m (regexp-match #px"^/apps/([A-Za-z0-9_-]+)(?:/(.*))?$" path))
@@ -185,10 +196,10 @@
         [else
          (define id (second m))
          (define rest (or (third m) ""))
-         (define a (find-app id))
+         (define a (in-app-scope id (lambda () (find-app id))))
          (cond [(string-prefix? rest "api/")
                 (if (member method '("GET" "POST"))
-                    (proxy! out id a (substring rest 4) headers (read-body in headers))
+                    (in-app-scope id (lambda () (proxy! out id a (substring rest 4) headers (read-body in headers))))
                     (respond out 405 '() #"GET or POST"))]
                [(or (string=? rest "agent") (string-prefix? rest "agent/"))
                 (if (member method '("GET" "POST" "DELETE"))
@@ -196,7 +207,7 @@
                     (respond out 405 '() #"GET, POST or DELETE"))]
                [(string=? rest "notify")
                 (if (member method '("GET" "POST")) (callback! out id "notify" method "" headers (read-body in headers)) (respond out 405 '() #"GET or POST"))]
-               [(string=? method "GET") (serve-static! out a rest)]
+               [(string=? method "GET") (in-app-scope id (lambda () (serve-static! out a rest)))]
                [else (respond out 405 '() #"GET only")])]))
 
 ;; ---------- static files ---------------------------------------------------------------------
