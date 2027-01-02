@@ -695,8 +695,7 @@ async function appsStatusChecks() {
       line: [...r.querySelectorAll('.l2')].map(x => x.textContent.trim()).join(' / ')
     })))()`);
     const waiting = (list || []).find(a => /备忘整理/.test(a.name || ''));
-    check('waiting app shows 等待节点上线 pill', !!waiting && /等待节点上线/.test(waiting.pill || ''), JSON.stringify(waiting));
-    check('waiting app note says it starts when a node comes online', !!waiting && /节点上线后自动开始制作/.test(waiting.line || ''), JSON.stringify(waiting));
+    check('waiting app second line reads 等待节点上线', !!waiting && /等待节点上线/.test(waiting.line || ''), JSON.stringify(waiting));
 
     await evalJs(`(() => { const r = [...document.querySelectorAll('#appsList .row-item')].find(x => /站会抽签/.test(x.textContent)); if (r) r.click(); })()`);
     await sleep(300);

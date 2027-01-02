@@ -2101,22 +2101,21 @@ function renderAppsList() {
   apps.forEach(function (a) {
     var o = appOwner(a);
     var b = h('button', 'row-item'); b.setAttribute('aria-label', S(a.name));
-    b.appendChild(h('span', 'app-tile', S(a.glyph)));
-    var t = h('span', 't'); var l1 = h('span', 'l1'); l1.appendChild(h('span', 'name', S(a.name)));
-    if (a.state === 'waiting') l1.appendChild(h('span', 'pill needs', L('等待节点上线', 'Waiting for node')));
-    if (a.state === 'building') l1.appendChild(h('span', 'pill working', L('制作中', 'Building')));
-    if (a.state === 'failed') l1.appendChild(h('span', 'pill failed', L('出错', 'Failed')));
-    t.appendChild(l1);
-    t.appendChild(h('span', 'l2', S(a.desc)));
-    if (a.state === 'waiting') t.appendChild(h('span', 'l2', L('节点上线后自动开始制作', 'The build starts automatically when a node comes online')));
-    if (a.state === 'failed') t.appendChild(h('span', 'l2 err', S(a.error)));
+    // One icon for every application; the name is not an icon.
+    var tile = h('span', 'app-tile'); tile.appendChild(icon('app')); b.appendChild(tile);
+    var t = h('span', 't'); var l1 = h('span', 'l1'); l1.appendChild(h('span', 'name', S(a.name))); t.appendChild(l1);
+    // The second line is the state and the time: what it is now, then when.
+    var line = (a.state === 'ready') ? 'v' + a.v + ' · ' + (a.when || L('昨天', 'yesterday'))
+      : (a.state === 'building') ? L('正在做第 ', 'making v') + a.v + L(' 版', '')
+      : (a.state === 'waiting') ? L('等待节点上线', 'Waiting for node')
+      : L('制作失败 · 重试', 'Failed · Retry');
+    var l2 = h('span', 'l2 ' + (a.state === 'failed' ? 'err' : (a.state === 'building' ? 'working' : '')), line);
+    if (a.state === 'failed') l2.title = S(a.error || '');
+    t.appendChild(l2);
     b.appendChild(t);
     var side = h('span', 'side');
     var ow = h('span', 'owner'); ow.title = L('负责的智能体', 'Owning agent');
     ow.appendChild(h('span', 'avatar' + (o.builtIn ? ' accent' : ''), o.initial)); side.appendChild(ow);
-    if (a.state === 'building') side.appendChild(h('span', 'when', L('正在做第 ', 'making v') + a.v + L(' 版', '')));
-    else if (a.state === 'waiting') side.appendChild(h('span', 'when', ''));
-    else side.appendChild(h('span', 'when', (a.state === 'ready' ? 'v' + a.v + ' · ' : '') + (a.when || L('昨天', 'yesterday'))));
     // Pin: the app joins the sidebar; unpin takes it back out.
     var pin = h('span', 'pin' + (a.pinned ? ' on' : '')); pin.setAttribute('role', 'button'); pin.tabIndex = 0;
     pin.title = a.pinned ? L('从侧栏取消固定', 'Unpin from the sidebar') : L('固定到侧栏', 'Pin to the sidebar'); pin.textContent = a.pinned ? '★' : '☆';
