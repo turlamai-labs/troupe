@@ -462,7 +462,7 @@
             option-id)
           (define result
             (parameterize ([current-turn-options
-                            (hasheq 'model job-model 'skills job-skills
+                            (hasheq 'strict (hash-ref job 'strict #f) 'model job-model 'skills job-skills
                                     'vault job-vault 'secretsIni job-secrets)])
               ((current-node-run-turn) engine conversation text on-chunk on-question
                                        on-tool instructions agent-id)))
