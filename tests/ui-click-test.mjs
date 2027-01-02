@@ -562,6 +562,20 @@ async function appsChecks(width, label) {
   const openVisible = await evalJs(`!document.getElementById('appsOpenPane').hidden`);
   check(label + ': tapping an app opens its page', openVisible, '');
 
+  // The page fills the stage: no padding, border or radius around it, and
+  // the page wrapper spans the viewport.
+  const bleed = await evalJs(`(() => {
+    const f = document.querySelector('#appFrame'); if (!f) return null;
+    const w = f.querySelector('.web'); const fs = getComputedStyle(f); const ss = getComputedStyle(document.querySelector('.app-stage'));
+    return { pad: ss.padding, border: fs.borderTopWidth, radius: fs.borderTopLeftRadius, bg: fs.backgroundColor,
+             w: w ? w.getBoundingClientRect().width : 0, vw: innerWidth,
+             noteHidden: getComputedStyle(document.querySelector('.app-stage .app-note')).display === 'none' };
+  })()`);
+  check(label + ': the application page fills the stage edge to edge',
+    !!bleed && bleed.pad === '0px' && bleed.border === '0px' && bleed.radius === '0px' && Math.abs(bleed.w - bleed.vw) <= 1,
+    JSON.stringify(bleed));
+  if (width < 720) check(label + ': no note above the page on a phone', !!bleed && bleed.noteHidden, JSON.stringify(bleed));
+
   await evalJs(`(() => { const b = document.querySelector('#appHead .back'); if (b) b.click(); })()`);
   await sleep(200);
   const after = await evalJs(`[...document.querySelectorAll('#appsList .row-item .name')].map(n => n.textContent.trim())`);
@@ -616,6 +630,8 @@ async function controlAuditChecks(width, label) {
 
 async function settingsChecks(width, label) {
   await open('/index.html?view=settings&tab=devices&lang=zh', width);
+  const cloud = await evalJs(`(() => { const c = [...document.querySelectorAll('.setting')].find(r => /云服务|已连接|连接服务器/.test(r.textContent)); return c ? c.textContent : null; })()`);
+  check(label + ': devices tab has the cloud service section', !!cloud, JSON.stringify(cloud));
   const fold = await evalJs(`(() => { const f = document.querySelector('details.sessions-fold'); return f ? { open: f.open, rows: document.querySelectorAll('.session-row').length } : null; })()`);
   check(label + ': sessions fold lists devices', !!fold && fold.rows >= 1, JSON.stringify(fold));
   await evalJs(`(() => { const f = document.querySelector('details.sessions-fold'); const s = f && f.querySelector('summary'); if (s) s.click(); })()`);

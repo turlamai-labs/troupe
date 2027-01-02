@@ -158,6 +158,12 @@
 (check-equal? (public-status signed-in) "200")
 (check-true (string-contains? signed-in "; Secure"))
 (define session (cadr (regexp-match #px"troupe_session=([a-f0-9]+)" signed-in)))
+;; The desktop window hands a saved session to the page: the page adopts
+;; it and the cookie carries it; an unknown session is refused.
+(define adopted (via-public "POST" "/api/account/adopt" (hash 'token session)))
+(check-equal? (public-status adopted) "200")
+(check-true (string-contains? adopted "troupe_session="))
+(check-equal? (public-status (via-public "POST" "/api/account/adopt" (hash 'token "no-such-session"))) "401")
 
 ;; An application page is served through the public entry for a signed-in
 ;; member only; the app server behind it answers for the app itself.

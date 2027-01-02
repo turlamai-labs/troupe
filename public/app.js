@@ -2768,6 +2768,52 @@ function renderSettings() {
     var s5 = section(L('手机应用', 'Phone apps'), L('iPhone、iPad 和 Android 的原生应用是手机上唯一的入口；通知只带一句「有智能体在等你」，内容回到这台服务器上取。', 'Native apps on iPhone, iPad and Android are the only phone entry. A notification carries just "an agent needs you"; the content is fetched from this server.'));
     body.appendChild(s4); body.appendChild(s5);
   } else if (settingsTab === 'devices') {
+    // The cloud service: this computer signs in to a troupe-server, offers
+    // its engines to it as a node, and the window can show that server's
+    // page in place of the local one. Nothing is copied here: the server's
+    // page reads the server's own data.
+    var cs = section(L('云服务', 'Cloud service'), L('连接服务器后，这个窗口可以打开服务器上的工作区：对话、智能体、应用都在服务器上，这里不存副本。', 'After you connect a server, this window can open that server\'s workspace: conversations, agents and applications live on the server; nothing is copied here.'));
+    var csCard = h('div', 'card'); csCard.style.padding = '0 16px';
+    var csList = h('div'); csList.style.padding = 'var(--space-2) 0';
+    csCard.appendChild(csList); cs.appendChild(csCard); body.appendChild(cs);
+    function cloudRender(j) {
+      if (current.view !== 'settings' || settingsTab !== 'devices') return;
+      csList.textContent = '';
+      if (j && j.connected) {
+        var host = (j.server || '').replace(/^https?:\/\//, '').replace(/\/$/, '');
+        var act = h('span', 'row-actions');
+        var openBtn = h('button', 'sm', L('打开服务器工作区', 'Open the server workspace'));
+        openBtn.addEventListener('click', function () { openBtn.disabled = true; post('client/open', {}, function (r) { openBtn.disabled = false; if (r && r.ok === false) setStatus(L('打不开服务器页面', 'Could not open the server page'), 'error'); }); });
+        act.appendChild(openBtn);
+        var offBtn = h('button', 'sm', L('断开，只在本机使用', 'Disconnect, use this computer only')); offBtn.style.color = 'var(--danger)';
+        offBtn.addEventListener('click', function () { offBtn.disabled = true; post('client/disconnect', {}, function () { loadNodes(); post('client/status', {}, cloudRender); }); });
+        act.appendChild(offBtn);
+        csList.appendChild(settingRow(L('已连接 ', 'Connected to ') + host, S(j.account) + (j.device ? ' · ' + S(j.device) : ''), act));
+        if (j.node && j.node.state) csList.appendChild(settingRow(L('本机节点', 'This computer as a node'), S(j.node.state), null));
+        return;
+      }
+      var form = h('form', 'cloud-form');
+      var fServer = h('input'); fServer.placeholder = 'https://troupe.example'; fServer.setAttribute('aria-label', L('服务器地址', 'Server address')); fServer.required = true;
+      var fName = h('input'); fName.placeholder = L('账号', 'Account'); fName.setAttribute('aria-label', L('账号', 'Account')); fName.required = true; fName.autocomplete = 'username';
+      var fPw = h('input'); fPw.type = 'password'; fPw.placeholder = L('密码', 'Password'); fPw.setAttribute('aria-label', L('密码', 'Password')); fPw.required = true; fPw.autocomplete = 'current-password';
+      [fServer, fName, fPw].forEach(function (i) { i.className = 'cloud-input'; form.appendChild(i); });
+      var go = h('button', 'sm primary', L('连接', 'Connect')); go.type = 'submit';
+      form.appendChild(go);
+      form.addEventListener('submit', function (e) {
+        e.preventDefault(); go.disabled = true;
+        var s = fServer.value.trim(); if (s && !/^https?:\/\//.test(s)) s = 'https://' + s;
+        fetch('/api/client/connect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ server: s, name: fName.value.trim(), password: fPw.value, device: (navigator.platform || 'desktop') }) })
+          .then(function (r) { return r.json(); }).then(function (r) {
+            go.disabled = false;
+            if (!r || !r.ok) { setStatus(L('连接失败：账号或密码不对，或服务器地址有误', 'Could not connect: wrong account, password or server address'), 'error'); return; }
+            fPw.value = ''; loadNodes();
+            post('client/open', {}, function () { post('client/status', {}, cloudRender); });
+          }).catch(function (e2) { go.disabled = false; setStatus(L('连接失败：', 'Could not connect: ') + errorReason(e2.message), 'error'); });
+      });
+      csList.appendChild(settingRow(L('连接服务器', 'Connect a server'), L('服务器地址、该服务器上的账号，这台电脑的引擎同时提供给服务器作为节点。', 'The server address and an account on it; this computer\'s engines are offered to the server as a node.'), form));
+    }
+    if (live) post('client/status', {}, cloudRender);
+    else cloudRender({ connected: true, server: 'https://troupe.example', account: '吉人', device: 'P-DT-WIN11', node: { state: '运行中' } });
     // Nodes: the computers that run engines. Remote operation controls a
     // node; every signed-in device sees the same data, there is no
     // "switch device".
@@ -3941,6 +3987,16 @@ document.addEventListener('contextmenu', function (e) {
     if (demo === 'error') current.chat = 'build';
   } catch (e) { console.error('boot: demo fixture failed', e); }
   try { applyLang(); } catch (e) { console.error('boot: applyLang failed', e); }
+  // The desktop window opens the page with the session it saved for this
+  // server: adopt it into the cookie, then load the page without it.
+  if (q && q.get('session')) {
+    var handoff = q.get('session'); q.delete('session');
+    var rest = q.toString();
+    rawFetch('/api/account/adopt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: handoff }) })
+      .then(function (r) { return r.json(); }).then(function () { location.replace(location.pathname + (rest ? '?' + rest : '')); })
+      .catch(function () { location.replace(location.pathname + (rest ? '?' + rest : '')); });
+    return;
+  }
   try { show((q && q.get('view')) || 'chat', { chat: current.chat }); } catch (e) { console.error('boot: show failed', e); }
   // The roster comes from the Core before anything is edited: the
   // fixture agents never stand in for the owner's own.

@@ -344,6 +344,14 @@
                                      (header #"X-Troupe-Session" (string->bytes/utf-8 token)))))
        (error-response 401 "wrong name or password" "bad-credentials"))]
 
+  ;; The desktop window hands the session it saved to the server's page
+  ;; it opens: the page adopts it, the cookie carries it from there.
+  [(POST "api/account/adopt" #:returns GValue)
+   (account-adopt [token GString])
+   (if (and token (session-account token) (account-exists? (session-account token)))
+       (json-response/status 200 (hasheq 'ok #t) (list (session-cookie token)))
+       (error-response 401 "unknown session" "bad-credentials"))]
+
   [(POST "api/account/logout" #:returns GValue)
    (account-logout)
    (define token (request-session-token (current-http-request)))
@@ -659,7 +667,7 @@
 ;; sign-in routes.
 (define open-paths
   (list "api/health" "api/app/meta" "api/engines" "api/account/me" "api/account/claim"
-        "api/account/login" "api/account/logout" "api/account/register"))
+        "api/account/login" "api/account/logout" "api/account/register" "api/account/adopt"))
 
 ;; Account-level and workspace routes stay reachable even when the session's
 ;; current workspace is gone; the workspace routes enforce their own role
