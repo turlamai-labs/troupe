@@ -2295,7 +2295,8 @@ function appBackendStrip(a, b) {
   bar.setAttribute('data-log', (b.log || []).join('\n'));
   var label = { absent: L('没有后端，页面自己运行', 'No backend; the page runs on its own'), stopped: L('后端已停止，用到工具时会自动启动', 'Backend stopped; starts again when a tool is called'),
     starting: L('后端正在启动…', 'Backend starting…'), running: L('后端运行中', 'Backend running'), failed: L('后端启动失败', 'Backend failed') }[b.state] || b.state;
-  bar.appendChild(h('span', 'pill ' + (b.state === 'running' ? 'ok' : (b.state === 'failed' ? 'err' : 'idle')), S(b.state || 'absent')));
+  var pill = { absent: L('无后端', 'none'), stopped: L('已停止', 'stopped'), starting: L('启动中', 'starting'), running: L('运行中', 'running'), failed: L('失败', 'failed') }[b.state] || b.state;
+  bar.appendChild(h('span', 'pill ' + (b.state === 'running' ? 'ok' : (b.state === 'failed' ? 'err' : 'idle')), S(pill)));
   bar.appendChild(h('span', 'l', label));
   if (b.error) { var e = h('span', 'err'); e.textContent = b.error; bar.appendChild(e); }
   bar.appendChild(h('span', 'grow'));
