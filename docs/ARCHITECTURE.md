@@ -21,7 +21,7 @@
 - 操作表：`troupe/core/ops.rkt`。每条用例是一条记录（名字、输入结构、输出结构、所需权限、处理函数）。CLI、MCP、HTTP 路由、界面都只是它的适配层。
 - 权限：读文件、改文件、运行命令的权限由引擎自己的设置管（Claude Code、Codex 等各自有权限配置），Troupe 不再给每个智能体加一层开关。发消息、发布这类做了就收不回来的动作，Troupe 在执行前让用户确认。
 - 持久化：Core 持有数据目录（`%APPDATA%\Racket\Troupe\` 一类的平台位置），都是普通 JSON / JSONL 文件，桌面应用、命令行和 MCP 服务器共用同一份。目录按账号分层，见下面的「账号」。
-- 应用：`troupe/core/apps.rkt`。应用是 Core 里的记录（名字大小写不敏感唯一、所属智能体、状态 building / ready / failed、版本列表），真源仍是文件。两种来路：`from` 登记对话工作目录里已写好的目录；`brief` 给所属智能体一轮，让它在 `apps/<slug>/index.html` 构建（`run-application-turn!` 走和普通对话一样的 `chat-turn!`）。文件的时间戳和大小变了就算一个新版本，旧版本整份复制到数据目录，可以复制回去。入口页由带 `sandbox` 的 iframe 打开，拿不到 Troupe 的登录信息和对话。
+- 应用：`troupe/core/apps.rkt`。应用是 Core 里的记录（名字大小写不敏感唯一、所属智能体、状态 building / waiting / ready / failed、版本列表），真源仍是文件。`building` 只在确有运行中的构建回合时成立；所属引擎没有在线节点可跑时记为 `waiting`，节点上线后再起跑；回合失败、取消或被中断记为 `failed`（带 error，可重试）。服务器启动与每次应用列表都会对账：`building` 但已无运行回合的记录标为 `failed`（「构建被中断，请重试」）。构建回合在线程里跑，spawn 前先快照账号/工作区作用域，线程内恢复，写回的仍是该账号的文件。两种来路：`from` 登记对话工作目录里已写好的目录；`brief` 给所属智能体一轮，让它在 `apps/<slug>/index.html` 构建（`run-application-turn!` 走和普通对话一样的 `chat-turn!`）。`POST api/apps/retry {id}` 对 failed / waiting 的应用重跑构建提示。文件的时间戳和大小变了就算一个新版本，旧版本整份复制到数据目录，可以复制回去。入口页由带 `sandbox` 的 iframe 打开，拿不到 Troupe 的登录信息和对话。
 - 应用的后端与工具：`troupe/core/app-manifest.rkt`、`app-backends.rkt`、`app-server.rkt`、`app-tools.rkt`。应用可在根目录放一份 `troupe.json`（声明可打开的链接和最多 8 个工具：名字、说明、inputSchema、`api/…` 端点）和启动脚本 `start.sh` / `start.cmd`（可选 `install.sh` / `install.cmd` 先跑一次）。Troupe 给它一个回环端口和一组最小环境变量（`PORT`、`APP_DATA_DIR`、`APP_RUNTIME_DIR`、`TROUPE_APP_TOKEN` 等），按需启动、空闲 15 分钟停、最多同时跑 4 个。应用页面不再用 `srcdoc`，而是从 Troupe 自己的回环 HTTP 服务（只绑 127.0.0.1，校验 Host 和 Origin）加载：`GET /apps/<id>/…` 是静态文件，`POST /apps/<id>/api/<端点>` 带着 token 转发给后端，所以页面里相对路径的 `fetch("api/…")` 直达自己的后端。智能体通过操作 `apps.tools` / `apps.call` 调工具（桌面壳、CLI、MCP 服务器 `troupe_apps_*` 同一套）：参数先按 inputSchema 校验，后端没起就拉起，后端答 `{"text", "structuredContent"?, "card"?}`，`text` 给智能体，卡片由页面自己画。
 - 应用回调整智体与通知：`troupe/core/app-callbacks.rkt`。后端带 token 调 `/apps/<id>/agent/…`：列智能体、列出/读取/删除自己的对话（id 以 `app-<id>-` 开头，与用户的对话同一份历史，侧栏可见）、`ask` 走同一条 `chat-turn!` 得到一轮回答；`/apps/<id>/notify` 每小时最多 10 次，经桌面壳的系统通知送达，受「设备通知」设置和免打扰时段约束。Troupe 自己的 MCP 服务器启动时被告知当前对话（env `TROUPE_CONVERSATION`），`apps.call` 答复里的 `card` 作为 `card` 事件写进该对话，页面用 Troupe 自己的样式画卡片，不渲染应用给的 HTML。
 - 固定与撤销：应用记录带 `pinned`（固定时刻，schema 第 8 版，操作 `apps.pin`）；固定的应用按固定先后列在侧栏「应用」下面。归档后底部 toast 给「撤销」（`apps.archive` 的 `archived=false`）。
@@ -33,11 +33,15 @@
 
 一台安装有多个账号：认领它的主人（管理员）和主人邀请的成员。数据目录按账号分开，浏览器的每个请求都落到登录的那个账号里；桌面壳和本机命令行不用登录，永远是主人。
 
-- 目录：安装根目录 `troupe-root`（默认是平台配置目录下的 `Troupe/`）。根目录只放三样共享的东西：账号注册表 `accounts.json`（id、名字、角色 admin / member、密码的 scrypt 哈希）、会话表 `sessions.json`（令牌的 SHA-256，30 天过期）、引擎与环境（`engines.json`、`environment.json`，因为它们属于这台机器）。其余全部在 `accounts/<账号 id>/` 下：名册、成员、对话工作目录、技能目录、应用、日程、设置、连接、审计和交付。Core 里十几个「当前文件」参数由 `with-account` 一次性切到账号目录（`troupe/core/accounts.rkt`），操作表本身不知道账号存在，所以隔离是在参数层做的，不用逐个改用例。
-- 迁移：启动时 `migrate-legacy-layout!` 把根目录里旧版的散文件搬进 `accounts/default/`；目标已经存在就不搬，账号目录里已有的文件永远优先。
+- 目录：安装根目录 `troupe-root`（默认是平台配置目录下的 `Troupe/`）。根目录放共享的东西：账号注册表 `accounts.json`（id、名字、角色 admin / member、密码的 scrypt 哈希）、会话表 `sessions.json`（令牌的 SHA-256，30 天过期；每条会话记当前所在工作区；被下线的会话保留记录并标 `offline`，在重新打开或过期前仍列在设备页）、工作区表 `workspaces.json`、开通码注册表 `codes.json`、引擎与环境（`engines.json`、`environment.json`，因为它们属于这台机器）。其余全部在 `accounts/<账号 id>/workspaces/<工作区 id>/` 下：名册、成员、对话工作目录、技能目录、应用、日程、设置、连接、审计和交付。Core 里十几个「当前文件」参数由 `with-workspace` 一次性切到账号 + 工作区目录（`troupe/core/accounts.rkt`，`with-account` 仍是只按账号取默认工作区的旧签名），操作表本身不知道账号和工作区存在，隔离是在参数层做的，不用逐个改用例。
+- 工作区：一个账号可以属于多个工作区；会话记录自己当前所在的工作区，该会话的每个请求都落在这个工作区里，直到切换。若记录的工作区已不是该账号的成员（例如刚注册的账号只加入了自己的工作区，或成员被移出），登录、注册和请求作用域都回退到账号的第一个工作区（新账号即自己的工作区；引导账号为 `default`）。默认工作区 id 为 `default`，名字「默认工作区」，由管理员账号 `default` 拥有；新邀请的账号作为成员加入它。工作区记录：`{id, name, createdAt, owner, members:[{account, role: owner|admin|member}], plan:{name, seats, nodes, expiresAt, code}}`。成员名册、对话、智能体、应用、日程这些本来就按账号分，再按工作区一层隔开，互不串读。删除账号时，只剩该账号一个成员的工作区随之一并删除，还有其他成员的工作区保留。
+- 迁移：启动时 `migrate-legacy-layout!`（先于任何读取）把根目录里旧版的散文件搬进 `accounts/default/`，再把每个账号目录下的旧版条目（`agents.json, work, agents, apps.json, apps, schedules.json, settings.json, connectors.json, audit.jsonl, delivery.json, members.json`）移动到 `accounts/<id>/workspaces/default/`；`workspaces/default` 已存在就跳过，账号目录里已有的文件永远优先。移动而非复制，不另备备份；搬了什么写进日志。随后补出默认工作区（归管理员账号所有）。重复启动跑第二遍是空操作。
+- 路由门禁：每条包过 `wrap-routes-for-accounts` 的路由，先按会话解析账号和当前工作区（非成员时回退到账号的第一个工作区），在 `with-workspace` 下跑处理器；账号一个工作区都不属于时，受保护路由答 403 `{code:"not-a-member"}`。账号级路由（me、登录、登出、改密码、会话、`workspaces/*`）和健康检查、应用元信息等开放路由免门禁；`workspaces/*` 各自再判角色。
 - 第一个账号：没人认领时，设置页显示「设为管理员」；认领的账号 id 固定为 `default`，这样桌面壳里已有的数据就归主人。之后管理员在设置页邀请成员（名字 + 初始密码），成员登录后自己改密码。密码用 scrypt（libcrypto，N=16384）存哈希。
+- 工作区计划与开通码：每个工作区带一份计划 `{name, seats, nodes, expiresAt, code}`——seats 是成员上限、nodes 是节点上限，0 为不限；expiresAt 是 epoch 秒，`false` 为永不到期。旧工作区首次加载补「内部」计划（不限、永不到期）。席位满了邀请答 403 `seat-limit`，节点满了新设备注册答 403 `node-limit`；计划到期后工作区只读：登录、历史、导出仍可用，发消息、改智能体/设置、技能、节点操作答 403 `workspace-expired`，延长计划立即恢复。开通码注册表 `codes.json` 在安装根目录：码带计划（席位、节点、有效期），用掉绑定账号与工作区，可作废。
 - 登录：`POST api/account/login` 校验后发 `Set-Cookie: troupe_session=…; HttpOnly; SameSite=Strict`，浏览器之后靠 cookie；CLI 或别的客户端可以用 `X-Troupe-Session` 头。改密码、登出、被移除都会让该账号的会话全部失效。
-- 请求怎么认账号（`troupe/core/account-http.rkt`）：所有 API 路由外面包一层，按顺序判定——带会话头或 cookie 就是对应账号；没带但带的是桌面壳窗口自己的 API 令牌（`main.rkt` 每次启动生成，只交给它的 WebView），或者注册表还是空的，就是 `default`；其余答 401 `account-required`，页面收到后弹出登录层。健康检查、应用页面、引擎列表、登录/登出/认领这几条路由不需要登录。
+- 设备会话：`POST api/account/sessions` 列出本人的会话（管理员看到全部）；`POST api/account/sessions/close` 按列表里的 id 下线一台设备，记录保留为 `offline`，其令牌随即失效；`POST api/account/sessions/reopen` 按 `{id}` 重新打开被下线的会话，响应 `{ok, session, sessions}`，本人或管理员可操作，未知或已过期的 id 答 404 `not-found`。
+- 请求怎么认账号（`troupe/core/account-http.rkt`）：所有 API 路由外面包一层，按顺序判定——带会话头或 cookie 就是对应账号；没带但带的是桌面壳窗口自己的 API 令牌（`main.rkt` 每次启动生成，只交给它的 WebView），或者注册表还是空的，就是 `default`；其余答 401 `account-required`，页面收到后弹出登录层。健康检查、应用页面、引擎列表、登录/登出/认领/注册这几条路由不需要登录。
 - 命令行与 MCP：`troupe-cli`、`troupe mcp` 和飞书渠道在 `TROUPE_ACCOUNT` 环境变量指定的账号里跑（默认 `default`）；引擎给 Troupe 的 MCP 服务器传当前账号，所以对话里的 `apps.*` 操作落在对话所属的账号。日程运行器按账号各起一个。
 - 还没做：局域网入口上第一个访问的人可以先认领（托管版要改成凭安装令牌认领）；交付 worker 还是机器级单实例，读主人的设置；某些宿主（如 Doubao）启动 MCP 时清空环境变量，`TROUPE_ACCOUNT` 会丢而退回主人账号。
 
@@ -116,6 +120,22 @@ Doubao CLI 2.40.2 在无人值守交付里以 `--permission-mode bypass_permissi
 
 Doubao 还给这个 MCP 服务器一个空环境（没有 PATH、APPDATA、SystemRoot），所以它再启动的引擎会立刻退出。Troupe 在解析到引擎时把进程基础变量记到数据目录的 `environment.json`（只有 PATH、APPDATA 这类启动所需的名字，不记令牌），MCP 服务器启动时只补自己缺的那几项，已有的值不动；引擎路径同样记在 `engines.json`，PATH 里找不到时按它找。
 
+## 节点（远程引擎）
+
+一台服务器可以接多台桌面节点：节点用账号会话登录，把本机引擎上报给服务器，之后长轮询领任务，把回复块、工具调用、提问回流到服务器，再取回提问的回答和取消标记。服务器从不主动连节点，节点只主动出网。协议细节见 [NODE-PROTOCOL.md](NODE-PROTOCOL.md)。
+
+- 注册表与任务表：`troupe/core/node-server.rkt`。节点记录持久化到 `$TROUPE_ROOT/nodes.json`（nodeId、账号、名字、平台、引擎列表、所属工作区 `workspace`、是否共享 `shared`、lastSeen），会话 token 只留内存；任务只在回合期间存在，内存里一张表，每个任务一个完成通道、一个回答通道。每节点一个长轮询线程（25 秒），没有按事件起线程。
+- 工作区可见性：`/api/nodes` 列出当前工作区里的全部节点（成员都能看）；引擎选择和认领只放行「本人节点 + 当前工作区里被所有者共享出来的节点」。共享是节点所有者主动开启的（`shared`，默认 `false`，`api/nodes/share` 只有节点本人能改）。节点改名/下线：节点本人，或该工作区的所有者/管理员。认领时对不可见的固定节点拒绝：`节点「<名字>」只供它的所有者使用`。
+- 回合怎么接进对话：`chat.rkt` 留了五个挂钩（认领、开始、等待、取消、回答）。引擎 id 形如 `node:<nodeId>:<engineId>` 时，认领挂钩认出是远端回合；其余历史、运行表、汇入回调的记账和本地回合走同一条路径，只是不开本机 ACP 会话，而是把任务入队等节点回流。节点离线或超时无回应，按协议文案把错误写进历史并抛给页面流。
+- 页面侧：`/api/engines` 把节点引擎混在本机引擎列表里（`protocol: "node"`，带 `device`、`nodeId`、`installed`）；设置页「节点」页列出在线状态、引擎和上次在线时间，可以把节点下线（关掉它的会话、移除记录、挂起中的任务以错误结束）。
+
+## 中枢与节点
+
+中枢（hub，即自托管的 `troupe-server`）只做路由、账号、会话、任务表和页面，不在自己的进程里跑引擎回合。
+
+- **为什么中枢不跑引擎**：中枢是一台内存受限、还和别的服务共用的小机器（单元里 `MemoryMax=300M` 一档）；引擎回合要拉起 CLI 进程、保持会话、读工作目录，内存和 CPU 都重。让中枢也算力，等于把「页面打不开」和「一轮跑不动」压在同一个单点上：引擎把机器吃光时，账号、轮询和页面一起倒下。中枢只持有小 JSON 记录和一个长轮询线程，重活全部推给节点。
+- **推荐拓扑**：一台小中枢（VPS 或家里常开的机器，只跑服务和反向代理），节点装在成员自己的电脑上，或另找一台便宜 VPS 专跑节点。节点只主动出网到中枢，中枢从不连入节点；一个节点倒下不影响中枢服务其他人，一台中枢可以挂多个节点，按引擎和在线状态派发回合。
+- 无头 Linux 节点的打包、安装和协议见 [NODE-PROTOCOL.md](NODE-PROTOCOL.md)。
 ## 智能体的记忆与技能
 
 每个智能体在数据目录下有自己的两个目录（`troupe/core/memory.rkt`），都是智能体用自己的文件工具读写的 Markdown，不依赖某个引擎：
@@ -143,6 +163,13 @@ Doubao 还给这个 MCP 服务器一个空环境（没有 PATH、APPDATA、Syste
 - 分叉是把前 N 条事件复制到一篇新对话（`fork<时间>`，标题一并复制）。
 - 两者都丢掉这篇对话的引擎会话（`chat-forget!`）。下一轮开新会话时，Core 把剩下的记录整理成一段转述（所有者说了什么、引擎答了什么、之前给过的职责说明）放在提示前面，所以新会话知道前因，又不再记得被回退掉的部分。应用重启后会话丢失时也是同一条路径，不再静默丢上下文。
 - 一轮进行中两者都拒绝（`api/conversations/rewind` 返回 `ok: false, reason: "running"`）。
+
+## 对话导入（本机 → 服务器）
+
+- `troupe/core/import.rkt` 的 `import-conversations!` 把另一台安装发来的对话接进当前账号。账号里已有该 id 的对话整条跳过（记录为空但文件还在也算已有）；其余按顺序追加事件，恢复标题和归档状态；事件上的本地智能体 id 按名字映射到服务器上同名的智能体，名字对不上就丢掉 `agent` 字段。
+- 路由 `POST api/import/conversations` 走账号会话：一批超过 2000 条事件答 400 `too-large`，整批拒收，不会落半截；客户端按每批不超过 500 条事件分批发。
+- `troupe/core/import-client.rkt` 的 `import-local!` 只读本机历史，把事件上的智能体换成名字后分批 POST 到服务器，不写本机文件；返回导入条数和跳过的 id 列表。
+- 桌面壳路由 `POST api/import/local` 读安装根目录的 `client.json`（服务器、设备、会话令牌）后跑导入；没有保存的连接答 409 `not-connected`。
 
 ## 手机原生应用（Rivet 伴随端，设计，未实现）
 

@@ -130,6 +130,10 @@ What works today, end to end with Claude Code, Codex, Doubao CLI and ZCode:
   the turn). Under any message of yours: rewind to before it, or fork a
   second conversation from that point; the engine's new session is told
   the record that remains.
+- **Conversations import.** A desktop app signed in to a server copies its
+  local conversations over in batches; the server keeps conversations it
+  already has, matches agents by name, and drops an agent with no name match.
+  The local history is read-only during the import.
 - **Delegation.** Verified between two Doubao sessions: one agent calls the
   other through `troupe_chat` and gets its reply.
 - **Connectors.** MCP servers are passed to engines that accept them.
@@ -172,7 +176,11 @@ What works today, end to end with Claude Code, Codex, Doubao CLI and ZCode:
   owner invites; each account's data lives in its own directory under the
   installation root. The desktop app and `troupe-cli` are the owner and
   never sign in; a browser signs in with a name and a password (the
-  Settings page claims the installation and invites members). See
+  Settings page claims the installation and invites members). In the
+  hosted service an account registers with an admin-generated activation
+  code; the code binds a plan (seats, nodes, expiry) to that account's own
+  workspace. When the plan expires the workspace is read-only until the
+  plan is extended. Payment plugs into code generation later. See
   `docs/ARCHITECTURE.md`.
 
 **Not yet:** the desktop app connecting to a remote server, push of
@@ -196,8 +204,23 @@ racket main.rkt                 # the desktop app
 racket server.rkt              # or: the browser entry (prints a token URL; loopback only)
 racket server.rkt --lan         # ...also on the LAN for a phone: prints lan: http://<address>:8088/?glaze-token=…
 racket server.rkt --public      # server deployment: loopback port for a reverse proxy (Caddy/nginx does HTTPS)
+racket client.rkt               # the desktop app as a client of a troupe-server: the window shows the
+                               # server's page and this computer's engines are offered to it as a node
 racket app/cli.rkt status       # the same Core from the terminal
 ```
+
+**Desktop as a client of a server.** `racket client.rkt` opens a
+connect page: the server address, an account of that server and a
+name for this computer. After that the window shows the server's page
+(data and conversations live on the server) and this computer signs in
+to the server as an *engine node*: it polls the server over HTTPS,
+runs a dispatched turn with a local engine (Claude Code, Codex, …) and
+streams the events back. Nothing connects into this computer, so it
+works behind a company network. The node appears on the server's
+Devices page, where it can be signed out; its engines appear in the
+engine list as `<engine> · <computer>`. When the computer is offline,
+a conversation on one of its engines says so instead of failing.
+`racket main.rkt` stays the local app with its own data.
 
 To package the desktop app on macOS with its icon (the same source as
 the Windows `.ico`), build and then put the icon into the bundle:
@@ -270,6 +293,8 @@ and mcp-stdio. No Node, no browser runtime beyond the system webview.
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the system fits together,
   the engine adapter and the engine status table (Chinese)
+- [docs/NODE-PROTOCOL.md](docs/NODE-PROTOCOL.md): the node protocol, the hub/node
+  topology and the headless Linux node install (Chinese)
 - [docs/PRODUCT.md](docs/PRODUCT.md): who it is for, what it ships as, and
   the trust boundary (Chinese)
 - [design/DESIGN.md](design/DESIGN.md): the review parameters of the

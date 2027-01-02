@@ -32,7 +32,8 @@
          agent-dirs-ensure!
          agent-dirs-delete!
          agent-environment
-         agent-notice)
+         agent-notice
+         agent-notice/skills)
 
 (define current-agents-dir
   (make-parameter (build-path (find-system-path 'pref-dir) "Troupe" "agents")))
@@ -68,8 +69,11 @@
 
 ;; The text an engine without native memory of its own is told, in
 ;; front of the agent's standing text. Claude Code gets only the skills
-;; half: its memory is loaded by itself.
-(define (agent-notice engine-id id)
+;; half: its memory is loaded by itself. skills-clause replaces the
+;; skills sentence: a node turn points the engine at the task skills it
+;; materialized in the conversation directory (or says they are inlined);
+;; #f keeps the agent's own skills directory, true for the local path.
+(define (agent-notice/skills engine-id id [skills-clause #f])
   (agent-dirs-ensure! id)
   (define memory (path->string (agent-memory-dir id)))
   (define skills (path->string (agent-skills-dir id)))
@@ -77,4 +81,8 @@
    (if (equal? engine-id "claude-code")
        ""
        (format "Your memory directory is ~a. MEMORY.md there is the index, one line per topic file. Read the index at the start of a conversation and any topic file that bears on the work. When you learn something durable about the owner, their preferences, their projects or how a task should be done, write it there: one markdown file per topic, and a one-line pointer in MEMORY.md.\n\n" memory))
-   (format "Your skills are in ~a: each is a folder with a SKILL.md that says when to use it and how. Before a task a skill covers, read that SKILL.md and follow it. When the owner asks for a new skill, write it there in the same shape." skills)))
+   (or skills-clause
+       (format "Your skills are in ~a: each is a folder with a SKILL.md that says when to use it and how. Before a task a skill covers, read that SKILL.md and follow it. When the owner asks for a new skill, write it there in the same shape." skills))))
+
+(define (agent-notice engine-id id)
+  (agent-notice/skills engine-id id #f))
