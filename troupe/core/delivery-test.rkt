@@ -122,14 +122,14 @@
   (void (tick))
   (check-true merged?))
 ;; Unattended arguments: only an engine that registers them (Doubao) can
-;; get them, delivery.json decides per engine and per member (default on),
+;; get them, delivery.json decides per engine and per member (default off),
 ;; the option is never inherited from the environment, and every use is
 ;; audited with the turn's role and, for a change, its worktree.
 (define doubao-writer (agent "db-writer" "Doubao writer" "doubao" "default" 'idle "" "" #f))
 (define doubao-roster (cons doubao-writer roster))
 (define (with-doubao-role c role)
   (hash-set c 'roles (hash-set (hash-ref c 'roles) role "db-writer")))
-(define doubao-config (with-doubao-role config 'developer))
+(define doubao-config (hash-set (with-doubao-role config 'developer) 'bypassPermissions (hasheq 'default #t)))
 (define audit-path (build-path root "audit.jsonl"))
 (define (any-engine-turn engine conversation prompt)
   (jsexpr->string
@@ -145,6 +145,7 @@
                [audit-file audit-path])
   (define (writer c) (findf (lambda (a) (equal? (agent-id a) (hash-ref (hash-ref c 'roles) 'developer))) doubao-roster))
   (check-false (bypass-permissions? config (writer config)))
+  (check-false (bypass-permissions? config (writer doubao-config)))
   (check-true (bypass-permissions? doubao-config (writer doubao-config)))
   (check-false (bypass-permissions? (hash-set doubao-config 'bypassPermissions (hasheq 'default #f))
                                     (writer doubao-config)))

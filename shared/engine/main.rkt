@@ -58,6 +58,7 @@
                                                   client-connect! client-disconnect! current-client-navigate)
          "../../troupe/core/delivery.rkt"
          glaze/browser
+         "delivery-workspaces.rkt"
          "updater.rkt")
 
 (provide start-delivery-worker!
@@ -175,25 +176,21 @@
 
 ;; Start only on the machine explicitly designated by the owner. Polling
 ;; reconciles GitHub state. No turn runs just because a timer elapsed.
-(define (worker-enabled?)
-  (with-handlers ([exn:fail? (lambda (_) #f)])
-    (define c (delivery-config))
-    (and c (eq? #t (hash-ref c 'worker #f)))))
-
 (define delivery-worker #f)
 (define (start-delivery-worker!)
-  (when (and (not delivery-worker) (worker-enabled?))
+  (unless delivery-worker
     (set! delivery-worker
-       (thread
-        (lambda ()
-          (let loop ()
-            (when (worker-enabled?)
-              (with-handlers ([exn:fail? (lambda (_) (eprintf "Troupe delivery reconciliation blocked\n"))])
-                (define messages (delivery-operation "delivery.tick" (hash)))
-                (for ([m messages] #:unless (regexp-match? #rx"等待必需检查|等待主线检查" m))
-                  (notify-owner! (hash-ref (delivery-config) 'inbox) m)))
-              (sync/timeout 90 delivery-signal)
-              (loop))))))))
+          (thread
+           (lambda ()
+             (let loop ()
+               (with-handlers ([exn:fail? (lambda (_) (eprintf "Delivery scan unavailable\n"))])
+                 (for-each-delivery-workspace
+                  (lambda (cfg)
+                    (define messages (delivery-operation "delivery.tick" (hash)))
+                    (for ([m messages] #:unless (regexp-match? #rx"等待必需检查|等待主线检查" m))
+                      (notify-owner! (hash-ref cfg 'inbox) m)))))
+               (sync/timeout 90 delivery-signal)
+               (loop)))))))
 
 (define (owner-delivery! conversation text send)
   (define answer

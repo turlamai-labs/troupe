@@ -32,7 +32,7 @@
          (only-in "account-http.rkt" request-session-token request-admin current-http-request
                   read-only-response)
          (only-in "entitlements.rkt" workspace-expired? node-available?)
-         (only-in "chat.rkt" current-question-timeout
+         (only-in "chat.rkt" current-question-timeout current-turn-options
                   current-remote-claim current-remote-start current-remote-wait
                   current-remote-cancel current-remote-answer)
          (only-in "history.rkt" history-append! history-summary current-history-dir)
@@ -387,6 +387,7 @@
   (define job-id (fresh-id "j_"))
   (define job
     (hasheq 'id job-id
+            'strict (hash-ref (current-turn-options) 'strict #f)
             'nodeId node-id
             'conversation conversation
             'engine local-engine
@@ -588,6 +589,7 @@
 (define (job-value job known)
   (define model (hash-ref job 'model "default"))
   (hasheq 'jobId (hash-ref job 'id)
+          'strict (hash-ref job 'strict #f)
           'conversation (hash-ref job 'conversation)
           'engine (hash-ref job 'engine)
           'text (hash-ref job 'text)
@@ -634,7 +636,8 @@
        (cond
          [(pending? job)
           (set-box! (hash-ref job 'status) 'running)
-          (node-json (hasheq 'ok #t 'job (job-value job known)))]
+          (with-workspace (hash-ref job 'account) (hash-ref job 'workspace)
+            (lambda () (node-json (hasheq 'ok #t 'job (job-value job known)))))]
          [(> (current-seconds) deadline)
           (node-json (hasheq 'ok #t 'job #f))]
          [else (loop (next))]))]))

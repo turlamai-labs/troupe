@@ -359,7 +359,7 @@
        (regexp-match? #rx"(?i:invalid params|unknown field|unexpected field|additional property|invalid field)"
                       (exn-message err))))
 
-(define (acp-new-session c cwd [mcp-servers '()] [model #f])
+(define (acp-new-session c cwd [mcp-servers '()] [model #f] #:strict? [strict? #f])
   (define base (hasheq 'cwd (path->string (simplify-path cwd))
                        'mcpServers mcp-servers))
   (define (go params)
@@ -369,7 +369,7 @@
       (go base)
       (with-handlers ([exn:fail?
                        (lambda (err)
-                         (if (model-field-rejected? err)
+                         (if (and (not strict?) (model-field-rejected? err))
                              (begin
                                (eprintf "session/new rejected the model field (~a); retrying without it~n"
                                         (exn-message err))

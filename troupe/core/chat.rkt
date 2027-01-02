@@ -575,11 +575,12 @@
           ;; not take the conversation down: the session is asked for again
           ;; with fewer servers — first without Troupe's own, then without
           ;; any. Other failures are raised as they are.
+          (define strict? (hash-ref (current-turn-options) 'strict #f))
           (define attempts
-            (remove-duplicates
+            (if strict? (list '()) (remove-duplicates
              (list (append (if troupe (list troupe) '()) (connectors->mcp (load-connectors)))
                    (connectors->mcp (load-connectors))
-                   '())))
+                   '()))))
           (define (refused-mcp? err)
             (regexp-match? #rx"(?i:mcp)" (exn-message err)))
           (define session
@@ -593,7 +594,7 @@
                                        (loop (cdr remaining)))
                                      (raise err)))])
                 (acp-new-session c (conversation-dir conversation) (car remaining)
-                                 (and (equal? (engine-id e) "codex") model)))))
+                                 (and (equal? (engine-id e) "codex") model) #:strict? strict?))))
           (define entry (list c session))
           (hash-set! sessions key entry)
           (hash-set! fresh key #t)
@@ -697,6 +698,9 @@
   ;; engines read them from the conversation directory, the others get
   ;; them inlined in the standing rules.
   (define opts (current-turn-options))
+  (when (and (hash-ref opts 'strict #f) (option-model opts)
+             (not (member engine-id '("codex" "claude-code"))))
+    (error 'chat "This engine cannot select the required model"))
   (define entries (turn-skill-entries opts))
   (define roots (engine-skill-roots engine-id))
   (define conv-dir (conversation-dir conversation))
