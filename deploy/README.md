@@ -105,6 +105,15 @@ it), which is what makes the sign-in cookie `Secure`.
 
 ## Upgrade
 
+Before packing, on a development machine: `raco make` every entry
+module (`main.rkt server.rkt verify.rkt node.rkt mcp.rkt`) must exit 0
+and `raco test` of `server-test.rkt`, `troupe/core/node-server-test.rkt`
+and `troupe/core/node-test.rkt` must pass. A release that fails to start
+makes systemd restart it in a loop, so nothing is packed or deployed
+before these pass. Only a commit merged to `main` is deployed; a branch
+is deployed for a rehearsal only and `main` follows before the work is
+reported as done.
+
 `sh deploy/pack.sh` at the new commit, unpack under
 `/opt/troupe/releases/`, move the `current` symlink, `systemctl
 restart troupe`. Data stays in the state directory. Rolling back is

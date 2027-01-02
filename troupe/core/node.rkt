@@ -12,23 +12,30 @@
          net/url
          openssl
          racket/async-channel
+         racket/file
          racket/format
          racket/list
          racket/port
          racket/string
          racket/tcp
          "../engines/status.rkt"
-         "chat.rkt")
+         "../engines/default-model.rkt"
+         "chat.rkt"
+         "runtime.rkt"
+         racket/path)
 
 (provide node-login!
          start-node!
          node-status
          node-stop!
-         ;; Test seams: the poll cadences and the cancel hook a test can
-         ;; wrap without touching chat.rkt.
+         ;; Test seams: the poll cadences, the cancel hook, the turn
+         ;; call and the reported runtimes a test can override without
+         ;; touching chat.rkt or probing the machine.
          current-node-cancel-interval
          current-node-answer-interval
-         current-node-cancel)
+         current-node-cancel
+         current-node-run-turn
+         current-node-runtimes)
 
 ;; ---------- tunables ------------------------------------------------------------------------
 
@@ -48,9 +55,69 @@
 (define current-node-cancel-interval (make-parameter 2.0))
 ;; How often the answer poll retries while the owner has not answered.
 (define current-node-answer-interval (make-parameter 1.0))
-;; Hook over chat-cancel! so a test can observe the cancel without
-;; replacing the engine launcher.
-(define current-node-cancel (make-parameter chat-cancel!))
+;; Stops the local engine for a conversation and drops its session: the
+;; ACP session is shut down (process tree killed) or the headless process
+;; killed, so the blocked turn returns within a few seconds. The hook is
+;; over this so a test can observe the cancel without replacing the launcher.
+(define (node-abort! conversation)
+  (chat-cancel! conversation)
+  (chat-forget! conversation))
+
+(define current-node-cancel (make-parameter node-abort!))
+
+;; Hook over chat-turn! so a test can observe the turn options a job
+;; carried without replacing the engine launcher.
+(define current-node-run-turn (make-parameter chat-turn!))
+
+;; The runtimes this machine reports: a hash racket/python/node -> version
+;; or #f. #f makes the node probe the local machine once; a test injects a
+;; fixed hash to exercise the missing-runtime refusal without it.
+(define current-node-runtimes (make-parameter #f))
+
+;; The runtimes the job's skills need but this node lacks: an alist of
+;; runtime -> skill names. Empty when every required runtime is present.
+(define (missing-runtimes skills runtimes)
+  (for/fold ([missing (hash)])
+            ([s (in-list skills)])
+    (define skill-name (hash-ref s 'name ""))
+    (for/fold ([acc missing])
+              ([r (in-list (or (hash-ref s 'runtime '()) '()))])
+      (if (runtime-version runtimes r)
+          acc
+          (hash-update acc r (lambda (names) (append names (list skill-name))) '())))))
+
+;; 「节点「<name>」缺少 Racket、Python（技能 a、b 需要它们）；在这台电脑上
+;; 安装后重试，或换一个节点」. A single missing runtime and skill uses
+;; the singular 它.
+(define (missing-runtime-message node-name missing)
+  (define known '(racket python node))
+  (define ordered
+    (append (filter-map (lambda (r) (and (hash-ref missing r #f) r)) known)
+            (remove* known (hash-keys missing))))
+  (define labels (map runtime-label ordered))
+  (define skills (remove-duplicates (append-map (lambda (names) (or names '()))
+                                                 (hash-values missing))))
+  (define pronoun (if (> (+ (length ordered) (length skills)) 2) "它们" "它"))
+  (format "节点「~a」缺少 ~a（技能 ~a 需要~a）；在这台电脑上安装后重试，或换一个节点"
+          node-name (string-join labels "、") (string-join skills "、") pronoun))
+;; The node's state directory: TROUPE_ROOT when set, else the platform
+;; preferences folder, the same place client.json lives.
+(define (node-state-dir)
+  (define env (getenv "TROUPE_ROOT"))
+  (if (and env (non-empty-string? (string-trim env)))
+      (string-trim env)
+      (build-path (find-system-path 'pref-dir) "Troupe")))
+
+;; Resolves the secrets.ini path the unpacked skills reference: the
+;; TROUPE_SECRETS_INI environment var first, then a secrets.ini next to
+;; client.json. #f when neither exists; the placeholder is then left in
+;; place. Secret contents never travel in a job.
+(define (resolve-secrets-ini)
+  (define env (getenv "TROUPE_SECRETS_INI"))
+  (cond [(and env (non-empty-string? (string-trim env))) (string-trim env)]
+        [else
+         (define beside (build-path (node-state-dir) "secrets.ini"))
+         (and (file-exists? beside) (path->string beside))]))
 
 ;; ---------- platform ------------------------------------------------------------------------
 
@@ -59,6 +126,13 @@
     [(windows) "windows"]
     [(macos) "macos"]
     [else "linux"]))
+
+;; Title-case form the HTTP UA and the session device name use.
+(define (platform-title)
+  (case (system-type 'os)
+    [(windows) "Windows"]
+    [(macos) "macOS"]
+    [else "Linux"]))
 
 ;; ---------- HTTP ----------------------------------------------------------------------------
 
@@ -123,7 +197,7 @@
   (define body (jsexpr->bytes payload))
   (define base-headers
     (list (cons "Content-Type" "application/json; charset=utf-8")
-          (cons "User-Agent" (string-append "troupe-node/" (platform-name)))
+          (cons "User-Agent" (string-append "troupe-node/" (platform-title)))
           (cons "Connection" "close")))
   (define headers
     (if (non-empty-string? token)
@@ -212,7 +286,7 @@
 
 ;; ---------- node handle ----------------------------------------------------------------------
 
-(struct node-handle (thread custodian status-box stop-ch on-status) #:mutable)
+(struct node-handle (thread custodian status-box stop-ch on-status node-id on-register) #:mutable)
 
 ;; Engines as the server lists them: local id, display name, and
 ;; installed as a plain boolean.
@@ -221,6 +295,12 @@
     (hasheq 'id (hash-ref e 'id "")
             'name (hash-ref e 'name "")
             'installed (and (hash-ref e 'installed #f) #t))))
+
+;; Runtimes as the server stores them: racket/python/node -> version
+;; string or #f when absent on this machine.
+(define (runtimes-payload runtimes)
+  (for/hasheq ([r (in-list runtime-order)])
+    (values r (runtime-version runtimes r))))
 
 (define (run-node handle server token name)
   (define stop-ch (node-handle-stop-ch handle))
@@ -234,23 +314,49 @@
   (define (report-state state detail)
     (set-box! (node-handle-status-box handle) (cons state detail))
     ((node-handle-on-status handle) state detail))
+  ;; The job the node is currently running, reported back on the next poll
+  ;; so the hub can tell a stale finished job apart from a fresh dispatch.
+  (define held-job (box #f))
+  ;; Runtimes reported to the hub and checked against the job's skills.
+  (define runtimes (or (current-node-runtimes) (detect-runtimes)))
+  ;; Skill names the node holds a cached copy of, mapped to the hash that
+  ;; cache carries. Reported on poll so the hub omits unchanged skill files.
+  (define known-skills (make-hash))
 
-  ;; One event of a running turn. Failures are best effort: a 404 for
-  ;; an unknown or finished job is ignored, a dropped connection must
-  ;; not take the loop down with it.
-  (define (event! node-id jobId type fields)
+  ;; One event of a running turn. Failures are best effort: a dropped
+  ;; connection must not take the loop down with it. If the hub already
+  ;; finished the job (timeout or cancel) it answers `job-cancelled`:
+  ;; stop the local engine right away instead of streaming into a dead job.
+  (define (event! node-id jobId conversation type fields)
     (define type-name (if (string? type) type (symbol->string type)))
     (define payload
       (for/fold ([base (hasheq 'nodeId node-id 'jobId jobId 'type type-name)])
                 ([(k v) (in-hash fields)])
         (hash-set base k v)))
-    (post-json server token "/api/node/event" payload event-timeout)
+    (define res (post-json server token "/api/node/event" payload event-timeout))
+    (define kind (classify res))
+    (when (and (pair? kind) (eq? (car kind) 'ok))
+      (when (equal? (hash-ref (cadr kind) 'code "") "job-cancelled")
+        ((current-node-cancel) conversation)))
     (void))
 
   ;; Long-polls for the owner's answer to the engine's question.
-  ;; Returns the chosen option id, or #f to refuse when the answer
-  ;; came back null / the job finished.
-  (define (wait-answer node-id jobId)
+  ;; Returns the chosen option id, or #f when the job finished unanswered;
+  ;; a null optionId without finished means keep waiting.
+  ;; Every file under the conversation's apps/ directory: {path, content}
+  ;; with the path relative to the conversation, text files up to 4 MB.
+  (define (built-app-files conversation)
+    (define base (build-path (current-workspace) conversation))
+    (define root (build-path base "apps"))
+    (if (directory-exists? root)
+        (for/list ([f (in-list (find-files file-exists? root))]
+                   #:when (and (<= (file-size f) 4000000)
+                               (not (regexp-match? #rx"\\.(png|jpg|jpeg|gif|webp|zip|woff2?|ttf|exe)$" (path->string f)))))
+          (hasheq 'path (string-replace (path->string (find-relative-path base f)) "\\" "/")
+                  'content (file->string f)))
+        '()))
+
+(define (wait-answer node-id jobId)
     (let loop ()
       (define res (post-json server token "/api/node/answer"
                              (hasheq 'nodeId node-id 'jobId jobId)
@@ -262,7 +368,9 @@
          (cond
            [(hash-ref j 'finished #f) #f]
            [(hash-ref j 'optionId #f) => (lambda (v) (and (non-empty-string? v) v))]
-           [else #f])]
+           ;; No answer yet: finished is #f and optionId is null, keep
+           ;; polling instead of treating it as a refusal.
+           [else (sleep-stop (current-node-answer-interval)) (loop)])]
         [(eq? kind 'unauthorized)
          (raise (exn:fail "session signed out while waiting for an answer"
                           (current-continuation-marks)))]
@@ -282,7 +390,8 @@
                                  cancel-timeout))
           (define kind (classify res))
           (when (and (pair? kind) (eq? (car kind) 'ok))
-            (when (hash-ref (cadr kind) 'cancelled #f)
+            (define j (cadr kind))
+            (when (or (hash-ref j 'cancelled #f) (hash-ref j 'finished #f))
               ((current-node-cancel) conversation)))
           (loop)))))
 
@@ -295,57 +404,127 @@
     (define text (hash-ref job 'text ""))
     (define instructions (hash-ref job 'instructions ""))
     (define agent-id (hash-ref job 'agentId #f))
+    ;; Per-job model and task skills the hub attached to the job. Older
+    ;; hubs send neither; the defaults leave the engine to its own
+    ;; model and write no task skills. `vault` is the workspace notes
+    ;; directory; `secretsIni` is resolved here on the node, never sent
+    ;; by the hub.
+    (define job-model (hash-ref job 'model ""))
+    (define job-skills (hash-ref job 'skills '()))
+    (define job-vault (or (hash-ref job 'vault "") ""))
+    (define job-secrets (resolve-secrets-ini))
+    ;; Record what this node now holds a cached copy of, so the next poll
+    ;; lets the hub skip files for an unchanged skill. An entry the hub
+    ;; sent without files was already cached from an earlier turn; its
+    ;; previous hash stands.
+    (for ([s (in-list job-skills)])
+      (define nm (and (hash? s) (hash-ref s 'name #f)))
+      (define h (and (hash? s) (hash-ref s 'hash #f)))
+      (when (and nm h (hash-ref s 'files #f)) (hash-set! known-skills nm h)))
+    (set-box! held-job jobId)
     (define cancel-stop (make-async-channel))
     (define poller (thread (lambda () (cancel-poller node-id jobId conversation cancel-stop))))
     (define (finish-poller) (async-channel-put cancel-stop #t))
-    (with-handlers ([exn:fail? (lambda (err)
-                                 (event! node-id jobId 'error (hasheq 'message (exn-message err)))
-                                 (finish-poller))])
-      (define (on-chunk piece)
-        (event! node-id jobId 'chunk (hasheq 'text piece)))
-      (define (on-tool u)
-        (event! node-id jobId 'tool (hasheq 'tool u)))
-      (define (on-question q)
-        (event! node-id jobId 'question (hasheq 'question q))
-        (define option-id (wait-answer node-id jobId))
-        (chat-answer! conversation option-id)
-        option-id)
-      (define result (chat-turn! engine conversation text on-chunk on-question
-                                 on-tool instructions agent-id))
-      (event! node-id jobId 'done (hasheq 'stopReason (hash-ref result 'stopReason ""))))
-    (finish-poller))
+    (define (clear-held) (set-box! held-job #f))
+    ;; A skill this node cannot run (a missing Racket/Python/Node) refuses
+    ;; the turn before the engine starts: an error event ends the job the
+    ;; normal way, the hub records it as an error entry and retry works.
+    (define missing (missing-runtimes job-skills runtimes))
+    (if (pair? (hash-keys missing))
+        (begin
+          (event! node-id jobId conversation 'error
+                  (hasheq 'message (missing-runtime-message name missing)))
+          (finish-poller)
+          (clear-held))
+        (with-handlers ([exn:fail? (lambda (err)
+                                     (event! node-id jobId conversation 'error
+                                             (hasheq 'message (exn-message err)))
+                                     (finish-poller)
+                                     (clear-held))])
+          (define (on-chunk piece)
+            (event! node-id jobId conversation 'chunk (hasheq 'text piece)))
+          (define (on-tool u)
+            (event! node-id jobId conversation 'tool (hasheq 'tool u)))
+          (define (on-question q)
+            (event! node-id jobId conversation 'question (hasheq 'question q))
+            (define option-id (wait-answer node-id jobId))
+            (chat-answer! conversation option-id)
+            option-id)
+          (define result
+            (parameterize ([current-turn-options
+                            (hasheq 'model job-model 'skills job-skills
+                                    'vault job-vault 'secretsIni job-secrets)])
+              ((current-node-run-turn) engine conversation text on-chunk on-question
+                                       on-tool instructions agent-id)))
+          ;; An application built on this node lives here only; its files
+          ;; go back with the turn so the hub can serve them.
+          (define built (built-app-files conversation))
+          (unless (null? built)
+            (event! node-id jobId conversation 'files (hasheq 'files built)))
+          (event! node-id jobId conversation 'done
+                  (hasheq 'stopReason (hash-ref result 'stopReason "")))
+          (finish-poller)
+          (clear-held))))
 
-  (define (poll-loop node-id backoff)
+  ;; `re-registered?` is set right after a registration made from a
+  ;; refused poll: a second refusal then means the session itself is
+  ;; gone (or another copy of this desktop holds the node), and the
+  ;; loop stops instead of taking the node back and forth.
+  (define (poll-loop node-id backoff [re-registered? #f])
     (unless (check-stop!)
-      (define res (post-json server token "/api/node/poll"
-                             (hasheq 'nodeId node-id 'engines (engines-payload))
-                             poll-timeout))
+      (define payload (make-hasheq))
+      (hash-set! payload 'nodeId node-id)
+      (hash-set! payload 'engines (engines-payload))
+      (hash-set! payload 'models (default-models-payload))
+      (when (unbox held-job) (hash-set! payload 'jobId (unbox held-job)))
+      (when (> (hash-count known-skills) 0)
+        (hash-set! payload 'skillHashes
+                   (for/hash ([(nm h) (in-hash known-skills)])
+                     (values (string->symbol nm) h))))
+      (define res (post-json server token "/api/node/poll" payload poll-timeout))
       (define kind (classify res))
       (cond
         [(eq? kind 'unauthorized)
-         (report-state 'unauthorized "the session was signed out; sign in again")]
+         (if re-registered?
+             (report-state 'unauthorized "the session was signed out; sign in again")
+             ;; The server lost the node's session (it restarted): the
+             ;; registration is repeated with this session.
+             (register-loop backoff-start #t))]
         [(eq? kind 'gone)
          ;; The server no longer knows this node: register again.
          (register-loop backoff)]
         [(and (pair? kind) (eq? (car kind) 'ok))
          (define j (cadr kind))
          (report-state 'online "")
-         (define job (hash-ref j 'job #f))
-         (when job (run-job node-id job))
-         (poll-loop node-id backoff-start)]
+         ;; The held job finished on the hub before the node let go of it:
+         ;; the local turn was aborted, drop it and keep polling.
+         (if (equal? (hash-ref j 'code "") "job-cancelled")
+             (begin (set-box! held-job #f) (poll-loop node-id backoff-start))
+             (let ([job (hash-ref j 'job #f)])
+               (when job (run-job node-id job))
+               (poll-loop node-id backoff-start)))]
         [else
          (report-state 'backoff
                         (format "poll failed (~a); retrying in ~a s" (failure-text res) backoff))
          (sleep-stop backoff)
          (poll-loop node-id (min backoff-cap (* 2 backoff)))])))
 
-  (define (register-loop backoff)
+  (define (register-loop backoff [after-refusal? #f])
     (unless (check-stop!)
       (report-state 'connecting "registering with the server")
+      (define hint (node-handle-node-id handle))
+      (define base-payload
+        (hasheq 'name name
+                'platform (platform-name)
+                'engines (engines-payload)
+                'runtimes (runtimes-payload runtimes)
+                'models (default-models-payload)))
+      (define payload
+        (if (non-empty-string? (or hint ""))
+            (hash-set base-payload 'nodeId hint)
+            base-payload))
       (define res (post-json server token "/api/node/register"
-                            (hasheq 'name name
-                                    'platform (platform-name)
-                                    'engines (engines-payload))
+                            payload
                             register-timeout))
       (define kind (classify res))
       (cond
@@ -354,7 +533,11 @@
         [(and (pair? kind) (eq? (car kind) 'ok))
          (define node-id (hash-ref (cadr kind) 'nodeId #f))
          (if node-id
-             (poll-loop node-id backoff-start)
+             (begin
+               (set-node-handle-node-id! handle node-id)
+               (let ([cb (node-handle-on-register handle)])
+                 (when cb (cb node-id)))
+               (poll-loop node-id backoff-start after-refusal?))
              (begin
                (report-state 'backoff "register answered without a node id")
                (sleep-stop backoff)
@@ -370,13 +553,18 @@
 
 ;; Starts the node loop in its own thread. The handle reads back the
 ;; latest status and stops the loop on demand.
-(define (start-node! #:server server #:token token #:name name #:on-status on-status)
+(define (start-node! #:server server #:token token #:name name #:on-status on-status
+                     #:node-id [hint #f] #:on-register [on-register #f])
   (unless (string? server) (raise-argument-error 'start-node! "server string" server))
   (unless (string? token) (raise-argument-error 'start-node! "token string" token))
   (unless (string? name) (raise-argument-error 'start-node! "name string" name))
   (unless (procedure? on-status) (raise-argument-error 'start-node! "status procedure" on-status))
+  (when hint (unless (string? hint) (raise-argument-error 'start-node! "node-id string or #f" hint)))
+  (when on-register (unless (procedure? on-register)
+                      (raise-argument-error 'start-node! "on-register procedure" on-register)))
   (define cust (make-custodian))
-  (define handle (node-handle #f cust (box (cons 'connecting "")) (make-async-channel) on-status))
+  (define handle (node-handle #f cust (box (cons 'connecting "")) (make-async-channel)
+                              on-status hint on-register))
   (define th
     (parameterize ([current-custodian cust])
       (thread (lambda () (run-node handle server token name)))))

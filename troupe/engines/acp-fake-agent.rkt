@@ -30,9 +30,24 @@
       [(equal? method "initialize")
        (answer id (hasheq 'protocolVersion 1 'agentCapabilities (hasheq 'loadSession #f)))]
       [(equal? method "session/new")
-       (set-box! cwd (hash-ref (hash-ref msg 'params (hasheq)) 'cwd (unbox cwd)))
-       (define servers (hash-ref (hash-ref msg 'params (hasheq)) 'mcpServers '()))
+       (define params (hash-ref msg 'params (hasheq)))
+       (set-box! cwd (hash-ref params 'cwd (unbox cwd)))
+       (define servers (hash-ref params 'mcpServers '()))
+       (define model (hash-ref params 'model #f))
+       ;; Record what the client sent, beside the history, so a test can
+       ;; inspect the environment and the session/new params.
+       (with-output-to-file (build-path (unbox cwd) "env.txt") #:exists 'truncate
+         (lambda () (displayln (format "ANTHROPIC_MODEL=~a" (or (getenv "ANTHROPIC_MODEL") "")))))
+       (when model
+         (with-output-to-file (build-path (unbox cwd) "model.txt") #:exists 'truncate
+           (lambda () (displayln model))))
        (cond
+         ;; With FAKE_REJECT_MODEL set, the model field is refused the way
+         ;; an older engine would reject an unknown session/new field.
+         [(and model (equal? (getenv "FAKE_REJECT_MODEL") "1"))
+          (send (hasheq 'jsonrpc "2.0" 'id id
+                        'error (hasheq 'code -32602
+                                      'message "Invalid params: unknown field 'model'")))]
          ;; With FAKE_REFUSE_MCP_SERVERS set, a session asked to start
          ;; servers is refused the way an engine refuses one it cannot
          ;; start; a session without servers is accepted.
@@ -47,7 +62,12 @@
        (let ([text (string-join (for/list ([b (in-list (hash-ref (hash-ref msg 'params (hasheq)) 'prompt '()))])
                                    (hash-ref b 'text "")) "\n")])
          (with-output-to-file (build-path (unbox cwd) "prompt.txt") #:exists 'append
-           (lambda () (displayln text))))
+           (lambda () (displayln text)))
+         ;; A prompt that says "hang" never answers, the way a stuck real
+         ;; engine would stay silent. The test then aborts the turn from the
+         ;; outside and checks the session is closed and the node polls again.
+         (when (string-contains? (string-downcase text) "hang")
+           (let hang () (define _ (read-line (current-input-port) 'any)) (hang))))
        (define (update u)
          (send (hasheq 'jsonrpc "2.0" 'method "session/update"
                        'params (hasheq 'sessionId "fake-session" 'update u))))

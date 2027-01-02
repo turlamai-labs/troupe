@@ -1220,7 +1220,11 @@ $('draftStart').addEventListener('click', function () {
   var text = $('draftText').value.trim(); if (!text) { $('draftText').focus(); return; }
   var owner = $('draftOwner').value || 'assistant'; var o = agentById(owner);
   if (live) {
-    var name = $('draftName').value.trim() || text.slice(0, 20);
+    // Empty name defaults to 新应用; a collision renumbers 新应用 2, 3 …
+    // The brief stays the description, not the title.
+    var base = $('draftName').value.trim() || L('新应用', 'New app');
+    var name = base; var dup = 2;
+    while (apps.some(function (x) { return S(x.name) === name; })) { name = base + ' ' + dup; dup++; }
     $('draftStart').disabled = true;
     post('apps/create', { name: name, description: text, icon: '', agent: owner, conversation: '', from: '', brief: text }, function (j) {
       $('draftStart').disabled = false;
@@ -1289,8 +1293,13 @@ function renderAppOpen(a) {
     });
     head.appendChild(pop);
   }
-  var more = h('button', 'quiet icon-btn'); more.setAttribute('aria-label', L('更多操作', 'More')); more.appendChild(icon('more')); head.appendChild(more);
-  if (live) {
+  // Archive belongs to the more button's click, not to page render: running
+  // it here on open archived every app the moment its page was shown.
+  var more = h('button', 'quiet icon-btn'); more.type = 'button';
+  more.setAttribute('aria-label', L('更多操作', 'More')); more.appendChild(icon('more'));
+  more.addEventListener('click', function (e) {
+    e.stopPropagation();
+    if (!live) return;
     post('apps/archive', { id: a.id }, function (j) {
       setStatus(j.ok ? S(a.name) + L('已归档，回到列表', ' archived; back to the list') : appErrorText(j.error));
       if (j.ok) setStatusAction(S(a.name) + L('已归档', ' archived'), L('撤销', 'Undo'), function () {
@@ -1298,7 +1307,8 @@ function renderAppOpen(a) {
       });
       current.app = null; if (current.view === 'apps') renderApps();
     });
-  }
+  });
+  head.appendChild(more);
   // Stage note: says where the page runs, in one line.
   var note = $('appNote'); note.textContent = ''; note.hidden = a.state !== 'ready'; note.appendChild(icon('shield'));
   note.appendChild(document.createTextNode(L('这个页面运行在独立环境里，接触不到 Troupe 的登录信息和你的对话。', 'This page runs on its own; it cannot reach your Troupe sign-in or your conversations.')));
@@ -1569,7 +1579,7 @@ function renderSettings() {
   function setting(label, desc, control) { var r = h('div', 'setting'); var t = h('span', 'txt'); t.appendChild(h('div', 'l', label)); if (desc) t.appendChild(h('div', 'd', desc)); r.appendChild(t); if (control) r.appendChild(control); return r; }
   function toggle(on, onChange) { var l = h('label', 'switch'); var i = document.createElement('input'); i.type = 'checkbox'; i.checked = !!on; i.addEventListener('change', function () { onChange(i.checked); }); l.appendChild(i); return l; }
   if (settingsTab === 'engines') {
-    var s = section(L('引擎', 'Engines'), L('智能体思考用的工具。登录一次，所有智能体共用；也可以直接用这台电脑上已经登录的命令行工具。', 'The tools agents think with. Sign in once and every agent shares it, or reuse a CLI that is already signed in on this computer.'));
+    var s = section(L('引擎', 'Engines'), L('智能体思考用的工具。登录一次，所有智能体共用；也可以直接用本地已经登录的命令行工具。', 'The tools agents think with. Sign in once and every agent shares it, or reuse a CLI that is already signed in locally.'));
     var card = h('div', 'card'); card.style.padding = '0 16px';
     engines.forEach(function (e) {
       var control, desc;
@@ -1623,7 +1633,7 @@ function renderSettings() {
     var s4 = section(L('访问', 'Access'), L('从别的设备连接到这台服务器。', 'Reach this server from other devices.'));
     if (live) {
       var c4l = h('div', 'card'); c4l.style.padding = '0 16px';
-      c4l.appendChild(setting(L('局域网地址', 'Local address'), L('Troupe 现在是这台电脑上的应用，还没有开放局域网访问；开放后这里会显示地址。', 'Troupe is an app on this computer for now; no LAN access yet. The address will show here when it opens.'), h('span', 'pill offline', L('未开放', 'Not open'))));
+      c4l.appendChild(setting(L('局域网地址', 'Local address'), L('Troupe 目前运行在本地，还没有开放局域网访问；开放后这里会显示地址。', 'Troupe runs locally for now; no LAN access yet. The address will show here when it opens.'), h('span', 'pill offline', L('未开放', 'Not open'))));
       c4l.appendChild(setting(L('公网访问', 'Public address'), L('公网地址随服务器版本提供。', 'A public address comes with the server version.'), h('span', 'pill offline', L('未开放', 'Not open'))));
       s4.appendChild(c4l);
     } else {

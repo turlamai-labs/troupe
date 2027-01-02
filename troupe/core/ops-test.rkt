@@ -12,6 +12,7 @@
          "history.rkt"
          "agents.rkt"
          (only-in "memory.rkt" current-agents-dir agent-memory-dir)
+         (only-in "skills.rkt" current-skills-dir)
          "apps.rkt"
          "ops.rkt"
          "chat.rkt"
@@ -51,7 +52,7 @@
 (check-equal? (operation-table-names troupe-operations)
               '("agents.archive" "agents.create" "agents.delete" "agents.get" "agents.list" "agents.update"
                 "apps.archive" "apps.backend" "apps.backend.stop" "apps.call" "apps.change" "apps.create" "apps.get" "apps.list" "apps.pin"
-                "apps.restore" "apps.tools" "apps.update"
+                "apps.restore" "apps.retry" "apps.tools" "apps.update"
                 "chat" "chat.send" "conversation.read" "delivery.message" "delivery.tick" "status"))
 
 (let ([status (ok-value "status")])
@@ -119,6 +120,22 @@
   (check-equal? (app-error-code (call-result-value (parameterize ([current-agents-file file])
                                 (call-operation troupe-operations "agents.archive" (hash "id" "nobody")))))
                  "not-found"))
+  ;; A skill not in the workspace library is refused on create and update.
+  (let ([skills-dir (make-temporary-file "troupe-skills~a" 'directory)]
+        [agents-file (make-temporary-file "troupe-agents~a.json")])
+    (define (run name input)
+      (parameterize ([current-agents-file agents-file] [current-skills-dir skills-dir])
+        (call-operation troupe-operations name input)))
+    (define created (call-result-value (run "agents.create" (hash "name" "Ghost" "engine" "codex"))))
+    (check-true (hash? created))
+    (define bad-create
+      (run "agents.create" (hash "name" "Other" "engine" "codex" "skills" (list "ghost"))))
+    (check-false (call-result-ok? bad-create))
+    (check-equal? (app-error-code (call-result-value bad-create)) "no-such-skill")
+    (define bad-update
+      (run "agents.update" (hash "id" (hash-ref created "id") "skills" (list "ghost"))))
+    (check-false (call-result-ok? bad-update))
+    (check-equal? (app-error-code (call-result-value bad-update)) "no-such-skill"))
 
 ;; Delete removes an agent for good, memory and skills included. An
 ;; agent with conversations is refused: those are kept by archiving.

@@ -8,6 +8,8 @@
          racket/random
          racket/runtime-path
          "shared/engine/main.rkt"
+         (only-in "troupe/core/client-config.rkt" client-config client-connected? client-start-node!
+                  client-disconnect! token-valid? current-client-navigate)
          (only-in "troupe/core/account-id.rkt" shell-token))
 
 (define-runtime-path public "public")
@@ -26,6 +28,22 @@
 ;; console window, which then stays open after exit. run-app returns two
 ;; values, which `void` cannot take, so they are bound and dropped
 ;; (tests/silent-entry-test.rkt keeps the body that way).
+;; The window's webview and the local page's address: the cloud
+;; service switches the window between the local page and a server's.
+(define troupe-window (box #f))
+(define troupe-window-url (box #f))
+(void
+ (current-client-navigate
+  (lambda (server)
+    (when (unbox troupe-window)
+      (webview-navigate (unbox troupe-window)
+                        (if server (string-append server "/") (unbox troupe-window-url)))))))
+
+;; A saved cloud connection starts this computer's node with the app.
+(void (when (and (client-connected?) (not (token-valid? (hash-ref (client-config) 'server "") (hash-ref (client-config) 'token ""))))
+         (client-disconnect!)))
+(void (client-start-node!))
+
 (module+ main
   (void (start-delivery-worker!))
   (parameterize ([shell-token shell-api-token])
@@ -42,7 +60,9 @@
                          ;; chrome so the title bar and the content never
                          ;; disagree.
                          #:on-ready
-                         (lambda (wv _url)
+                         (lambda (wv u)
+                           (set-box! troupe-window-url u)
+                           (set-box! troupe-window wv)
                            (set-shell-appearance-setter!
                             (lambda (mode)
                               (webview-set-appearance! wv (string->symbol mode))))))])

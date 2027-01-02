@@ -10,10 +10,18 @@
          glaze/types
          keel/error
          keel/operation
+         json
+         racket/file
+         racket/port
          racket/string
+         net/base64
+         file/unzip
+         (only-in racket/async-channel make-async-channel async-channel-put async-channel-get)
+         (only-in web-server/http/request-structs header)
          (prefix-in core: "../../troupe/core/version.rkt")
          (prefix-in agents: "../../troupe/core/agents.rkt")
-         (only-in "../../troupe/core/chat.rkt" chat-turn! chat-cancel! chat-answer! chat-running? chat-forget!)
+         (only-in "../../troupe/core/chat.rkt" chat-turn! chat-cancel! chat-answer! chat-running? chat-forget!
+                  current-node-announce)
          (only-in "../../troupe/core/connectors.rkt" load-connectors save-connectors! connector-value)
          (only-in "../../troupe/core/artifacts.rkt" artifacts artifact-read)
          (prefix-in apps: "../../troupe/core/apps.rkt")
@@ -24,15 +32,30 @@
          (prefix-in settings: "../../troupe/core/settings.rkt")
          (prefix-in sys: glaze/sys/main)
          (only-in "../../troupe/core/history.rkt" history-append! history-entries history-summary history-load history-rename! history-delete! history-rewind! history-fork! history-archive! conversation-id?)
+         (only-in "../../troupe/core/import.rkt" import-conversations!)
+         (only-in "../../troupe/core/import-client.rkt" import-local!)
          (only-in "../../troupe/engines/status.rkt" engine-statuses)
+         (only-in "../../troupe/engines/registry.rkt" engine-by-id)
+         (only-in "../../troupe/engines/models.rkt" models-for-engine set-engine-model-extensions!)
+         (only-in "../../troupe/engines/default-model.rkt" engine-default-model)
+         (only-in "../../troupe/core/skills.rkt" list-workspace-skills read-workspace-skill
+                  read-workspace-skill-record
+                  create-workspace-skill! create-workspace-skill-entries!
+                  rename-workspace-skill! update-workspace-skill-markdown!
+                  delete-workspace-skill! exn:fail:skill? exn:fail:skill-code)
          (only-in "../../troupe/core/lark.rkt" lark-status lark-configure! lark-unbind! lark-reload!)
          "../../troupe/core/ops.rkt"
          "../../troupe/core/accounts.rkt"
          "../../troupe/core/account-id.rkt"
          (only-in "../../troupe/core/account-http.rkt" wrap-routes-for-accounts
-                                               native-request? current-http-request)
+                                               native-request? current-http-request
+                                               read-only-response request-workspace-record)
          (only-in "../../troupe/core/node-server.rkt" node-routes node-engine-values install-node-hooks!)
-         (only-in "../../troupe/core/license-http.rkt" license-routes)
+         (only-in "../../troupe/core/platform-http.rkt" platform-routes)
+         (only-in "../../troupe/core/entitlements.rkt" ensure-plans!)
+         (only-in "../../troupe/core/platform.rkt" migrate-platform!)
+         (only-in "../../troupe/core/client-config.rkt" client-config client-connected? client-node-status current-node
+                                                  client-connect! client-disconnect! current-client-navigate)
          "../../troupe/core/delivery.rkt"
          glaze/browser
          "updater.rkt")
@@ -67,19 +90,77 @@
   (agents:agent-engine m))
 
 ;; The agent's standing text, or empty for an unknown agent.
+(define (agent-record-by-id id)
+  (for/first ([m (in-list (agents-now))] #:when (equal? (agents:agent-id m) id)) m))
+
 (define (agent-instructions id)
-  (define all (agents-now))
-  (define m (for/first ([m (in-list all)] #:when (equal? (agents:agent-id m) id)) m))
+  (define m (agent-record-by-id id))
   (if m (agents:agent-instructions m) ""))
+
+;; The agent's model and enabled skill names; an unknown id keeps the
+;; engine default and an empty skill list.
+(define (agent-model id)
+  (define m (agent-record-by-id id))
+  (if m (agents:agent-model m) "default"))
+
+(define (agent-skill-names id)
+  (define m (agent-record-by-id id))
+  (if m (agents:agent-skills m) '()))
+
+;; The current account may manage the workspace (owner or admin).
+(define (current-workspace-admin?)
+  (define ws (find-workspace (current-workspace-id)))
+  (and ws (workspace-admin? (current-account) ws)))
+
+;; #f when the current workspace accepts writes, otherwise the 403
+;; workspace-expired response. Read routes do not call this.
+(define (current-read-only)
+  (read-only-response (request-workspace-record (current-http-request))))
+
+;; An engine entry plus the model ids its agents can pick. Node proxies
+;; report no model list here; the node's own engine choice applies.
+(define (engine-with-models entry)
+  (define id (hash-ref entry 'id ""))
+  (define with-models
+    (if (string-prefix? id "node:")
+        (hash-set entry 'models '())
+        (hash-set entry 'models (models-for-engine id))))
+  ;; The local engine's own default model, read from its config; node
+  ;; engines already carry `defaultModel` from the node record.
+  (if (string-prefix? id "node:")
+      with-models
+      (let ([dm (engine-default-model id)])
+        (if dm (hash-set with-models 'defaultModel dm) with-models))))
+
+;; Map a skills library refusal to its HTTP status: a duplicate is a 409,
+;; a missing skill a 404, every other refusal a 400 with its own code.
+(define (skill-error-response e)
+  (case (exn:fail:skill-code e)
+    [(skill-exists) (error-response 409 (exn-message e) "skill-exists")]
+    [(no-such-skill) (error-response 404 (exn-message e) "no-such-skill")]
+    [(too-large too-many-files invalid-skill-payload)
+     (error-response 400 (exn-message e) (symbol->string (exn:fail:skill-code e)))]
+    [else (error-response 400 (exn-message e) "bad-skill-name")]))
 
 ;; ---------- notifications -----------------------------------------------------
 ;; A question from an engine is the one thing worth a desktop
-;; notification. The owner can turn it off, and quiet hours (23:00 to
-;; 08:00 local) hold it back; the question still waits in the app.
+;; notification. The owner can turn it off, and a quiet window holds it
+;; back; the question still waits in the app.
+;; Whether a notification should be held back by quiet hours. An important
+;; event (a question, a waiting confirmation) is exempt unless the owner
+;; turned the exemption off.
+(define (quiet-suppressed? important?)
+  (define d (seconds->date (current-seconds)))
+  (define now (+ (* (date-hour d) 60) (date-minute d)))
+  (define start (settings:hhmm->minutes (settings:setting-ref "notify.quietStart" "23:00")))
+  (define end (settings:hhmm->minutes (settings:setting-ref "notify.quietEnd" "08:00")))
+  (and (settings:setting-ref "notify.quiet" #f)
+       (settings:minutes-in-window? now start end)
+       (not (and important? (settings:setting-ref "notify.important" #t)))))
+
 (define (notify-owner! agent-id title)
   (when (settings:setting-ref "notify.device" #t)
-    (define h (date-hour (seconds->date (current-seconds))))
-    (unless (and (settings:setting-ref "notify.quiet" #f) (or (>= h 23) (< h 8)))
+    (unless (quiet-suppressed? #t)
       (define m (for/first ([m (in-list (agents-now))] #:when (equal? (agents:agent-id m) agent-id)) m))
       (with-handlers ([exn:fail? void])
         (sys:notify! (format "Troupe · ~a" (if m (agents:agent-name m) agent-id))
@@ -134,25 +215,30 @@
                         ;; A schedule that names an app: its owner changes the
                         ;; app (a new version), the text is the change request.
                         (apps:application-change! a prompt)
-                        (chat-turn! (agent-engine-id agent) conversation prompt void #f #f (agent-instructions agent) agent)))))
+                        (chat-turn! (agent-engine-id agent) conversation prompt void #f #f
+                                    (agent-instructions agent) agent
+                                    (agent-model agent) (agent-skill-names agent))))))
 
-;; One runner and one list per account, started the first time the
-;; account's schedules are read or saved; the runner's thread keeps the
-;; account's file set.
+;; The installation's files live per account (accounts/<id>/); a layout from before accounts is moved into the default account first, before anything reads a file. Workspaces without a plan pick up the internal default at the same time.
+(void (migrate-legacy-layout!))
+(void (ensure-plans!))
+(void (migrate-platform!))
+
+;; One runner and one list per account and workspace, started the first
+;; time the account's schedules are read or saved; the runner's thread
+;; keeps that account's file set.
 (define schedule-boxes (make-hash))
-(define (schedule-box id)
-  (hash-ref! schedule-boxes id
-             (lambda () (with-account id
+(define (schedule-box account ws)
+  (define key (cons account ws))
+  (hash-ref! schedule-boxes key
+             (lambda () (with-workspace account ws
                           (lambda ()
                             (start-scheduler! (lambda (m c p s) ((schedule-run!) m c p s))))))))
-(define schedules-box (schedule-box default-account))
+(define schedules-box (schedule-box default-account default-workspace-id))
 
 ;; ---------- Lark channel ------------------------------------------------
 ;; One long connection for the whole app, brought up from the stored
 ;; settings at start and restarted whenever the Channels page saves.
-;; The installation's files live per account (accounts/<id>/); a layout from before accounts is moved into the default account first, before anything reads a file.
-(void (migrate-legacy-layout!))
-
 ;; The module body's bare calls are wrapped in void: `raco exe` prints
 ;; every non-void top-level result, and a packaged GUI app that prints
 ;; opens a console window (see main.rkt).
@@ -162,6 +248,21 @@
 ;; server over the node routes; the chat layer claims their engine ids
 ;; through the hooks installed here.
 (void (install-node-hooks!))
+
+;; A build that was running when the server stopped has no live turn any
+;; more: reconcile every account's interrupted build to failed on boot
+;; instead of hanging at 制作中.
+(void (apps:apps-reconcile-all!))
+
+;; The custodian turns run under. A page's connection owns only the
+;; relay of events, so a page that goes away mid-turn (a phone browser
+;; on a slow network, a long silence from the engine) does not take the
+;; turn down: it finishes and the reply lands in the conversation.
+(define turn-custodian (current-custodian))
+
+;; Idle gap between SSE keepalive comments on the chat stream, well under
+;; the web-server's 60 s response-send timeout.
+(define chat-stream-keepalive-secs 15)
 
 ;; ---------- application pages -------------------------------------------
 ;; One loopback server for the whole app: every application's page is
@@ -178,7 +279,9 @@
  (current-agent-api-handler
   (make-agent-api
    (lambda (agent conversation prompt)
-     (chat-turn! (agent-engine-id agent) conversation prompt void #f #f (agent-instructions agent) agent))
+     (chat-turn! (agent-engine-id agent) conversation prompt void #f #f
+                  (agent-instructions agent) agent
+                  (agent-model agent) (agent-skill-names agent)))
    (lambda ()
      (map (lambda (m) (hash 'id (agents:agent-id m) 'name (agents:agent-name m) 'description (agents:agent-description m)))
           (agents:active-agents (agents-now))))))
@@ -186,8 +289,7 @@
   (make-app-notify!
    (lambda (title body quiet)
      (when (settings:setting-ref "notify.device" #t)
-       (define h (date-hour (seconds->date (current-seconds))))
-       (unless (and (or quiet (settings:setting-ref "notify.quiet" #f)) (or (>= h 23) (< h 8)))
+       (unless (or quiet (quiet-suppressed? #f))
          (with-handlers ([exn:fail? void]) (sys:notify! title body))))))))
 
 ;; ---------- shell appearance ------------------------------------------
@@ -256,6 +358,35 @@
    (hasheq 'name "Troupe" 'version app-version
            'local (and (native-request? (current-http-request)) #t))]
 
+  ;; The cloud service from the local app: this computer as an engine
+  ;; node of a troupe-server, and the window showing that server's page.
+  [(POST "api/client/status" #:returns GValue)
+   (client-status)
+   (define cfg (client-config))
+   (hasheq 'ok #t
+           'connected (and (client-connected?) (current-node) #t)
+           'server (and cfg (hash-ref cfg 'server ""))
+           'account (and cfg (hash-ref cfg 'name ""))
+           'device (and cfg (hash-ref cfg 'device ""))
+           'node (client-node-status))]
+
+  [(POST "api/client/connect" #:returns GValue)
+   (client-connect [server GString] [name GString] [password GString] [device GString])
+   (with-handlers ([exn:fail? (lambda (e) (error-response 401 (exn-message e) "bad-credentials"))])
+     (client-connect! server name password device)
+     (hasheq 'ok #t))]
+
+  [(POST "api/client/open" #:returns GValue)
+   (client-open)
+   (define nav (current-client-navigate))
+   (define cfg (client-config))
+   (if (and nav cfg) (begin (nav (hash-ref cfg 'server "")) (hasheq 'ok #t)) (hasheq 'ok #f))]
+
+  [(POST "api/client/disconnect" #:returns GValue)
+   (client-disconnect)
+   (client-disconnect!)
+   (hasheq 'ok #t)]
+
   [(POST "api/agents" #:returns GValue)
    (agents)
    (hasheq 'ok #t 'agents (troupe-agents) 'archived (troupe-archived-agents))]
@@ -264,7 +395,88 @@
   ;; the version it reports.
   [(POST "api/engines" #:returns GValue)
    (engines)
-   (hasheq 'ok #t 'engines (append (engine-statuses) (node-engine-values (current-account))))]
+   (hasheq 'ok #t 'engines (map engine-with-models (append (engine-statuses) (node-engine-values (current-account)))))]
+
+  ;; The workspace skills library: shared markdown instructions any agent
+  ;; can enable. Managing it is a workspace admin action; reading it is
+  ;; open to members.
+  [(GET "api/skills" #:returns GValue)
+   (skills)
+   (hasheq 'ok #t 'skills (list-workspace-skills))]
+
+  [(POST "api/skills" #:returns GValue)
+   (skills-create [name GString] [markdown GString])
+   (define gate0 (current-read-only))
+   (if gate0 gate0
+       (begin
+         (unless (current-workspace-admin?) (error-response 403 "workspace admin only" "forbidden"))
+         (with-handlers ([exn:fail:skill? skill-error-response])
+           (define skill (create-workspace-skill! name markdown))
+           (hasheq 'ok #t 'skill skill))))]
+
+  ;; One skill's full record: markdown plus every file with its size.
+  [(GET "api/skills/:name" #:returns GValue)
+   (skills-detail name)
+   (with-handlers ([exn:fail:skill? skill-error-response])
+     (define skill (read-workspace-skill-record name))
+     (if skill
+         (hasheq 'ok #t 'skill skill)
+         (error-response 404 "no such skill" "no-such-skill")))]
+
+  ;; Multi-file upload without an archive: {name?, files:[{path, content}]}
+  ;; or binary entries {path, base64, binary: true}.
+  [(POST "api/skills/files" #:returns GValue)
+   (skills-import-files [name GString ""] [files GValue])
+   (unless (current-workspace-admin?) (error-response 403 "workspace admin only" "forbidden"))
+   (with-handlers ([exn:fail:skill? skill-error-response])
+     (define entries (map skill-entry-bytes (body-list files 'files)))
+     (define skill (create-workspace-skill-entries! (and (non-empty-string? name) name) entries))
+     (hasheq 'ok #t 'skill skill))]
+
+  ;; Archive upload: {name?, zip} where zip is a base64-encoded .zip.
+  [(POST "api/skills/upload" #:returns GValue)
+   (skills-upload [name GString ""] [zip GString ""])
+   (unless (current-workspace-admin?) (error-response 403 "workspace admin only" "forbidden"))
+   (with-handlers ([exn:fail:skill? skill-error-response]
+                   [exn:fail? (lambda (_) (error-response 400 "could not read the zip" "invalid-skill-payload"))])
+     (define raw (base64-decode (string->bytes/utf-8 (without-data-url zip))))
+     (define entries (unzip-skill-bytes raw))
+     (define skill (create-workspace-skill-entries! (and (non-empty-string? name) name) entries))
+     (hasheq 'ok #t 'skill skill))]
+
+  [(POST "api/skills/rename" #:returns GValue)
+   (skills-rename [name GString] [to GString])
+   (unless (current-workspace-admin?) (error-response 403 "workspace admin only" "forbidden"))
+   (with-handlers ([exn:fail:skill? skill-error-response])
+     (define skill (rename-workspace-skill! name to))
+     (hasheq 'ok #t 'skill skill))]
+
+  [(PUT "api/skills/:name/markdown" #:returns GValue)
+   (skills-markdown name [markdown GString])
+   (unless (current-workspace-admin?) (error-response 403 "workspace admin only" "forbidden"))
+   (with-handlers ([exn:fail:skill? skill-error-response])
+     (define skill (update-workspace-skill-markdown! name markdown))
+     (hasheq 'ok #t 'skill skill))]
+
+  [(DELETE "api/skills/:name" #:returns GValue)
+   (skills-delete name)
+   (define gate1 (current-read-only))
+   (if gate1 gate1
+       (begin
+         (unless (current-workspace-admin?) (error-response 403 "workspace admin only" "forbidden"))
+         (with-handlers ([exn:fail:skill? skill-error-response])
+           (delete-workspace-skill! name)
+           (hasheq 'ok #t))))]
+
+  ;; Workspace-added model ids for one base engine; replacing the list is
+  ;; a workspace admin action.
+  [(PUT "api/engines/:id/models" #:returns GValue)
+   (engines-models id [models GValue])
+   (unless (current-workspace-admin?) (error-response 403 "workspace admin only" "forbidden"))
+   (unless (engine-by-id id) (error-response 404 "no such engine" "not-found"))
+   (define clean (filter string? (body-list models 'models)))
+   (set-engine-model-extensions! id clean)
+   (hasheq 'ok #t 'engine id 'models (models-for-engine id))]
 
   ;; MCP servers the owner registered; a new engine session gets them all.
   [(POST "api/connectors" #:returns GValue)
@@ -280,19 +492,23 @@
   ;; editing different agents never overwrite each other.
   [(POST "api/agents/create" #:returns GValue)
    (agents-create [fields GValue])
-   (agent-result (call-operation troupe-operations "agents.create" (body-map fields)))]
+   (define gate-a (current-read-only))
+   (if gate-a gate-a (agent-result (call-operation troupe-operations "agents.create" (create-fields fields))))]
 
   [(POST "api/agents/update" #:returns GValue)
    (agents-update [fields GValue])
-   (agent-result (call-operation troupe-operations "agents.update" (body-map fields)))]
+   (define gate-b (current-read-only))
+   (if gate-b gate-b (agent-result (call-operation troupe-operations "agents.update" (body-map fields))))]
 
   [(POST "api/agents/archive" #:returns GValue)
    (agents-archive [id GString])
-   (agent-result (call-operation troupe-operations "agents.archive" (hash "id" id)))]
+   (define gate-c (current-read-only))
+   (if gate-c gate-c (agent-result (call-operation troupe-operations "agents.archive" (hash "id" id))))]
 
   [(POST "api/agents/delete" #:returns GValue)
    (agents-delete [id GString])
-   (agent-result (call-operation troupe-operations "agents.delete" (hash "id" id)))]
+   (define gate-d (current-read-only))
+   (if gate-d gate-d (agent-result (call-operation troupe-operations "agents.delete" (hash "id" id))))]
 
   [(POST "api/app/set-appearance" #:returns GValue)
    (app-set-appearance [mode GString "system"])
@@ -323,27 +539,73 @@
   ;; arrives, "done" ends the turn, "error" ends it without a reply.
   [(POST "api/chat" #:returns GValue)
    (chat [agent GString] [conversation GString] [text GString])
-   (event-stream-response
-    (lambda (send)
-      (with-handlers ([exn:fail? (lambda (e) (send 'error (hasheq 'message (exn-message e))))])
-        (define (plain)
-          (chat-turn! (agent-engine-id agent) conversation text
-                      (lambda (piece) (send 'chunk (hasheq 'text piece)))
-                      (lambda (question) (notify-owner! agent (hash-ref question 'title "")) (send 'question question))
-                      (lambda (tool) (send 'tool tool)) (agent-instructions agent) agent))
-        ;; A delivery member turns a message into a delivery draft. A message
-        ;; that is not a delivery (a question, a remark) is answered as an
-        ;; ordinary turn instead of failing.
-        (define (delivery)
-          (with-handlers ([exn:fail?
-                           (lambda (e)
-                             (if (regexp-match? #rx"缺少任务或验收标准" (exn-message e))
-                                 (plain)
-                                 (raise e)))])
-            (owner-delivery! conversation text send)))
-        (define result
-          (if (delivery-member? agent) (delivery) (plain)))
-        (send 'done (hasheq 'stopReason (hash-ref result 'stopReason "end_turn"))))))]
+   (define gate-chat (current-read-only))
+   (define events (make-async-channel))
+   (define snapshot (account-snapshot (current-account) (current-workspace-id)))
+   ;; The turn runs under the server's custodian and reports through the
+   ;; channel; the connection only relays. When the page goes away the
+   ;; relay ends and the turn still finishes and is recorded.
+   (unless gate-chat
+   (parameterize ([current-custodian turn-custodian])
+     (thread
+      (lambda ()
+        (restore-snapshot snapshot
+          (lambda ()
+            (define (emit name data) (async-channel-put events (cons name data)))
+            (parameterize ([current-node-announce
+                            (lambda (desc)
+                              (emit 'node
+                                    (hasheq 'id (hash-ref desc 'id)
+                                            'name (hash-ref desc 'name)
+                                            'engine (hash-ref desc 'engine))))])
+              (with-handlers ([exn:fail? (lambda (e) (emit 'error (hasheq 'message (exn-message e))))])
+              (define (plain)
+                (chat-turn! (agent-engine-id agent) conversation text
+                            (lambda (piece) (emit 'chunk (hasheq 'text piece)))
+                            (lambda (question) (notify-owner! agent (hash-ref question 'title "")) (emit 'question question))
+                            (lambda (tool) (emit 'tool tool)) (agent-instructions agent) agent
+                            (agent-model agent) (agent-skill-names agent)))
+              ;; A delivery member turns a message into a delivery draft. A message
+              ;; that is not a delivery (a question, a remark) is answered as an
+              ;; ordinary turn instead of failing.
+              (define (delivery)
+                (with-handlers ([exn:fail?
+                                 (lambda (e)
+                                   (if (regexp-match? #rx"缺少任务或验收标准" (exn-message e))
+                                       (plain)
+                                       (raise e)))])
+                  (owner-delivery! conversation text
+                                   (lambda (name data) (emit name data)))))
+              (define result
+                (if (delivery-member? agent) (delivery) (plain)))
+              (emit 'done (hasheq 'stopReason (hash-ref result 'stopReason "end_turn"))))))))))
+   )
+   (if gate-chat gate-chat
+   (streaming-response
+    (lambda (out)
+      (define (send name data)
+        (fprintf out "event: ~a\ndata: ~a\n\n" name (jsexpr->string data))
+        (flush-output out))
+      ;; The web-server kills a connection idle for its response-send
+      ;; timeout (60 s default). A long silent turn would drop the browser
+      ;; stream mid-turn; a comment frame on an idle timer writes something,
+      ;; resetting the lease. This route alone keeps the timer alive; other
+      ;; routes keep the server default.
+      (define (keepalive)
+        (fprintf out ": keepalive\n\n")
+        (flush-output out))
+      (let relay ()
+        (define e (sync/timeout chat-stream-keepalive-secs events))
+        (cond
+          [(not e)
+           (with-handlers ([exn:fail? void]) (keepalive))
+           (relay)]
+          [else
+           ;; A page that already left: stop relaying, the turn goes on.
+           (with-handlers ([exn:fail? void]) (send (car e) (cdr e)))
+           (unless (member (car e) '(done error)) (relay))])))
+    #:mime #"text/event-stream"
+    #:headers (list (header #"Cache-Control" #"no-cache"))))]
 
   [(POST "api/chat/cancel" #:returns GValue)
    (chat-cancel [conversation GString])
@@ -412,6 +674,39 @@
    (conversations-fork [conversation GString] [keep GInt64])
    (hasheq 'ok #t 'conversation (history-fork! conversation keep))]
 
+  ;; Conversations another installation sent over the API. The request
+  ;; runs under the signed-in account; conversations the account already
+  ;; has are skipped, the rest are appended in order. One batch over the
+  ;; entry limit is refused wholesale, so nothing partial lands.
+  [(POST "api/import/conversations" #:returns GValue)
+   (import-conversations [conversations GValue])
+   (define list (body-list conversations 'conversations "conversations"))
+   (define total-entries
+     (for/sum ([c (in-list list)])
+       (length (body-list (and (hash? c) (hash-ref c 'history (lambda () (hash-ref c "history" #f))))
+                           'history "history"))))
+   (if (> total-entries 2000)
+       (error-response 400 "batch too large" "too-large")
+       (let ([result (import-conversations! list)])
+         (hasheq 'ok #t
+                 'imported (hash-ref result 'imported 0)
+                 'skipped (hash-ref result 'skipped '()))))]
+
+  ;; The desktop shell copies this computer's conversations to the server
+  ;; it signed in to. The saved connection lives in client.json under the
+  ;; installation root; no saved connection means 409 not-connected.
+  [(POST "api/import/local" #:returns GValue)
+   (import-local)
+   (define connection (read-cloud-connection))
+   (if (not connection)
+       (error-response 409 "no saved server connection" "not-connected")
+       (with-handlers ([exn:fail? (lambda (e) (hasheq 'ok #f 'error (exn-message e)))])
+         (let ([result (import-local! #:server (hash-ref connection "server")
+                                       #:token (hash-ref connection "token"))])
+           (hasheq 'ok #t
+                   'imported (hash-ref result 'imported 0)
+                   'skipped (hash-ref result 'skipped '())))))]
+
   ;; Files engines left in conversation directories, and one of them
   ;; for the preview.
   [(POST "api/apps" #:returns GValue)
@@ -454,6 +749,11 @@
    (apps-change [id GString] [text GString])
    (define a (apps:find-app id))
    (if a (app-outcome (apps:application-change! a text)) (hasheq 'ok #f 'error "not-found"))]
+
+  [(POST "api/apps/retry" #:returns GValue)
+   (apps-retry [id GString])
+   (define a (apps:find-app id))
+   (if a (app-outcome (apps:application-retry! a)) (hasheq 'ok #f 'error "not-found"))]
 
   [(POST "api/apps/update" #:returns GValue)
    (apps-update [id GString] [name GString] [description GString] [icon GString] [from GString])
@@ -513,17 +813,17 @@
   ;; A kept id keeps its last run so saving does not re-run today's turn.
   [(POST "api/schedules" #:returns GValue)
    (schedules)
-   (hasheq 'ok #t 'schedules (map schedule-value (unbox (schedule-box (current-account)))))]
+   (hasheq 'ok #t 'schedules (map schedule-value (unbox (schedule-box (current-account) (current-workspace-id)))))]
 
   [(POST "api/schedules/save" #:returns GValue)
    (schedules-save [schedules GValue])
-   (define old (unbox (schedule-box (current-account))))
+   (define old (unbox (schedule-box (current-account) (current-workspace-id))))
    (define saved
      (for/list ([v (in-list (body-list schedules 'schedules "schedules"))])
        (define s (schedule-from-value v))
        (define prev (for/first ([o (in-list old)] #:when (equal? (schedule-id o) (schedule-id s))) o))
        (if prev (struct-copy schedule s [last (schedule-last prev)] [last-state (schedule-last-state prev)]) s)))
-   (set-box! (schedule-box (current-account)) saved)
+   (set-box! (schedule-box (current-account) (current-workspace-id)) saved)
    (save-schedules! saved)
    (hasheq 'ok #t 'schedules (map schedule-value saved))]
 
@@ -531,12 +831,18 @@
   ;; hours); one key at a time.
   [(POST "api/settings" #:returns GValue)
    (settings)
-   (hasheq 'ok #t 'settings (settings:settings-value))]
+   ;; Symbol-keyed hash: jsexpr? accepts symbol keys, and jsexpr->string
+   ;; writes them as JSON strings. A string-keyed hash fails the GValue
+   ;; schema, which answered "internal error" on load and save.
+   (hasheq 'ok #t 'settings (settings:settings))]
 
   [(POST "api/settings/save" #:returns GValue)
    (settings-save [key GString] [value GValue])
-   (settings:setting-set! key value)
-   (hasheq 'ok #t 'settings (settings:settings-value))]
+   (define gate-set (current-read-only))
+   (if gate-set gate-set
+       (begin
+         (settings:setting-set! key value)
+         (hasheq 'ok #t 'settings (settings:settings))))]
 
   ;; The Lark channel: whether the long connection is up, who is bound
   ;; as the owner and which agent answers. The secret is never returned.
@@ -566,6 +872,20 @@
         (values (if (symbol? k) (symbol->string k) k) value))
       (hash)))
 
+;; Engine for a new agent when the request does not name one: copy the
+;; account's default node ("auto" or a node id) over the base engine.
+(define (default-agent-engine)
+  (define node (account-default-node (current-account)))
+  (if (equal? node "auto")
+      (format "node:auto:~a" agents:default-engine)
+      (format "node:~a:~a" node agents:default-engine)))
+
+(define (create-fields fields)
+  (define mapped (body-map fields))
+  (if (non-empty-string? (or (hash-ref mapped "engine" #f) ""))
+      mapped
+      (hash-set mapped "engine" (default-agent-engine))))
+
 ;; An agent operation's result for the page: the agent and the roster
 ;; it now shows, or the error code and message.
 (define (agent-result result)
@@ -589,6 +909,52 @@
              '())]
         [else '()]))
 
+;; A file entry from the page: either UTF-8 text under `content`, or a
+;; binary file as base64 under `base64` with `binary` set.
+(define (skill-entry-bytes f)
+  (define m (body-map f))
+  (define path (or (hash-ref m "path" "") ""))
+  (define bytes
+    (if (hash-ref m "binary" #f)
+        (base64-decode (string->bytes/utf-8 (or (hash-ref m "base64" "") "")))
+        (string->bytes/utf-8 (or (hash-ref m "content" "") ""))))
+  (hasheq 'path path 'bytes bytes))
+
+;; Drop a `data:...;base64,` prefix the browser may add to a reading.
+(define (without-data-url s)
+  (cond
+    [(not (string-prefix? s "data:")) s]
+    [(regexp-match-positions #rx"," s) => (lambda (m) (substring s (add1 (cdar m))))]
+    [else s]))
+
+;; Read every non-directory entry out of an in-memory zip archive.
+(define (unzip-skill-bytes raw)
+  (define in (open-input-bytes raw))
+  (define zipdir (read-zip-directory in))
+  (define entries '())
+  (for ([name-b (in-list (zip-directory-entries zipdir))])
+    (unzip-entry in zipdir name-b
+      (lambda (name dir? port)
+        (unless dir?
+          (set! entries (cons (hasheq 'path (bytes->string/latin-1 name)
+                                      'bytes (port->bytes port))
+                              entries))))))
+  (reverse entries))
+
+;; The saved cloud connection: client.json in the installation root,
+;; written by the sign-in flow on the Devices page. Answers the parsed
+;; hash, or #f when there is no usable server and token.
+(define (read-cloud-connection)
+  (define file (build-path (troupe-root) "client.json"))
+  (and (file-exists? file)
+       (with-handlers ([exn:fail? (lambda (_) #f)])
+         (define j (string->jsexpr (file->string file)))
+         (define (get k) (hash-ref j k (lambda () (hash-ref j (symbol->string k) #f))))
+         (and (hash? j)
+              (non-empty-string? (get 'server))
+              (non-empty-string? (get 'token))
+              (body-map j)))))
+
 ;; Every route runs under the request's account (see account-http.rkt): the
 ;; session cookie decides, and the sign-in routes join the table.
-(define api (wrap-routes-for-accounts api-routes (append node-routes license-routes)))
+(define api (wrap-routes-for-accounts api-routes (append node-routes platform-routes)))

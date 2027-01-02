@@ -15,24 +15,33 @@
          racket/string
          racket/tcp
          "accounts.rkt"
+         (only-in "node-server.rkt" nodes-reload! current-offline-age)
+         (only-in "chat.rkt" current-question-timeout)
          "../../server.rkt")
 
 (define port 8831)
 (define root (make-temporary-file "troupe-node-test~a" 'directory))
 
 (define-values (url shutdown)
-  (parameterize ([troupe-root root])
+  (parameterize ([troupe-root root]
+                 ;; The timeout test below needs the hub's silence cutoff
+                 ;; measured in fractions of a second; every answering turn
+                 ;; finishes well before this.
+                 [current-question-timeout 0.6]
+                 ;; The offline cutoff is shrunk too: an event/answer poll
+                 ;; must keep the node online past it while a turn waits.
+                 [current-offline-age 0.8])
     (troupe-serve! #:port port)))
 (define glaze-token (cadr (regexp-match #px"glaze-token=([a-z0-9]+)" url)))
 (define glaze-cookie (string-append "glaze_token=" glaze-token))
 
 ;; ---------- HTTP helpers --------------------------------------------------------
 
-(define (request method path [body #f] [headers '()])
+(define (request method path [body #f] [headers '()] [ua "Mozilla/5.0 (iPhone) Safari/605"])
   (define payload (if body (string->bytes/utf-8 (jsexpr->string body)) #""))
   (define-values (in out) (tcp-connect "127.0.0.1" port))
-  (fprintf out "~a ~a HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ~a\r\n~a\r\n\r\n"
-           method path (bytes-length payload)
+  (fprintf out "~a ~a HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nUser-Agent: ~a\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ~a\r\n~a\r\n\r\n"
+           method path ua (bytes-length payload)
            (string-join (map (lambda (h) (format "~a: ~a" (car h) (cdr h))) headers) "\r\n"))
   (write-bytes payload out)
   (close-output-port out)
@@ -72,7 +81,8 @@
 ;; Keep the test off the OS toast path: notifications are a system side
 ;; effect, and a non-ASCII title is outside what this suite asserts.
 (define acct-id (first (account-ids)))
-(with-output-to-file (build-path (account-dir acct-id) "settings.json")
+(make-directory* (account-workspace-dir acct-id default-workspace-id))
+(with-output-to-file (build-path (account-workspace-dir acct-id default-workspace-id) "settings.json")
   (lambda () (display (jsexpr->string (hasheq 'notify.device #f))))
   #:exists 'replace)
 
@@ -88,19 +98,21 @@
 ;; the node's session then leaves the page's own session signed in.
 (define node-login-text (request "POST" "/api/account/login"
                                  (hash 'name "主人" 'password "owner-pass-123")
-                                 (list (cons "Cookie" glaze-cookie))))
+                                 (list (cons "Cookie" glaze-cookie))
+                                 "troupe-node/Windows"))
 (check-equal? (resp-status node-login-text) "200")
 (define node-session (or (resp-header node-login-text "X-Troupe-Session")
                          (cadr (regexp-match #px"troupe_session=([a-f0-9]+)" node-login-text))))
 (check-true (non-empty-string? node-session))
-(define node-headers (session-headers node-session))
 
 ;; ---------- register the node ----------------------------------------------------
 
 (define engines (list (hasheq 'id "claude-code" 'name "Claude Code" 'installed #t)))
+(define runtimes (hasheq 'racket "9.0" 'python #f 'node "22.23.2"))
+(define models (hasheq 'claude-code "claude-sonnet-4.5"))
 (define register
-  (post "/api/node/register" (hash 'name "MacBook Pro" 'platform "macos" 'engines engines)
-        node-headers))
+  (post "/api/node/register" (hash 'name "MacBook Pro" 'platform "macos" 'engines engines 'runtimes runtimes 'models models)
+        (session-headers node-session)))
 (check-true (hash-ref register 'ok #f) (format "~s" register))
 (define node-id (hash-ref register 'nodeId))
 (check-equal? (hash-ref register 'interval) 25)
@@ -108,8 +120,52 @@
 ;; Re-registering on the same session returns the same nodeId.
 (define again
   (post "/api/node/register" (hash 'name "MacBook Pro" 'platform "macos" 'engines engines)
-        node-headers))
+        (session-headers node-session)))
 (check-equal? (hash-ref again 'nodeId) node-id)
+
+;; A heartbeat (re-register) refresh updates the reported default model in
+;; place, then the first-reported value is restored for the checks below.
+(define _refresh
+  (post "/api/node/register"
+        (hash 'name "MacBook Pro" 'platform "macos" 'engines engines
+              'models (hasheq 'claude-code "claude-opus-4"))
+        (session-headers node-session)))
+(define nodes-mid (post "/api/nodes" #f (session-headers session)))
+(define node-mid
+  (for/or ([n (in-list (hash-ref nodes-mid 'nodes))])
+    (and (equal? (hash-ref n 'nodeId) node-id) n)))
+(check-equal? (hash-ref node-mid 'models) (hasheq 'claude-code "claude-opus-4"))
+(post "/api/node/register"
+      (hash 'name "MacBook Pro" 'platform "macos" 'engines engines
+            'models (hasheq 'claude-code "claude-sonnet-4.5"))
+      (session-headers node-session))
+
+;; A restarted desktop signs in again and registers the same device:
+;; it takes the node over under the same nodeId, so engines agents point
+;; at keep working, and the earlier session is refused.
+(define restart-login-text (request "POST" "/api/account/login"
+                                    (hash 'name "主人" 'password "owner-pass-123")
+                                    (list (cons "Cookie" glaze-cookie))
+                                    "troupe-node/macOS"))
+(define restart-session (or (resp-header restart-login-text "X-Troupe-Session")
+                            (cadr (regexp-match #px"troupe_session=([a-f0-9]+)" restart-login-text))))
+(define takeover
+  (post "/api/node/register" (hash 'name "MacBook Pro" 'platform "macos" 'engines engines)
+        (session-headers restart-session)))
+(check-equal? (hash-ref takeover 'nodeId) node-id)
+(define stale-poll (request "POST" "/api/node/poll"
+                           (hash 'nodeId node-id 'engines engines)
+                           (session-headers node-session)))
+(check-equal? (resp-status stale-poll) "401")
+;; After a server restart the records come back from nodes.json and
+;; stay updatable: the same desktop registers again under its nodeId.
+(nodes-reload!)
+(define after-restart
+  (post "/api/node/register" (hash 'name "MacBook Pro" 'platform "macos" 'engines engines)
+        (session-headers restart-session)))
+(check-equal? (hash-ref after-restart 'nodeId) node-id)
+;; From here on the restarted desktop owns the node.
+(define node-headers (session-headers restart-session))
 
 (define nodes (post "/api/nodes" #f (session-headers session)))
 (check-true (hash-ref nodes 'ok #f))
@@ -119,6 +175,11 @@
 (check-true (hash-ref node-rec 'online #f))
 (check-equal? (length (hash-ref node-rec 'engines)) 1)
 (check-true (non-empty-string? (hash-ref node-rec 'sessionId "")))
+;; The reported runtimes are stored on the record and listed back.
+(check-equal? (hash-ref node-rec 'runtimes)
+              (hasheq 'racket "9.0" 'python #f 'node "22.23.2"))
+;; The per-engine default model the node read is stored and listed back.
+(check-equal? (hash-ref node-rec 'models) (hasheq 'claude-code "claude-sonnet-4.5"))
 
 ;; The node engine shows up in the engines list with the node fields.
 (define engines-list (post "/api/engines" #f (session-headers session)))
@@ -133,6 +194,44 @@
 (check-equal? (hash-ref listed 'nodeId) node-id)
 (check-true (hash-ref listed 'installed #f))
 (check-equal? (hash-ref listed 'name) "Claude Code · MacBook Pro")
+(check-equal? (hash-ref listed 'defaultModel #f) "claude-sonnet-4.5")
+
+;; Rename: 1-40 chars, persisted to the record. An empty or too-long name
+;; is refused.
+(define rename-bad (post "/api/nodes/rename" (hash 'nodeId node-id 'name "") (session-headers session)))
+(check-false (hash-ref rename-bad 'ok #f))
+(define rename-long (post "/api/nodes/rename" (hash 'nodeId node-id 'name (make-string 41 #\A))
+                          (session-headers session)))
+(check-false (hash-ref rename-long 'ok #f))
+(define renamed (post "/api/nodes/rename" (hash 'nodeId node-id 'name "我的 Mac")
+                      (session-headers session)))
+(check-true (hash-ref renamed 'ok #f) (format "~s" renamed))
+(check-equal? (hash-ref (hash-ref renamed 'node) 'name) "我的 Mac")
+(define nodes-after-rename (post "/api/nodes" #f (session-headers session)))
+(check-equal? (hash-ref (first (hash-ref nodes-after-rename 'nodes)) 'name) "我的 Mac")
+
+;; Default node: unset answers "auto"; the admin pins a node, then back to
+;; auto; an unknown node is refused.
+(define default-start (resp-json (request "GET" "/api/nodes/default" #f (session-headers session))))
+(check-equal? (hash-ref default-start 'default) "auto")
+(define default-set (post "/api/nodes/default" (hash 'default node-id) (session-headers session)))
+(check-true (hash-ref default-set 'ok #f))
+(define default-pinned (resp-json (request "GET" "/api/nodes/default" #f (session-headers session))))
+(check-equal? (hash-ref default-pinned 'default) node-id)
+(define default-bad (post "/api/nodes/default" (hash 'default "n_ghost") (session-headers session)))
+(check-false (hash-ref default-bad 'ok #f))
+(define default-auto (post "/api/nodes/default" (hash 'default "auto") (session-headers session)))
+(check-true (hash-ref default-auto 'ok #f))
+
+;; Hint reuse: the desktop sends its saved nodeId again; the same record is
+;; reused, its renamed name kept, and no duplicate record appears.
+(define hint-register
+  (post "/api/node/register" (hash 'name "MacBook Pro" 'platform "macos" 'engines engines 'nodeId node-id)
+        (session-headers restart-session)))
+(check-equal? (hash-ref hint-register 'nodeId) node-id)
+(define nodes-hint (post "/api/nodes" #f (session-headers session)))
+(check-equal? (length (hash-ref nodes-hint 'nodes)) 1)
+(check-equal? (hash-ref (first (hash-ref nodes-hint 'nodes)) 'name) "我的 Mac")
 
 ;; An agent bound to the node engine.
 (define created
@@ -143,7 +242,7 @@
 
 ;; ---------- one remote turn: chunk, tool, question, answer, done -----------------
 
-(define (open-chat conversation text)
+(define (open-chat agent-id conversation text)
   (define-values (in out) (tcp-connect "127.0.0.1" port))
   (define payload (string->bytes/utf-8 (jsexpr->string (hash 'agent agent-id
                                                               'conversation conversation
@@ -160,11 +259,11 @@
     (unless (or (eof-object? l) (string=? l "")) (skip-headers)))
   in)
 
-(define (chat-thread conversation text)
+(define (chat-thread agent-id conversation text)
   (define frames (make-async-channel))
   (define thr
     (thread (lambda ()
-              (define in (open-chat conversation text))
+              (define in (open-chat agent-id conversation text))
               (define (emit ev dt)
                 (when (non-empty-string? dt)
                   (async-channel-put frames (cons ev (string->jsexpr dt)))))
@@ -180,7 +279,7 @@
   (values thr frames))
 
 (define conv "node-c1")
-(define-values (chat-t1 frames1) (chat-thread conv "你好"))
+(define-values (chat-t1 frames1) (chat-thread agent-id conv "你好"))
 
 ;; The node polls and picks up the job.
 (define poll (post "/api/node/poll" (hash 'nodeId node-id 'engines engines)
@@ -192,6 +291,19 @@
 (check-equal? (hash-ref job 'conversation) conv)
 (check-equal? (hash-ref job 'engine) "claude-code")
 (check-true (non-empty-string? (hash-ref job 'text "")))
+;; The engine's default model leaves the model selection empty on the node.
+(check-equal? (hash-ref job 'model) "")
+(check-equal? (hash-ref job 'skills) '())
+
+;; While the job runs it shows up in the node's running list with its
+;; conversation (title resolved from the history).
+(define running-list
+  (for/or ([n (in-list (hash-ref (post "/api/nodes" #f (session-headers session)) 'nodes))])
+    (and (equal? (hash-ref n 'nodeId) node-id) n)))
+(define running-conv (for/or ([r (in-list (hash-ref running-list 'running '()))])
+                       (and (equal? (hash-ref r 'conversation) conv) r)))
+(check-not-false running-conv)
+(check-true (non-empty-string? (hash-ref running-conv 'title "")))
 (check-equal? (hash-ref job 'agentId) agent-id)
 
 (define (node-event payload)
@@ -200,14 +312,38 @@
 
 (check-true (hash-ref (node-event (hash 'type "chunk" 'text "你")) 'ok #f))
 (check-true (hash-ref (node-event (hash 'type "chunk" 'text "好")) 'ok #f))
+
+;; Files the node built for an application land under the conversation's
+;; directory; a path leaving apps/<id>/ is dropped.
+(check-true (hash-ref
+            (node-event (hash 'type "files"
+                              'files (list (hasheq 'path "apps/30/index.html" 'content "<h1>看板</h1>")
+                                           (hasheq 'path "apps/30/../../escape.txt" 'content "x")
+                                           (hasheq 'path "notes/keep.txt" 'content "x"))))
+                      'ok #f))
+(define built-dir (build-path root "accounts" acct-id "workspaces" default-workspace-id "work" conv))
+(define built-page (build-path built-dir "apps" "30" "index.html"))
+(check-equal? (file->string built-page) "<h1>看板</h1>")
+(check-false (file-exists? (build-path built-dir "apps" "escape.txt")))
+(check-false (file-exists? (build-path built-dir "notes" "keep.txt")))
 (check-true (hash-ref (node-event
-                        (hash 'type "tool" 'tool (hasheq 'id "t1" 'name "git log" 'status "completed")))
+                        (hash 'type "tool" 'tool (hasheq 'toolCallId "t1" 'title "git log" 'kind "execute" 'status "completed")))
                       'ok #f))
 (check-true (hash-ref
             (node-event (hash 'type "question"
                               'question (hasheq 'id "q1" 'title "允许修改文件？"
                                                 'options (list (hasheq 'id "allow" 'label "允许一次")))))
             'ok #f))
+
+;; A turn blocked on the owner's reply stays online: the question event
+;; refreshes lastSeen the way a poll does, so the node is not judged
+;; offline while it waits for the answer.
+(define lastSeen-before (hash-ref node-rec 'lastSeen 0))
+(define nodes-while-question
+  (for/or ([n (in-list (hash-ref (post "/api/nodes" #f (session-headers session)) 'nodes))])
+    (and (equal? (hash-ref n 'nodeId) node-id) n)))
+(check-true (hash-ref nodes-while-question 'online #f))
+(check-true (>= (hash-ref nodes-while-question 'lastSeen 0) lastSeen-before))
 
 (define (wait-frame frames name)
   (let loop ([kept '()])
@@ -243,6 +379,12 @@
 (define chunk-text (string-join (map (lambda (f) (hash-ref (cdr f) 'text ""))
                                      (filter (lambda (f) (equal? (car f) "chunk")) collected)) ""))
 (check-equal? chunk-text "你好")
+;; The first SSE event names the node the turn runs on, before any chunk.
+(define node-frame (car collected))
+(check-equal? (car node-frame) "node")
+(check-equal? (hash-ref (cdr node-frame) 'id) node-id)
+(check-equal? (hash-ref (cdr node-frame) 'name) "我的 Mac")
+(check-equal? (hash-ref (cdr node-frame) 'engine) "claude-code")
 (check-true (ormap (lambda (f) (equal? (car f) "tool")) collected))
 (check-equal? (hash-ref (cdr (last collected)) 'stopReason) "end_turn")
 
@@ -259,6 +401,8 @@
 (check-equal? (hash-ref agent-entry 'stopReason) "end_turn")
 (check-equal? (hash-ref question-entry 'answer) "allow")
 (check-equal? (hash-ref tool-entry 'toolCallId) "t1")
+(check-equal? (hash-ref tool-entry 'title) "git log")
+(check-equal? (hash-ref tool-entry 'kind) "execute")
 
 ;; An event for an unknown job is refused.
 (define ghost (post "/api/node/event" (hash 'nodeId node-id 'jobId "j_ghost" 'type "chunk" 'text "x")
@@ -277,13 +421,122 @@
            (hash 'agent dead-agent 'conversation "node-offline" 'text "hi")
            (session-headers session)))
 (define offline-body (or (cadr (regexp-match #px"\r\n\r\n(.*)$" offline-text)) ""))
-(check-not-false (regexp-match #rx"引擎 .* 在设备 .* 上，这台设备现在离线。请在那台电脑上打开 Troupe 桌面端并登录。"
+(check-not-false (regexp-match #rx"节点「n_dead」现在离线，.* 无法运行"
                                 offline-body))
+
+;; An auto engine with no online node running that engine says so without
+;; naming a device.
+(define auto-created
+  (post "/api/agents/create" (hash 'fields (hash 'name "自动代理" 'engine "node:auto:doubao"))
+        (session-headers session)))
+(define auto-agent (hash-ref (hash-ref auto-created 'agent) 'id))
+(define auto-text
+  (request "POST" "/api/chat"
+           (hash 'agent auto-agent 'conversation "node-auto-offline" 'text "hi")
+           (session-headers session)))
+(define auto-body (or (cadr (regexp-match #px"\r\n\r\n(.*)$" auto-text)) ""))
+(check-not-false (regexp-match #rx"没有在线的节点能运行 .*；请在设备页确认节点已连接"
+                                auto-body))
+
+;; An auto engine resolves to the online node that runs the engine.
+(define on-created
+  (post "/api/agents/create" (hash 'fields (hash 'name "自动在线" 'engine "node:auto:claude-code"))
+        (session-headers session)))
+(define on-agent (hash-ref (hash-ref on-created 'agent) 'id))
+(define conv3 "node-c3")
+(define-values (chat-t3 frames3) (chat-thread on-agent conv3 "hi"))
+(define poll3 (post "/api/node/poll" (hash 'nodeId node-id 'engines engines) node-headers))
+(define job3 (hash-ref poll3 'job))
+(check-not-false job3)
+(check-equal? (hash-ref job3 'conversation) conv3)
+(define nf3 (wait-frame frames3 "node"))
+(check-equal? (hash-ref (cdr nf3) 'id) node-id)
+(check-equal? (hash-ref (cdr nf3) 'engine) "claude-code")
+(void (post "/api/node/event"
+      (hash 'nodeId node-id 'jobId (hash-ref job3 'jobId) 'type "done" 'stopReason "end_turn")
+      node-headers))
+(void (thread-wait chat-t3))
+
+;; ---------- job carries the agent's model, whole skill directories and vault --
+
+(define skill-md "---\ndescription: Short reports\nruntime: python\n---\nWrite short notes.\n")
+(define skill-created
+  (post "/api/skills" (hash 'name "writing" 'markdown skill-md) (session-headers session)))
+(check-true (hash-ref skill-created 'ok #f) (format "~s" skill-created))
+
+(define model-update
+  (post "/api/agents/update"
+        (hash 'fields (hash 'id agent-id 'model "sonnet" 'skills (list "writing")))
+        (session-headers session)))
+(check-true (hash-ref model-update 'ok #f) (format "~s" model-update))
+
+;; First dispatch: the node reports no cached skills, so the job carries
+;; the whole file list and the content hash. No vault is set yet.
+(define conv4 "node-c4")
+(define-values (chat-t4 frames4) (chat-thread agent-id conv4 "带上技能"))
+(define poll4 (post "/api/node/poll" (hash 'nodeId node-id 'engines engines) node-headers))
+(define job4 (hash-ref poll4 'job))
+(check-not-false job4)
+(check-equal? (hash-ref job4 'model) "sonnet")
+(check-equal? (hash-ref job4 'vault) "")
+(define job-skills (hash-ref job4 'skills))
+(check-equal? (length job-skills) 1)
+(define skill-dispatch (first job-skills))
+(check-equal? (hash-ref skill-dispatch 'name) "writing")
+(check-equal? (hash-ref skill-dispatch 'runtime) '("python"))
+(define skill-hash (hash-ref skill-dispatch 'hash))
+(check-true (non-empty-string? skill-hash))
+(define skill-files (hash-ref skill-dispatch 'files))
+(check-equal? (length skill-files) 1)
+(check-equal? (hash-ref (first skill-files) 'path) "SKILL.md")
+(check-equal? (hash-ref (first skill-files) 'content) skill-md)
+(void (post "/api/node/event"
+      (hash 'nodeId node-id 'jobId (hash-ref job4 'jobId) 'type "done" 'stopReason "end_turn")
+      node-headers))
+(void (thread-wait chat-t4))
+
+;; The next poll reports the cached hash: the matching entry goes out
+;; without its files.
+(define conv5 "node-c5")
+(define-values (chat-t5 frames5) (chat-thread agent-id conv5 "再来一轮"))
+(define poll5
+  (post "/api/node/poll"
+        (hash 'nodeId node-id 'engines engines
+              'skillHashes (hash 'writing skill-hash))
+        node-headers))
+(define job5 (hash-ref poll5 'job))
+(check-not-false job5)
+(define cached-skill (first (hash-ref job5 'skills)))
+(check-equal? (hash-ref cached-skill 'name) "writing")
+(check-equal? (hash-ref cached-skill 'hash) skill-hash)
+(check-false (hash-ref cached-skill 'files #f) "unchanged skill omits its files")
+(void (post "/api/node/event"
+      (hash 'nodeId node-id 'jobId (hash-ref job5 'jobId) 'type "done" 'stopReason "end_turn")
+      node-headers))
+(void (thread-wait chat-t5))
+
+;; A different hash means the node's copy is stale: files are resent.
+(define conv6 "node-c6")
+(define-values (chat-t6 frames6) (chat-thread agent-id conv6 "刷新技能"))
+(define poll6
+  (post "/api/node/poll"
+        (hash 'nodeId node-id 'engines engines
+              'skillHashes (hash 'writing "stale-hash"))
+        node-headers))
+(define job6 (hash-ref poll6 'job))
+(check-not-false job6)
+(check-equal? (hash-ref (first (hash-ref job6 'skills)) 'hash) skill-hash)
+(check-true (pair? (hash-ref (first (hash-ref job6 'skills)) 'files)))
+(void (post "/api/node/event"
+      (hash 'nodeId node-id 'jobId (hash-ref job6 'jobId) 'type "done" 'stopReason "end_turn")
+      node-headers))
+(void (thread-wait chat-t6))
+
 
 ;; ---------- cancel: the remote turn ends immediately ----------------------------
 
 (define conv2 "node-c2")
-(define-values (chat-t2 frames2) (chat-thread conv2 "再来一轮"))
+(define-values (chat-t2 frames2) (chat-thread agent-id conv2 "再来一轮"))
 (define poll2 (post "/api/node/poll" (hash 'nodeId node-id 'engines engines)
                     node-headers))
 (define job2 (hash-ref poll2 'job))
@@ -314,6 +567,57 @@
                       node-headers))
 (check-true (hash-ref answer2 'finished #f))
 (check-false (hash-ref answer2 'optionId #f))
+
+;; ---------- timeout: a silent node's job is cancelled, then job-cancelled -----------
+
+(define conv-t "node-timeout")
+(define-values (chat-tt frames-t) (chat-thread agent-id conv-t "hang silently"))
+(define poll-t (post "/api/node/poll" (hash 'nodeId node-id 'engines engines) node-headers))
+(define job-t (hash-ref poll-t 'job))
+(define job-t-id (hash-ref job-t 'jobId))
+(check-not-false job-t)
+;; One chunk, then silence: the hub times the job out and marks it cancelled.
+(check-true (hash-ref (post "/api/node/event"
+      (hash 'nodeId node-id 'jobId job-t-id 'type "chunk" 'text "x")
+      node-headers) 'ok #f))
+(define err-frame (wait-frame frames-t "error"))
+(check-equal? (and err-frame (car err-frame)) "error")
+
+;; A poll that still reports the held finished job gets job-cancelled, not a
+;; silent 404, so the node stops that turn instead of picking up fresh work.
+(define poll-cancelled
+  (post "/api/node/poll" (hash 'nodeId node-id 'engines engines 'jobId job-t-id)
+        node-headers))
+(check-false (hash-ref poll-cancelled 'ok #f))
+(check-equal? (hash-ref poll-cancelled 'code) "job-cancelled")
+(check-true (hash-ref poll-cancelled 'cancelled #f))
+(check-equal? (hash-ref poll-cancelled 'jobId) job-t-id)
+
+;; After a timed-out/failed job the node still picks up the next one.
+(define conv-next "node-next")
+(define-values (chat-tn frames-n) (chat-thread agent-id conv-next "next"))
+(define poll-n (post "/api/node/poll" (hash 'nodeId node-id 'engines engines) node-headers))
+(define job-n (hash-ref poll-n 'job))
+(check-not-false job-n)
+(check-equal? (hash-ref job-n 'conversation) conv-next)
+(void (post "/api/node/event"
+      (hash 'nodeId node-id 'jobId (hash-ref job-n 'jobId) 'type "done" 'stopReason "end_turn")
+      node-headers))
+(void (thread-wait chat-tn))
+
+;; The event endpoint answers the same way for a finished job.
+(define ev-cancelled
+  (post "/api/node/event" (hash 'nodeId node-id 'jobId job-t-id 'type "chunk" 'text "y")
+        node-headers))
+(check-false (hash-ref ev-cancelled 'ok #f))
+(check-equal? (hash-ref ev-cancelled 'code) "job-cancelled")
+
+;; The timeout leaves an error entry in the conversation history.
+(define history-t (hash-ref (post "/api/history" (hash 'conversation conv-t)
+                                  (session-headers session))
+                            'events))
+(check-true (for/or ([e (in-list history-t)] #:when (equal? (hash-ref e 'type) "error")) #t))
+(void (thread-wait chat-tt))
 
 ;; ---------- close the node: session gone, record removed -------------------------
 
