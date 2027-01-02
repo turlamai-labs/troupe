@@ -60,7 +60,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '
 // In-memory mock for the session and app routes the UI probes exercise. The
 // rest of the /api/* calls fall back to an empty ok response; the shell keeps
 // its fixtures when those fail.
-const mock = { reopenCalls: [], retryCalls: [], sessions: [], apps: [] };
+const mock = { reopenCalls: [], retryCalls: [], archiveCalls: [], sessions: [], apps: [] };
 function seedMock() {
   const now = Math.floor(Date.now() / 1000);
   mock.reopenCalls = [];
@@ -105,9 +105,16 @@ const server = http.createServer(async (req, res) => {
       const a = mock.apps.find((x) => x.id === body.id);
       if (a) a.status = 'building';
       payload = { ok: true, application: a || {} };
+    } else if (p === '/api/apps/archive') {
+      mock.archiveCalls.push(body.id);
+      const a = mock.apps.find((x) => x.id === body.id); if (a) a.archived = true;
+      payload = { ok: true };
+    } else if (p === '/api/apps/unarchive') {
+      const a = mock.apps.find((x) => x.id === body.id); if (a) a.archived = false;
+      payload = { ok: true };
     } else if (p === '/api/apps/change') payload = { ok: true };
-    else if (p === '/api/__mock') payload = { ok: true, reopenCalls: mock.reopenCalls, retryCalls: mock.retryCalls, sessions: mock.sessions };
-    else if (p === '/api/__reset') { seedMock(); payload = { ok: true }; }
+    else if (p === '/api/__mock') payload = { ok: true, reopenCalls: mock.reopenCalls, retryCalls: mock.retryCalls, archiveCalls: mock.archiveCalls, sessions: mock.sessions };
+    else if (p === '/api/__reset') { seedMock(); mock.archiveCalls.length = 0; payload = { ok: true }; }
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(payload));
     return;
@@ -576,6 +583,38 @@ async function appsChecks(width, label) {
     JSON.stringify(bleed));
   if (width < 720) check(label + ': no note above the page on a phone', !!bleed && bleed.noteHidden, JSON.stringify(bleed));
 
+  // The more button opens a menu and nothing else: a real tap on it leaves
+  // the application open and sends no archive; archiving asks first.
+  await evalJs(`fetch('/api/__reset', { method: 'POST' })`);
+  await sleep(100);
+  await evalJs(`(() => { const r = document.querySelector('#appsList .row-item'); if (r) r.click(); })()`);
+  await sleep(200);
+  const moreAt = await evalJs(`(() => { const b = document.querySelector('#appHead button[aria-label="更多操作"]'); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  check(label + ': the open application has a more button', !!moreAt, JSON.stringify(moreAt));
+  if (moreAt) {
+    await realClick(moreAt.x, moreAt.y);
+    const afterMore = await evalJs(`({ open: !document.getElementById('appsOpenPane').hidden, sheet: !!document.getElementById('sheet'), items: [...document.querySelectorAll('#sheet .sheet-menu-item')].map(b => b.textContent) })`);
+    check(label + ': tapping more keeps the application open and shows the menu', afterMore.open && afterMore.sheet, JSON.stringify(afterMore));
+    check(label + ': archive is the last item', /归档/.test(afterMore.items[afterMore.items.length - 1] || ''), JSON.stringify(afterMore.items));
+    const count = async () => (await (await fetch(`http://127.0.0.1:${serverPort}/api/__mock`, { method: 'POST' })).json()).archiveCalls.length;
+    check(label + ': tapping more sends no archive', (await count()) === 0, '');
+    const itemAt = await evalJs(`(() => { const b = [...document.querySelectorAll('#sheet .sheet-menu-item')].pop(); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    await realClick(itemAt.x, itemAt.y);
+    const confirmShown = await evalJs(`({ confirm: !!document.getElementById('confirm'), text: (document.getElementById('confirm') || {}).textContent || '' })`);
+    check(label + ': archive asks first', confirmShown.confirm && /归档这个应用/.test(confirmShown.text), JSON.stringify(confirmShown));
+    check(label + ': opening the confirmation sends no archive', (await count()) === 0, '');
+    const cancelAt = await evalJs(`(() => { const b = document.querySelector('#confirm button.quiet'); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    await realClick(cancelAt.x, cancelAt.y);
+    check(label + ': cancelling sends no archive', (await count()) === 0 && !(await evalJs(`!!document.getElementById('confirm')`)), '');
+    await realClick(moreAt.x, moreAt.y);
+    await realClick(itemAt.x, itemAt.y);
+    const okAt = await evalJs(`(() => { const b = document.querySelector('#confirm button.destructive'); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    await realClick(okAt.x, okAt.y);
+    await sleep(200);
+    check(label + ': confirming archives once', (await count()) === 1, '');
+    await evalJs(`fetch('/api/__reset', { method: 'POST' })`);
+    await evalJs(`(() => { const b = document.querySelector('#appHead .back'); if (b) b.click(); })()`);
+  }
   await evalJs(`(() => { const b = document.querySelector('#appHead .back'); if (b) b.click(); })()`);
   await sleep(200);
   const after = await evalJs(`[...document.querySelectorAll('#appsList .row-item .name')].map(n => n.textContent.trim())`);

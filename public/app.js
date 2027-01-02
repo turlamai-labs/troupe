@@ -577,6 +577,30 @@ function closeChatMenu() { if (chatMenu) { chatMenu.remove(); chatMenu = null; }
 // The row's "more" opens a bottom sheet with the conversation actions;
 // the row itself opens the conversation. No hover-only or right-click
 // path on touch.
+// The menu of an open application. Archiving is last and asks first.
+function openAppMenu(a, anchor) {
+  var menu = [];
+  if (a.state === 'failed') menu.push({ label: L('重新制作', 'Build again'), fn: function () { post('apps/retry', { id: a.id }, function (j) { setStatus(j.ok ? S(a.name) + L('：重新开始制作', ': building again') : appErrorText(j.error)); if (current.view === 'apps') renderApps(); }); } });
+  menu.push({ label: L('归档这个应用…', 'Archive this application…'), danger: true, fn: function () { archiveApp(a, anchor); } });
+  openSheet({ menu: menu });
+}
+function archiveApp(a, back) {
+  confirmDialog({
+    back: back,
+    title: L('归档这个应用？', 'Archive this application?'),
+    body: L('「' + S(a.name) + '」会从应用列表收起，可在已归档里恢复。', '"' + S(a.name) + '" leaves the application list; it can be restored from the archived ones.'),
+    ok: L('归档', 'Archive'), danger: true
+  }).then(function (yes) {
+    if (!yes) return;
+    post('apps/archive', { id: a.id }, function (j) {
+      setStatus(j.ok ? S(a.name) + L('已归档，回到列表', ' archived; back to the list') : appErrorText(j.error));
+      if (j.ok) setStatusAction(S(a.name) + L('已归档', ' archived'), L('撤销', 'Undo'), function () {
+        post('apps/unarchive', { id: a.id }, function (u) { setStatus(u.ok ? S(a.name) + L('已恢复', ' restored') : appErrorText(u.error)); if (u.ok && current.view === 'apps') renderApps(); });
+      });
+      current.app = null; if (current.view === 'apps') renderApps();
+    });
+  });
+}
 function openChatMenu(conv, anchor) {
   var c = conv;
   openSheet({
@@ -659,7 +683,7 @@ function openSheet(opts) {
       var menu = h('div', 'sheet-menu');
       opts.menu.forEach(function (m) {
         var b = h('button', 'sheet-menu-item' + (m.danger ? ' danger' : ''), m.label);
-        b.addEventListener('click', function () { close(); m.fn(); });
+        b.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); if (Date.now() - opened < 250) return; close(); m.fn(); });
         menu.appendChild(b);
       });
       body.appendChild(menu);
@@ -674,9 +698,12 @@ function openSheet(opts) {
       });
       panel.appendChild(acts);
     }
+    var opened = Date.now();
     function close() { o.remove(); document.removeEventListener('keydown', key, true); resolve(false); }
     function key(e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } }
-    back.addEventListener('click', close);
+    // The tap that opened the sheet is still finishing when it appears;
+    // it must not also close it.
+    back.addEventListener('click', function () { if (Date.now() - opened < 250) return; close(); });
     document.addEventListener('keydown', key, true);
     o.appendChild(back); o.appendChild(panel);
     document.body.appendChild(o);
@@ -2218,17 +2245,9 @@ function renderAppOpen(a) {
   // it here on open archived every app the moment its page was shown.
   var more = h('button', 'quiet icon-btn'); more.type = 'button';
   more.setAttribute('aria-label', L('更多操作', 'More')); more.appendChild(icon('more'));
-  more.addEventListener('click', function (e) {
-    e.stopPropagation();
-    if (!live) return;
-    post('apps/archive', { id: a.id }, function (j) {
-      setStatus(j.ok ? S(a.name) + L('已归档，回到列表', ' archived; back to the list') : appErrorText(j.error));
-      if (j.ok) setStatusAction(S(a.name) + L('已归档', ' archived'), L('撤销', 'Undo'), function () {
-        post('apps/unarchive', { id: a.id }, function (u) { setStatus(u.ok ? S(a.name) + L('已恢复', ' restored') : appErrorText(u.error)); if (u.ok && current.view === 'apps') renderApps(); });
-      });
-      current.app = null; if (current.view === 'apps') renderApps();
-    });
-  });
+  // The more button opens a menu; nothing in it runs on the tap that
+  // opened it. Archiving is the last item and asks first.
+  more.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); openAppMenu(a, more); });
   head.appendChild(more);
   // Stage note: says where the page runs, in one line.
   var note = $('appNote'); note.textContent = ''; note.hidden = a.state !== 'ready'; note.appendChild(icon('shield'));
@@ -2772,7 +2791,7 @@ function renderSettings() {
     // its engines to it as a node, and the window can show that server's
     // page in place of the local one. Nothing is copied here: the server's
     // page reads the server's own data.
-    var cs = section(L('云服务', 'Cloud service'), L('连接服务器后，这个窗口可以打开服务器上的工作区：对话、智能体、应用都在服务器上，这里不存副本。', 'After you connect a server, this window can open that server\'s workspace: conversations, agents and applications live on the server; nothing is copied here.'));
+        var cs = section(L('云服务', 'Cloud service'), L('连接后这个窗口打开服务器上的工作区，数据都在服务器上。', 'After connecting, this window opens the server\'s workspace; the data stays on the server.'));
     var csCard = h('div', 'card'); csCard.style.padding = '0 16px';
     var csList = h('div'); csList.style.padding = 'var(--space-2) 0';
     csCard.appendChild(csList); cs.appendChild(csCard); body.appendChild(cs);
@@ -2793,7 +2812,7 @@ function renderSettings() {
         return;
       }
       var form = h('form', 'cloud-form');
-      var fServer = h('input'); fServer.placeholder = 'https://troupe.example'; fServer.setAttribute('aria-label', L('服务器地址', 'Server address')); fServer.required = true;
+      var fServer = h('input'); fServer.placeholder = 'https://'; fServer.setAttribute('aria-label', L('服务器地址', 'Server address')); fServer.required = true;
       var fName = h('input'); fName.placeholder = L('账号', 'Account'); fName.setAttribute('aria-label', L('账号', 'Account')); fName.required = true; fName.autocomplete = 'username';
       var fPw = h('input'); fPw.type = 'password'; fPw.placeholder = L('密码', 'Password'); fPw.setAttribute('aria-label', L('密码', 'Password')); fPw.required = true; fPw.autocomplete = 'current-password';
       [fServer, fName, fPw].forEach(function (i) { i.className = 'cloud-input'; form.appendChild(i); });
@@ -2812,8 +2831,9 @@ function renderSettings() {
       });
       csList.appendChild(settingRow(L('连接服务器', 'Connect a server'), L('服务器地址、该服务器上的账号，这台电脑的引擎同时提供给服务器作为节点。', 'The server address and an account on it; this computer\'s engines are offered to the server as a node.'), form));
     }
-    if (live) post('client/status', {}, cloudRender);
-    else cloudRender({ connected: true, server: 'https://troupe.example', account: '吉人', device: 'P-DT-WIN11', node: { state: '运行中' } });
+    // Only the desktop application connects to a server; a browser is
+    // already on one.
+    if (!live) cs.remove(); else post('client/status', {}, cloudRender);
     // Nodes: the computers that run engines. Remote operation controls a
     // node; every signed-in device sees the same data, there is no
     // "switch device".

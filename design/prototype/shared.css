@@ -995,9 +995,11 @@ td.files { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
 }
 .app-history .row-item { min-height: 44px; }
 .app-history .v { font-family: var(--mono); font-size: 12px; color: var(--muted); width: 52px; flex: none; }
-/* The connect-a-server form on the Devices page. */
-.cloud-form { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; justify-content: flex-end; }
-.cloud-form .cloud-input { width: 160px; }
+/* The connect-a-server form on the Devices page: one field a line, the
+   button at the end of the last line. */
+.cloud-form { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-2); width: min(100%, 320px); }
+.cloud-form .cloud-input { width: 100%; min-width: 0; }
+.cloud-form button { align-self: flex-end; }
 .app-stage {
   flex: 1;
   min-height: 0;
