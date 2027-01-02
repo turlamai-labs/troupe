@@ -254,4 +254,11 @@
   (check-true (string-prefix? response "HTTP/1.1 200"))
   (check-true (string-contains? response "draft-only"))
   (check-equal? (length (history-load "chat-intake")) 2))))
+;; An app build answers its own permission request: the first allow option
+;; wins, an allow option without an id falls back to its kind, and a
+;; request with no allow option is refused (nothing is picked).
+(check-equal? (allow-build (hash 'options (list (hash 'optionId "deny" 'kind "other") (hash 'optionId "a1" 'kind "allow_once")))) "a1")
+(check-equal? (allow-build (hash 'options (list (hash 'optionId "" 'kind "allow_always")))) "allow_always")
+(check-false (allow-build (hash 'options (list (hash 'optionId "x" 'kind "other")))))
+(check-false (allow-build (hash)))
 (delete-directory/files scratch)
