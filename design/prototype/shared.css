@@ -392,6 +392,8 @@ button.more { border: none; background: transparent; padding: 0; cursor: pointer
 .page-head h1 { font-size: 18px; font-weight: 600; margin: 0; flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .page-head .grow { flex: 1; }
 .page-head .sub { color: var(--muted); font-size: 13px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The head's action sits at the right edge whether or not the subtitle shows. */
+.page-head > button:last-child { margin-left: auto; flex: none; }
 .page-body {
   flex: 1;
   min-height: 0;
@@ -959,15 +961,17 @@ td.files { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
 .app-tile.lg { width: 28px; height: 28px; font-size: 12px; border-radius: var(--radius-control); }
 .apps-list { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #appsList .row-item { min-height: 60px; padding: var(--space-2) var(--space-3); width: 100%; text-align: left; }
-#appsList .row-item .l2 { white-space: normal; }
+#appsList .row-item .l2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #appsList .row-item .l2.err { color: var(--error); }
+#appsList .row-item .l2.working { color: var(--muted); }
+#appsList .row-item .app-tile { color: var(--muted); }
+#appsList .row-item .app-tile svg { width: 18px; height: 18px; }
 .app-help { margin: var(--space-3) 0 0; font-size: 13px; color: var(--muted); max-width: 52ch; }
 /* Apps header: the primary action reaches the control height and stays
    vertically centred in the head; the empty state is one centred paragraph
    on a limited width. */
 #addApp { height: var(--control-h); }
 #appsList .empty { align-items: center; text-align: center; margin-inline: auto; max-width: 40ch; }
-#appsList .row-item .side .when { font-size: 12px; color: var(--muted); white-space: nowrap; }
 #appsList .row-item .side .owner { display: inline-flex; }
 #appsList .row-item .side .owner .avatar { width: 20px; height: 20px; font-size: 11px; }
 .turn-error pre { margin: var(--space-2) 0 0; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; }
@@ -997,23 +1001,25 @@ td.files { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
   overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-4) var(--space-6);
-  background: var(--bg-alt);
+  gap: 0;
+  padding: 0;
+  background: var(--bg);
 }
 .app-note { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: var(--space-2); flex: none; }
 .app-note svg { width: 14px; height: 14px; flex: none; }
+/* The application's page fills the stage edge to edge; the page keeps
+   its own margins. Nothing of Troupe frames it. */
 .app-frame {
   flex: 1;
   min-height: 320px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
-  background: var(--surface-1);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   overflow: auto;
   display: flex;
   flex-direction: column;
 }
-.app-frame > .web { flex: 1; min-height: 0; }
+.app-frame > .web { flex: 1; min-height: 0; width: 100%; margin: 0; max-width: none; }
 /* A card an app answered with, in the conversation: Troupe's look. */
 .app-card { margin: var(--space-2) 0 var(--space-4); max-width: 30rem; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface-1); overflow: hidden; }
 .app-card-head { display: flex; align-items: center; gap: var(--space-2); padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--muted); }
@@ -1168,8 +1174,11 @@ input, select, textarea { accent-color: var(--accent); }
   #viewApps .page-head .sub { display: none; }
   #appHead .app-tile, #appHead .owner, #appHead .history-label { display: none; }
   .app-history { right: var(--space-2); left: var(--space-2); width: auto; }
-  .app-stage { padding: var(--space-3); }
+  /* On a phone the application is the screen below its head: no note,
+     no composer, no padding; the page is edited from its conversation. */
+  .app-stage { padding: 0; }
   .app-frame { min-height: 240px; }
+  .apps-open .app-note, .apps-open .app-backend, .apps-open .composer-wrap { display: none; }
   .web { padding: 16px; }
   #appsList .row-item .side .when { display: none; }
   /* 16px inputs stop iOS from zooming on focus; every tap target reaches 44. */

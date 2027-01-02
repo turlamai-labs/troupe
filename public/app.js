@@ -2056,7 +2056,7 @@ function openArtifact(f) {
       var body = $('detailBody'); body.textContent = '';
       if (file.kind === 'text' && /\.(html?|svg)$/i.test(f.name)) {
         // A produced page runs on its own: sandboxed, no access to the app.
-        var fr = document.createElement('iframe'); fr.setAttribute('sandbox', ''); fr.style.cssText = 'width:100%;height:100%;border:0;background:#fff';
+        var fr = document.createElement('iframe'); fr.setAttribute('sandbox', ''); fr.style.cssText = 'width:100%;height:100%;border:0;background:transparent';
         fr.srcdoc = file.text; body.appendChild(fr); return;
       }
       if (file.kind === 'image') { var img = document.createElement('img'); img.style.maxWidth = '100%'; img.src = 'data:image/' + (f.name.split('.').pop() || 'png') + ';base64,' + file.data; body.appendChild(img); return; }
@@ -2101,22 +2101,21 @@ function renderAppsList() {
   apps.forEach(function (a) {
     var o = appOwner(a);
     var b = h('button', 'row-item'); b.setAttribute('aria-label', S(a.name));
-    b.appendChild(h('span', 'app-tile', S(a.glyph)));
-    var t = h('span', 't'); var l1 = h('span', 'l1'); l1.appendChild(h('span', 'name', S(a.name)));
-    if (a.state === 'waiting') l1.appendChild(h('span', 'pill needs', L('等待节点上线', 'Waiting for node')));
-    if (a.state === 'building') l1.appendChild(h('span', 'pill working', L('制作中', 'Building')));
-    if (a.state === 'failed') l1.appendChild(h('span', 'pill failed', L('出错', 'Failed')));
-    t.appendChild(l1);
-    t.appendChild(h('span', 'l2', S(a.desc)));
-    if (a.state === 'waiting') t.appendChild(h('span', 'l2', L('节点上线后自动开始制作', 'The build starts automatically when a node comes online')));
-    if (a.state === 'failed') t.appendChild(h('span', 'l2 err', S(a.error)));
+    // One icon for every application; the name is not an icon.
+    var tile = h('span', 'app-tile'); tile.appendChild(icon('app')); b.appendChild(tile);
+    var t = h('span', 't'); var l1 = h('span', 'l1'); l1.appendChild(h('span', 'name', S(a.name))); t.appendChild(l1);
+    // The second line is the state and the time: what it is now, then when.
+    var line = (a.state === 'ready') ? 'v' + a.v + ' · ' + (a.when || L('昨天', 'yesterday'))
+      : (a.state === 'building') ? L('正在做第 ', 'making v') + a.v + L(' 版', '')
+      : (a.state === 'waiting') ? L('等待节点上线', 'Waiting for node')
+      : L('制作失败 · 重试', 'Failed · Retry');
+    var l2 = h('span', 'l2 ' + (a.state === 'failed' ? 'err' : (a.state === 'building' ? 'working' : '')), line);
+    if (a.state === 'failed') l2.title = S(a.error || '');
+    t.appendChild(l2);
     b.appendChild(t);
     var side = h('span', 'side');
     var ow = h('span', 'owner'); ow.title = L('负责的智能体', 'Owning agent');
     ow.appendChild(h('span', 'avatar' + (o.builtIn ? ' accent' : ''), o.initial)); side.appendChild(ow);
-    if (a.state === 'building') side.appendChild(h('span', 'when', L('正在做第 ', 'making v') + a.v + L(' 版', '')));
-    else if (a.state === 'waiting') side.appendChild(h('span', 'when', ''));
-    else side.appendChild(h('span', 'when', (a.state === 'ready' ? 'v' + a.v + ' · ' : '') + (a.when || L('昨天', 'yesterday'))));
     // Pin: the app joins the sidebar; unpin takes it back out.
     var pin = h('span', 'pin' + (a.pinned ? ' on' : '')); pin.setAttribute('role', 'button'); pin.tabIndex = 0;
     pin.title = a.pinned ? L('从侧栏取消固定', 'Unpin from the sidebar') : L('固定到侧栏', 'Pin to the sidebar'); pin.textContent = a.pinned ? '★' : '☆';
@@ -2180,6 +2179,13 @@ function renderAppOpen(a) {
   head.appendChild(appPill(a));
   head.appendChild(h('span', 'owner', L('负责：', 'Built by ') + S(o.name)));
   head.appendChild(h('span', 'grow'));
+  // The same page on its own tab, for the full screen.
+  if (a.state === 'ready' && (a.url || a.backend)) {
+    var ext = h('button', 'quiet icon-btn'); ext.type = 'button'; ext.setAttribute('aria-label', L('在新标签页打开', 'Open in a new tab'));
+    ext.appendChild(icon('external')); ext.title = L('在新标签页打开', 'Open in a new tab');
+    ext.addEventListener('click', function (e) { e.stopPropagation(); window.open(appPageUrl(a.url), '_blank', 'noopener'); });
+    head.appendChild(ext);
+  }
   var hist = h('button', 'quiet sm'); hist.appendChild(icon('history'));
   hist.appendChild(h('span', 'history-label', a.history.length ? L('历史 · ', 'History · ') + a.history.length + L(' 版', ' versions') : L('历史', 'History')));
   hist.setAttribute('aria-expanded', appHistoryOpen ? 'true' : 'false');
@@ -2265,7 +2271,7 @@ function liveAppFrame(a) {
   var w = h('div', 'web'); w.style.padding = '0';
   var fr = document.createElement('iframe');
   fr.setAttribute('title', S(a.name));
-  fr.style.cssText = 'width:100%;height:100%;border:0;background:#fff';
+  fr.style.cssText = 'width:100%;height:100%;border:0;background:transparent';
   if (a.url) {
     // Served from the loopback server: the page and its backend share
     // one origin, so its own api/ fetches work; it still cannot reach
@@ -2273,8 +2279,7 @@ function liveAppFrame(a) {
     fr.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups');
     // On the web the loopback address is the server's own: the public
     // entry serves the same page at /apps/<id>/ on this origin.
-    fr.src = /^http:\/\/127\.0\.0\.1:\d+\/apps\//.test(a.url) && !/^https?:\/\/127\.0\.0\.1/.test(location.origin)
-      ? a.url.replace(/^http:\/\/127\.0\.0\.1:\d+/, '') : a.url;
+    fr.src = appPageUrl(a.url);
   } else {
     // No backend behind this version: the page is shown on its own.
     fr.setAttribute('sandbox', 'allow-scripts');
@@ -2288,6 +2293,14 @@ function liveAppFrame(a) {
 }
 // The backend strip under an open app: what it is doing, its last
 // lines when it failed, and a way to stop it.
+// Where an application's page loads from: on the web the loopback
+// address is the server's own and the public entry serves it on this
+// origin; the shell opens the loopback address directly.
+function appPageUrl(url) {
+  return /^http:\/\/127\.0\.0\.1:\d+\/apps\//.test(url) && !/^https?:\/\/127\.0\.0\.1/.test(location.origin)
+    ? url.replace(/^http:\/\/127\.0\.0\.1:\d+/, '') : url;
+}
+
 function appBackendStrip(a, b) {
   var bar = h('div', 'app-backend');
   b = b || { state: 'absent' };
