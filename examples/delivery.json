@@ -1,0 +1,26 @@
+{
+  "account": "OWNER",
+  "repo": "OWNER/PROJECT",
+  "inbox": "intake",
+  "roles": {
+    "planner": "planner",
+    "developer": "builder",
+    "repair": "builder",
+    "reviewer": "reviewer"
+  },
+  "scope": "contract",
+  "files": [
+    "src/example.rkt",
+    "tests/example.rkt"
+  ],
+  "checks": [
+    "core (ubuntu-latest)",
+    "core (windows-latest)",
+    "design-sync"
+  ],
+  "worker": false,
+  "autoMerge": false,
+  "bypassPermissions": {
+    "default": false
+  }
+}
