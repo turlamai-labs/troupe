@@ -9,7 +9,9 @@
 
 (require json
          racket/port
-         racket/string)
+         racket/string
+         "acp.rkt")
+
 
 (define processes (make-hash))       ; conversation -> subprocess
 
@@ -27,28 +29,63 @@
   (for ([pair (in-list extra-env)])
     (environment-variables-set! env (string->bytes/utf-8 (car pair)) (string->bytes/utf-8 (cdr pair))))
   (define-values (proc out _in err)
-    (parameterize ([current-environment-variables env])
+    (parameterize ([current-environment-variables env]
+                 ;; The engine gets a group of its own, so a kill ends
+                 ;; whatever it started as well.
+                 [subprocess-group-enabled #t])
       (apply subprocess #f #f #f (car command) args)))
   (hash-set! processes conversation proc)
   ;; stderr is drained while stdout is read, so a chatty process cannot
   ;; block on a full pipe.
   (define err-text (box ""))
   (define reader (thread (lambda () (set-box! err-text (port->string err)))))
-  (define out-text (with-handlers ([exn:fail? (lambda (e) (subprocess-kill proc #t) (raise e))])
-                     (port->string out)))
+  ;; stdout is read a piece at a time, so silence can be told from a
+  ;; slow reply: no bytes for the idle timeout ends the process and the
+  ;; reply is whatever arrived, marked as cut short.
+  (define idle-killed? #f)
+  (define out-text
+    (with-handlers ([exn:fail? (lambda (e) (subprocess-kill proc #t) (raise e))])
+      (with-output-to-string
+       (lambda ()
+         ;; A reader thread blocks on the next piece; the turn waits on
+         ;; it a while at a time, so a silent engine is noticed.
+         (define pieces (make-channel))
+         (define reader-out
+           (thread (lambda ()
+                     (let copy ()
+                       (define b (make-bytes 4096))
+                       ;; read-bytes! waits for a full buffer or EOF on a
+                       ;; pipe; this returns as soon as anything arrived.
+                       (define n (read-bytes-avail! b out))
+                       (channel-put pieces (if (eof-object? n) n (subbytes b 0 n)))
+                       (when (exact-positive-integer? n) (copy))))))
+         (let drain ()
+           (define v (sync/timeout (acp-idle-timeout) pieces))
+           (cond [(not v) (set! idle-killed? #t) (subprocess-kill proc #t)
+                  ;; The ended engine closes stdout; what it wrote before
+                  ;; that still counts.
+                  (let end ([v (sync/timeout 10 pieces)])
+                    (cond [(not v) (void)]
+                          [(eof-object? v) (void)]
+                          [else (write-bytes v (current-output-port) 0 (bytes-length v))
+                                (end (sync/timeout 10 pieces))]))]
+                 [(eof-object? v) (void)]
+                 [else (write-bytes v (current-output-port) 0 (bytes-length v)) (drain)]))
+         (kill-thread reader-out)))))
   (define result
     (with-handlers ([exn:fail? (lambda (e)
                                  (hash-remove! processes conversation)
                                  (raise (exn:fail (format "引擎没有回答：~a" (exn-message e)) (current-continuation-marks))))])
-      (define status (subprocess-wait proc))
+      (define _status (subprocess-wait proc))
       (define code (subprocess-status proc))
       (hash-remove! processes conversation)
       (thread-wait reader)
-      (unless (zero? code)
+      (unless (or (zero? code) idle-killed?)
         (raise (exn:fail (string-trim (string-append (format "exit ~a: " code)
                                                      (suffix (unbox err-text) 400)))
                          (current-continuation-marks))))
-      (parse-reply out-text)))
+      (define reply (parse-reply out-text))
+      (if idle-killed? (hash-set reply 'stopReason "idle_timeout") reply)))
   (kill-thread reader)
   result)
 

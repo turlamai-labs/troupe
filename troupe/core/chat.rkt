@@ -752,8 +752,20 @@
   (when c (hash-set! sinks c (lambda (piece) (set! reply (string-append reply piece)) (on-chunk piece))))
   (when c (hash-set! question-sinks c on-question))
   (when c (hash-set! tool-sinks c (lambda (u) (tool-event! conversation u on-tool))))
+  ;; A turn the idle timeout ends keeps the reply that arrived, marked
+  ;; as cut short, and the next turn opens a fresh engine.
+  (define (finish-idle-timeout! err)
+    (when c (hash-remove! sinks c))
+    (when c (hash-remove! question-sinks c))
+    (when c (hash-remove! tool-sinks c))
+    (hash-remove! running conversation)
+    (hash-remove! sessions (session-key engine-id conversation (option-model opts)))
+    (history-append! conversation (hash 'type "agent" 'text reply 'stopReason "idle_timeout"))
+    (history-append! conversation (hash 'type "error" 'text (exn-message err)))
+    (hasheq 'stopReason "idle_timeout" 'text reply))
   (hash-set! running conversation entry)
-  (with-handlers ([exn:fail? (lambda (err)
+  (with-handlers ([exn:fail:acp:idle? finish-idle-timeout!]
+                  [exn:fail? (lambda (err)
                                (when c (hash-remove! sinks c))
                                (when c (hash-remove! question-sinks c))
                                (when c (hash-remove! tool-sinks c))
@@ -773,6 +785,11 @@
             r)
           (acp-prompt c sid (string-append lead text) 0)))
     (history-append! conversation (hash 'type "agent" 'text reply 'stopReason (hash-ref result 'stopReason "")))
+    (when (equal? (hash-ref result 'stopReason #f) "idle_timeout")
+      (history-append! conversation
+                        (hash 'type "error"
+                              'text (format "引擎 ~a 秒没有新输出，本回合已按已有回复结束；下一回合会重新启动引擎。"
+                                            (acp-idle-timeout)))))
     (when c (hash-remove! sinks c))
     (when c (hash-remove! question-sinks c))
     (when c (hash-remove! tool-sinks c))

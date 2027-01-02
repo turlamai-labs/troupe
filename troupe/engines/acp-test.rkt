@@ -116,3 +116,26 @@
     (adopt-launch-environment!)
     (check-equal? (getenv "TROUPE_TEST_BASIC") "kept")
     (check-equal? (getenv "TROUPE_TEST_KEPT") "recorded")))
+
+;; A turn that goes silent past the idle timeout ends with an
+;; exn:fail:acp:idle, the engine process is ended, and a new connection
+;; takes the next prompt.
+(let* ([fake-agent (path->string fake-agent)])
+  (define (fresh) (acp-open (list racket-exe fake-agent) #:on-permission (lambda (_) "allow")))
+  (parameterize ([acp-idle-timeout 1])
+    (define stuck (fresh))
+    (define session (acp-new-session stuck (find-system-path 'temp-dir) '() #f))
+    (define started (current-inexact-milliseconds))
+    (define err
+      (with-handlers ([exn:fail:acp:idle? (lambda (e) e)])
+        (acp-prompt stuck session "hang please")
+        #f))
+    (check-true (and (exn:fail:acp:idle? err) (string-contains? (exn-message err) "no output")))
+    (check-false (acp-conn-alive? stuck))
+    (check-true (< (- (current-inexact-milliseconds) started) 20000))
+    ;; The node keeps taking jobs: a new engine answers.
+    (define next (fresh))
+    (define s2 (acp-new-session next (find-system-path 'temp-dir) '() #f))
+    (define r (acp-prompt next s2 "ping"))
+    (check-equal? (hash-ref r 'stopReason) "end_turn")
+    (acp-close next)))

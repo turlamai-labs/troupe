@@ -38,6 +38,10 @@
          acp-request
          acp-notify
          acp-not-installed?
+         acp-idle-timeout
+         exn:fail:acp:idle
+         exn:fail:acp:idle?
+         acp-idle-timeout?
          current-engine-cache-file
          reagent-engine!
          remember-launch-environment!
@@ -50,10 +54,25 @@
                       lock
                       on-update
                       on-permission
-                      [alive #:mutable])
+                      [alive #:mutable]
+                      [activity #:mutable])
         #:transparent)
 
 (define (acp-conn-alive? c) (acp-conn-alive c))
+
+;; A turn may stay silent this long, in seconds, before the engine counts
+;; as stuck: the last reply is kept, the engine process is ended and the
+;; node takes the next job. Every message from the engine restarts the
+;; count. TROUPE_TURN_IDLE_SECONDS sets it on a node or server.
+(define acp-idle-timeout
+  (make-parameter
+   (with-handlers ([exn:fail? (lambda (_) 600)])
+     (string->number (or (getenv "TROUPE_TURN_IDLE_SECONDS") "600")))))
+
+;; The engine stayed silent past the idle timeout: raised after the
+;; process is ended, so the turn ends with what arrived.
+(struct exn:fail:acp:idle exn:fail () #:transparent)
+(define (acp-idle-timeout? v) (exn:fail:acp:idle? v))
 
 ;; The engine command is not on this machine: the state the Engines page
 ;; shows as "not installed".
@@ -196,10 +215,12 @@
       ;; Claude Code to run). The child gets them with its copy of the
       ;; environment; the app's own environment is left as it was.
       (call-with-environment environment
-                             (lambda () (apply subprocess #f #f #f (launch-command exe (cdr cmd)))))))
+                             (lambda () (parameterize ([subprocess-group-enabled #t])
+                               (apply subprocess #f #f #f (launch-command exe (cdr cmd))))))))
   ;; subprocess yields (process child-stdout child-stdin pid): the
   ;; engine's stdout is what we read, its stdin is what we write.
-  (define c (acp-conn p o i pid (make-hash) 0 (make-semaphore 1) on-update on-permission #t))
+  (define c (acp-conn p o i pid (make-hash) 0 (make-semaphore 1) on-update on-permission #t
+                      (current-inexact-milliseconds)))
   (file-stream-buffer-mode o 'none)
   (thread (lambda () (reader-loop c)))
   c)
@@ -253,6 +274,7 @@
       [(or (eof-object? line) (eq? line 'closed)) (fail-pending! c)]
       [else
        (define msg (with-handlers ([exn:fail? (lambda (_e) #f)]) (string->jsexpr line)))
+       (set-acp-conn-activity! c (current-inexact-milliseconds))
        (when (hash? msg) (dispatch c msg))
        (loop)])))
 
@@ -315,7 +337,7 @@
   (hash-set! (acp-conn-pending c) id ch)
   (semaphore-post (acp-conn-lock c))
   (send-line c (hasheq 'jsonrpc "2.0" 'id id 'method method 'params params))
-  (define v (if (> timeout 0) (sync/timeout timeout ch) (sync ch)))
+  (define v (if (> timeout 0) (sync/timeout timeout ch) (wait-while-active c ch)))
   (semaphore-wait (acp-conn-lock c))
   (hash-remove! (acp-conn-pending c) id)
   (semaphore-post (acp-conn-lock c))
@@ -331,6 +353,22 @@
                               (if data (string-append " " (jsexpr->string data)) ""))
                       (current-continuation-marks)))]
     [else (hash-ref v 'result (hasheq))]))
+
+;; Waits for the reply for as long as the engine keeps talking: each
+;; message restarts the idle count, and silence past the idle timeout
+;; raises exn:fail:acp:idle.
+(define (wait-while-active c ch)
+  (let loop ()
+    (define idle (* 1000 (acp-idle-timeout)))
+    (define left (- idle (- (current-inexact-milliseconds) (acp-conn-activity c))))
+    (define v (and (> left 0) (sync/timeout (/ left 1000.0) ch)))
+    (cond
+      [v v]
+      [(> (- (current-inexact-milliseconds) (acp-conn-activity c)) idle)
+       (raise (exn:fail:acp:idle
+               (format "no output from the engine for ~a s" (acp-idle-timeout))
+               (current-continuation-marks)))]
+      [else (loop)])))
 
 (define (acp-notify c method params)
   (send-line c (hasheq 'jsonrpc "2.0" 'method method 'params params)))
@@ -380,10 +418,16 @@
 ;; Runs one turn to its end. Progress reaches on-update as it arrives;
 ;; the result is the engine's final value (stopReason and the rest).
 (define (acp-prompt c session text [timeout 0])
-  (acp-request c "session/prompt"
-               (hasheq 'sessionId session
-                       'prompt (list (hasheq 'type "text" 'text text)))
-               timeout))
+  (with-handlers ([exn:fail:acp:idle?
+                   (lambda (e)
+                     ;; A stuck engine is ended here: the next turn opens a
+                     ;; new process.
+                     (acp-close c)
+                     (raise e))])
+    (acp-request c "session/prompt"
+                 (hasheq 'sessionId session
+                         'prompt (list (hasheq 'type "text" 'text text)))
+                 timeout)))
 
 (define (acp-cancel! c session)
   (acp-notify c "session/cancel" (hasheq 'sessionId session)))

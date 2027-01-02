@@ -66,6 +66,8 @@ jobId 不属于本节点 → 404 `no such job`；任务在中枢已结束（超�
 ### 取消与超时后的节点行为
 中枢把超时（超过 `question-timeout` 秒没有任何事件）和用户取消都记为任务结束，任务记录带 `cancelled:true`。节点通过三条途径之一得知回合该停：事件回流收到 `job-cancelled`、轮询带上旧 `jobId` 收到 `job-cancelled`，或 `/api/node/cancel` 报告 `cancelled/finished`。收到后节点必须在几秒内结束本地回合：ACP 引擎发 `session/cancel` 后关闭会话（关闭连接、结束进程树）；无头引擎结束其进程；然后丢弃本轮选项、释放回合占用，恢复轮询。一个被取消的回合不得再阻塞节点的轮询。用户取消在对话历史里写一条 `aborted` 条目；超时写 `error` 条目。
 
+节点自己还有一道回合空闲兜底：引擎连续 `TROUPE_TURN_IDLE_SECONDS` 秒没有输出任何内容（默认 600）时，节点结束该引擎进程，按已经收到的回复收尾，在对话历史里写一条 `stopReason:"idle_timeout"` 的回复和一条说明超时的 `error` 条目，然后释放回合占用、继续轮询。引擎进程正常退出前不再输出（回复已到、进程不退出）就属于这种情况；下一个回合会重新启动引擎。
+
 ### POST /api/nodes  （页面用，账号会话）
 列出当前工作区里的节点：`{ok:true, nodes:[{nodeId, name, platform, engines, runtimes, models, online, workspace, shared, lastSeen, running, sessionId}], default:"auto"|<nodeId>}`。`runtimes` 为节点上报的 `{racket,python,node}` 版本或 `false`；旧节点没有这个字段。
 - `workspace`：节点注册时所在的工作区 id；列表只含当前工作区的节点。
