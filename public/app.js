@@ -2799,7 +2799,7 @@ function renderSettings() {
     // its engines to it as a node, and the window can show that server's
     // page in place of the local one. Nothing is copied here: the server's
     // page reads the server's own data.
-        var cs = section(L('云服务', 'Cloud service'), L('连接后这个窗口打开服务器上的工作区，数据都在服务器上。', 'After connecting, this window opens the server\'s workspace; the data stays on the server.'));
+        var cs = section(L('云服务', 'Cloud service'));
     var csCard = h('div', 'card'); csCard.style.padding = '0 16px';
     var csList = h('div'); csList.style.padding = 'var(--space-2) 0';
     csCard.appendChild(csList); cs.appendChild(csCard); body.appendChild(cs);
@@ -2839,11 +2839,10 @@ function renderSettings() {
       });
       csList.appendChild(settingRow(L('连接服务器', 'Connect a server'), L('连接后这个窗口打开服务器上的工作区，数据都在服务器上。', 'Once connected this window opens the server\'s workspace; the data stays on the server.'), form));
     }
-    // Only the desktop application has the client routes (a browser is
-    // already on a server): without them the section goes away.
-    fetch('/api/client/status', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
-      if (j && j.ok) cloudRender(j); else if (!live) cloudRender(null); else cs.remove();
-    }).catch(function () { cs.remove(); });
+    // Only the desktop application shows this section: its window opens the
+    // page with `client=1`, which the page remembers for this origin. A
+    // browser never gets the flag, so the section is not in its page at all.
+    if (!live || localStorage.getItem('troupeClient') === '1') post('client/status', {}, cloudRender); else cs.remove();
     // Nodes: the computers that run engines. Remote operation controls a
     // node; every signed-in device sees the same data, there is no
     // "switch device".
@@ -4015,6 +4014,8 @@ document.addEventListener('contextmenu', function (e) {
   var q = null;
   try { q = new URLSearchParams(location.search); } catch (e) {}
   if (q && q.get('tab')) settingsTab = q.get('tab');
+  // The desktop window marks its page once; the flag stays for this origin.
+  if (q && q.get('client') === '1') { try { localStorage.setItem('troupeClient', '1'); } catch (e) {} }
   if (q && q.get('lang') === 'en') lang = 'en';
   if (q && (q.get('theme') === 'light' || q.get('theme') === 'dark')) {
     document.documentElement.setAttribute('data-theme', q.get('theme'));
