@@ -17,12 +17,18 @@
          "chat.rkt"
          "connectors.rkt"
          "history.rkt"
-         "node.rkt")
+         "node.rkt"
+         "runtime.rkt")
 
 (define-runtime-path fake-agent "../engines/acp-fake-agent.rkt")
 (define racket-exe (path->string (find-system-path 'exec-file)))
 
 (define work (make-temporary-file "troupe-node-test-~a" 'directory))
+
+;; The local machine probes its own runtimes; Racket runs the tests, so
+;; it must be detected here.
+(check-not-false (hash-ref (detect-runtimes) 'racket #f)
+                  "Racket is detected on the test machine")
 
 ;; ---------- fake server ----------------------------------------------------------------------
 
@@ -90,12 +96,18 @@
            (respond out 401 (hasheq 'ok #f 'error "account-required") '())
            (begin
              (state-set! 'register j)
+             (state-set! 'registers (cons j (or (state-get 'registers) '())))
              (respond out 200 (hasheq 'ok #t 'nodeId "n-test" 'interval 25) '())))]
       [(equal? path "/api/node/poll")
        (state-set! 'polls (cons j (or (state-get 'polls) '())))
-       (define job (state-get 'next-job))
-       (state-set! 'next-job #f)
-       (respond out 200 (hasheq 'ok #t 'job job) '())]
+       (cond
+         [(state-get 'refuse-poll-once)
+          (state-set! 'refuse-poll-once #f)
+          (respond out 401 (hasheq 'ok #f 'error "session-expired") '())]
+         [else
+          (define job (state-get 'next-job))
+          (state-set! 'next-job #f)
+          (respond out 200 (hasheq 'ok #t 'job job) '())])]
       [(equal? path "/api/node/event")
        (state-set! 'events (cons (list (hash-ref j 'type) j) (or (state-get 'events) '())))
        (respond out 200 (hasheq 'ok #t) '())]
@@ -252,6 +264,108 @@
   (node-stop! h3)
   ((third srv3))
 
+  ;; ---------- a job's model and skills reach the turn options ------------------------------
+
+  (define srv7 (make-fake-server))
+  (define st7 (second srv7))
+  (define captured-options #f)
+  (hash-set! st7 'refused #t)
+  (hash-set! st7 'next-job
+             (hasheq 'jobId "j4" 'conversation "nc4" 'engine "doubao"
+                     'text "ping" 'instructions "" 'agentId #f
+                     'model "test-model"
+                     'vault "D:/Notes"
+                     'skills (list (hasheq 'name "greet" 'hash "h1"
+                                       'files (list (hasheq 'path "SKILL.md"
+                                                 'content "Greet skill body."))))))
+  (parameterize ([current-node-run-turn
+                  (lambda (eng conv text oc oq ot instr aid)
+                    (set! captured-options (current-turn-options))
+                    (chat-turn! eng conv text oc oq ot instr aid))])
+    (define h7
+      (start-node! #:server (server-url (first srv7)) #:token "test-token" #:name "test-node"
+                   #:on-status void))
+    (check-true (wait-for (lambda () (pair? (events st7 "done")))) "the injected job reaches done")
+    (check-equal? (hash-ref captured-options 'model) "test-model")
+    (check-equal? (hash-ref captured-options 'vault) "D:/Notes")
+    (check-false (hash-ref captured-options 'secretsIni #f) "no secrets.ini configured")
+    (define captured-skill (car (hash-ref captured-options 'skills)))
+    (check-equal? (hash-ref captured-skill 'name) "greet")
+    (check-equal? (hash-ref captured-skill 'hash) "h1")
+    (check-equal? (hash-ref (car (hash-ref captured-skill 'files)) 'content) "Greet skill body.")
+    ;; A poll after the job reports the cached skill hash so the hub can
+    ;; skip files.
+    (define (reported-hashes)
+      (for/or ([p (in-list (hash-ref st7 'polls '()))])
+        (hash-ref p 'skillHashes #f)))
+    (check-true (wait-for reported-hashes) "the next poll reports the cached hash")
+    (check-equal? (reported-hashes) (hasheq 'greet "h1"))
+    ;; doubao has no skills directory, so the skill markdown is inlined in the rules.
+    (check-regexp-match #rx"Greet skill body."
+                        (hash-ref (car (history-load "nc4")) 'text))
+    (node-stop! h7))
+  ((third srv7))
+
+  ;; ---------- a skill needing a runtime this node lacks refuses before the engine starts ----
+
+  (define srv9 (make-fake-server))
+  (define st9 (second srv9))
+  (define turned? #f)
+  (hash-set! st9 'next-job
+             (hasheq 'jobId "j9" 'conversation "nc9" 'engine "doubao"
+                     'text "run the cobol skill" 'instructions "" 'agentId #f
+                     'skills (list (hasheq 'name "cobol-skill" 'content "Cobol body."
+                                           'runtime (list "cobol")))))
+  (parameterize ([current-node-runtimes (hasheq 'racket "9.0" 'python #f 'node #f)]
+                 [current-node-run-turn
+                  (lambda (eng conv text oc oq ot instr aid)
+                    (set! turned? #t)
+                    (chat-turn! eng conv text oc oq ot instr aid))])
+    (define h9
+      (start-node! #:server (server-url (first srv9)) #:token "test-token" #:name "test-node"
+                   #:on-status void))
+    (check-true (wait-for (lambda () (pair? (events st9 "error"))))
+                 "the missing-runtime refusal reaches the server as an error")
+    (check-false turned? "the engine never starts for a skill the node cannot run")
+    (define refuse (car (events st9 "error")))
+    (check-equal? (hash-ref refuse 'type) "error")
+    (check-not-false (regexp-match #rx"节点「test-node」缺少 Cobol（技能 cobol-skill 需要它）"
+                                    (hash-ref refuse 'message "")))
+    ;; The job ends normally, not as a timeout: the node goes back to polling.
+    (check-true (wait-for (lambda () (>= (length (hash-ref st9 'polls '())) 2)))
+                 "the refused job frees the node to poll again")
+    (node-stop! h9))
+  ((third srv9))
+
+  ;; ---------- a finished job aborts the stuck turn and the node polls again -----------------
+
+  (define srv8 (make-fake-server))
+  (define st8 (second srv8))
+  (define cancels8 null)
+  (hash-set! st8 'next-job (make-job "j8" "nc8" "hang"))
+  ;; The hub has already finished the job (timeout or cancel); the cancel
+  ;; poller reports finished, the same signal as a user cancel.
+  (hash-set! st8 'cancelled #t)
+  (hash-set! st8 'finished #t)
+  (parameterize ([current-node-cancel
+                  (lambda (conv)
+                    (set! cancels8 (cons conv cancels8))
+                    (chat-cancel! conv)
+                    (chat-forget! conv))])
+    (define h8
+      (start-node! #:server (server-url (first srv8)) #:token "test-token" #:name "test-node"
+                   #:on-status void))
+    (check-true (wait-for (lambda () (pair? cancels8))) "the finished job aborts the local turn")
+    (check-equal? (car cancels8) "nc8")
+    ;; The stuck engine session is closed, not left holding the conversation.
+    (check-true (wait-for (lambda () (not (chat-session-alive? "nc8"))))
+                "the fake session is closed")
+    ;; The node goes back to polling: a second poll arrives after the abort.
+    (check-true (wait-for (lambda () (>= (length (hash-ref st8 'polls '())) 2)))
+                "the node polls again after the abort")
+    (node-stop! h8))
+  ((third srv8))
+
   ;; ---------- 401 stops the loop ------------------------------------------------------------
 
   (define srv4 (make-fake-server))
@@ -264,6 +378,22 @@
               "a signed-out session reports unauthorized")
   (node-stop! h4)
   ((third srv4))
+
+  ;; ---------- a server that forgot the node gets one more registration ----------------------
+
+  (define srv6 (make-fake-server))
+  (define st6 (second srv6))
+  (define h6
+    (start-node! #:server (server-url (first srv6)) #:token "test-token" #:name "test-node"
+                 #:on-status void))
+  (check-true (wait-for (lambda () (eq? (car (node-status h6)) 'online))) "online")
+  (hash-set! st6 'refuse-poll-once #t)
+  (check-true (wait-for (lambda ()
+                          (and (>= (length (hash-ref st6 'registers '())) 2)
+                               (eq? (car (node-status h6)) 'online))))
+              "the node registers again and is online")
+  (node-stop! h6)
+  ((third srv6))
 
   ;; ---------- a refused connection backs off, then recovers when the server comes up ---------
 

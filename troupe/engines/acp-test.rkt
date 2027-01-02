@@ -54,6 +54,32 @@
   (acp-close c)
   (check-false (acp-conn-alive? c)))
 
+;; A model on session/new is sent as the `model` parameter.
+(define c-model
+  (acp-open (list racket-exe (path->string fake-agent))
+            #:on-update void #:on-permission (lambda (_) #f)))
+(acp-initialize! c-model)
+(define model-cwd (make-temporary-directory "troupe-acp-model~a"))
+(define model-session (acp-new-session c-model model-cwd '() "codex-test"))
+(check-equal? model-session "fake-session")
+(check-equal? (string-trim (file->string (build-path model-cwd "model.txt"))) "codex-test")
+(acp-close c-model)
+(delete-directory/files model-cwd)
+
+;; A server that rejects the model field gets session/new again without
+;; it; the engine keeps its own configured model.
+(putenv "FAKE_REJECT_MODEL" "1")
+(define c-rej
+  (acp-open (list racket-exe (path->string fake-agent))
+            #:on-update void #:on-permission (lambda (_) #f)))
+(acp-initialize! c-rej)
+(define rej-cwd (make-temporary-directory "troupe-acp-rej~a"))
+(define rej-session (acp-new-session c-rej rej-cwd '() "rejected-model"))
+(check-equal? rej-session "fake-session")
+(acp-close c-rej)
+(delete-directory/files rej-cwd)
+(putenv "FAKE_REJECT_MODEL" "0")
+
 ;; An engine whose command is not on this machine fails to open, and the
 ;; failure is recognisable as "not installed".
 (define not-installed

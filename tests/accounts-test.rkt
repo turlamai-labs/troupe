@@ -14,6 +14,7 @@
          "../troupe/core/accounts.rkt"
          (only-in "../troupe/core/account-id.rkt" shell-token)
          (prefix-in agents: "../troupe/core/agents.rkt")
+         (only-in "../troupe/core/ops.rkt" agents-now)
          (only-in "../troupe/core/history.rkt" current-history-dir)
          (only-in "../troupe/core/settings.rkt" current-settings-file)
          "../server.rkt")
@@ -32,7 +33,7 @@
     (check-not-false (member "settings.json" moved))
     (check-false (member "agents.json" moved))
     (check-false (file-exists? (build-path legacy "settings.json")))
-    (check-equal? (file->string (build-path legacy "accounts" "default" "agents.json")) "{\"kept\":true}"))
+    (check-equal? (file->string (build-path legacy "accounts" "default" "workspaces" "default" "agents.json")) "{\"kept\":true}"))
   (delete-directory/files legacy))
 
 (define port 8793)
@@ -40,15 +41,15 @@
 ;; One raw HTTP request. `session` is the Troupe session token, sent both
 ;; as the cookie a browser would have and as the header a client without
 ;; a cookie jar sends; either alone is accepted by the server.
-(define (request method path body [session #f] [header? #f])
+(define (request method path body [session #f] [header? #f] [ua "Mozilla/5.0 (iPhone) Safari/605"])
   (define payload (if body (string->bytes/utf-8 (jsexpr->string body)) #""))
   (define-values (in out) (tcp-connect "127.0.0.1" port))
   (define cookie (string-append "glaze_token=" glaze-token (if (and session (not header?)) (string-append "; troupe_session=" session) "")))
   (define extra (if (and session header?) (format "X-Troupe-Session: ~a\r\n" session) ""))
   (write-bytes
    (string->bytes/utf-8
-    (format "~a ~a HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nUser-Agent: Mozilla/5.0 (iPhone) Safari/605\r\nContent-Type: application/json; charset=utf-8\r\nCookie: ~a\r\n~aContent-Length: ~a\r\n\r\n"
-            method path cookie extra (bytes-length payload)))
+    (format "~a ~a HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nUser-Agent: ~a\r\nContent-Type: application/json; charset=utf-8\r\nCookie: ~a\r\n~aContent-Length: ~a\r\n\r\n"
+            method path ua cookie extra (bytes-length payload)))
    out)
   (write-bytes payload out)
   (close-output-port out)
@@ -163,16 +164,31 @@
     ;; the later checks still sign in with.
     (define sid (hash-ref (for/first ([x (in-list listed)] #:unless (hash-ref x 'current #f)) x) 'id))
     (check-false (string-contains? (jsexpr->string db1) alice-session))
+    ;; A second sign-in from the same device reuses that session instead of
+    ;; adding a new one; the token comes back unchanged.
     (define-values (d2 db2 dc2) (request "POST" "/api/account/login" (hash 'name "Alice" 'password "alice-password-1")))
     (define alice-second (cadr (regexp-match #px"troupe_session=([0-9a-f]+)" dc2)))
+    (check-equal? alice-second alice-session)
     (define-values (d3 db3 ignore-d3) (request "POST" "/api/account/sessions" (hash) alice-second))
-    (check-equal? (length (hash-ref db3 'sessions)) 3)
-    ;; The admin cannot end Alice's session.
+    (check-equal? (length (hash-ref db3 'sessions)) 2)
+    ;; A node UA is a separate device: its sign-in keeps its own session.
+    (define-values (d2b _db2b dc2b) (request "POST" "/api/account/login" (hash 'name "Alice" 'password "alice-password-1")
+                                            #f #f "troupe-node/Windows"))
+    (define alice-node (cadr (regexp-match #px"troupe_session=([0-9a-f]+)" dc2b)))
+    (check-not-equal? alice-node alice-session)
+    (define-values (d3b db3b ignore-d3b) (request "POST" "/api/account/sessions" (hash) alice-node))
+    (check-equal? (length (hash-ref db3b 'sessions)) 3)
+    (define node-session
+      (for/or ([s (in-list (hash-ref db3b 'sessions))])
+        (and (string-prefix? (hash-ref s 'device "") "Troupe node") s)))
+    (check-equal? (hash-ref node-session 'device) "Troupe node on Windows")
+    ;; An admin may end another account's session; a member may not. The
+    ;; signed-out session stays on file flagged offline, so closing it
+    ;; again is a no-op rather than a 404.
     (define-values (d4 db4 ignore-d4) (request "POST" "/api/account/sessions/close" (hash 'id sid) admin-session #t))
-    (check-equal? d4 "404")
+    (check-equal? d4 "200")
     (define-values (d5 db5 ignore-d5) (request "POST" "/api/account/sessions/close" (hash 'id sid) alice-second))
     (check-equal? d5 "200")
-    (check-equal? (length (hash-ref db5 'sessions)) 2)
     (define-values (d6 db6 ignore-d6) (request "POST" "/api/account/me" (hash) token))
     (check-equal? (hash-ref db6 'error) "account-required")
     (define-values (d7 ignore-d7 ignore2-d7) (request "POST" "/api/account/sessions" (hash)))
@@ -182,12 +198,12 @@
     ;; other account's; the owner's is the default directory.
     (with-account "alice"
       (lambda ()
-        (check-equal? (agents:current-agents-file) (build-path root "accounts" "alice" "agents.json"))
-        (check-equal? (current-history-dir) (build-path root "accounts" "alice" "work"))
-        (check-equal? (current-settings-file) (build-path root "accounts" "alice" "settings.json"))))
+        (check-equal? (agents:current-agents-file) (build-path root "accounts" "alice" "workspaces" "default" "agents.json"))
+        (check-equal? (current-history-dir) (build-path root "accounts" "alice" "workspaces" "default" "work"))
+        (check-equal? (current-settings-file) (build-path root "accounts" "alice" "workspaces" "default" "settings.json"))))
     (with-account default-account
       (lambda ()
-        (check-equal? (agents:current-agents-file) (build-path root "accounts" "default" "agents.json"))))
+        (check-equal? (agents:current-agents-file) (build-path root "accounts" "default" "workspaces" "default" "agents.json"))))
 
     ;; A member changes their own password: the old one is required, the
     ;; sessions end, and the response carries a fresh cookie.
@@ -213,6 +229,17 @@
     (check-equal? s18 "200")
     (check-false (session-open! "Bob" "bob-password-2"))
 
+    ;; Removing an account drops the workspaces it owned alone; a shared
+    ;; workspace keeps its other members.
+    (define carol (account-create! "Carol" "carol-password-1"))
+    (define carol-ws (workspace-create! "carol" "Carol space"))
+    (define carol-shared (workspace-create! "carol" "Shared space"))
+    (workspace-add-member! (hash-ref carol-shared 'id) default-account "member")
+    (account-remove! "carol")
+    (check-false (find-workspace (hash-ref carol-ws 'id)))
+    (check-pred hash? (find-workspace (hash-ref carol-shared 'id)))
+    (check-pred hash? (find-workspace "default"))
+
     ;; Signing out ends the session and clears the cookie.
     (define-values (s19 ignore-s19 c19) (request "POST" "/api/account/logout" (hash) alice-session-2))
     (check-equal? s19 "200")
@@ -221,5 +248,91 @@
     (define-values (s20 ignore-s20 ignore2-s20) (request "POST" "/api/agents" (hash) alice-session-2 #t))
     (check-equal? s20 "401")
 
-    (shutdown))
+    ;; A signed-out session stays on file flagged offline; its token is
+    ;; rejected until the session is reopened, and reopening restores it.
+    (define-values (r1 rb1 rc1) (request "POST" "/api/account/login" (hash 'name "Alice" 'password "alice-password-2")
+                                         #f #f "Troupe-test/1"))
+    (check-equal? r1 "200")
+    (define reopen-token (cadr (regexp-match #px"troupe_session=([0-9a-f]+)" rc1)))
+    (define-values (r2 rb2 ignore-r2) (request "POST" "/api/account/sessions" (hash) reopen-token))
+    (check-equal? r2 "200")
+    (define reopen-row (for/or ([x (in-list (hash-ref rb2 'sessions))]
+                                #:when (hash-ref x 'current #f)) x))
+    (check-not-false reopen-row)
+    (define reopen-id (hash-ref reopen-row 'id))
+    (check-false (hash-ref reopen-row 'offline #f))
+
+    ;; Sign the test device out: the row still lists, marked offline, and
+    ;; its token stops working.
+    (define-values (r3 rb3 ignore-r3) (request "POST" "/api/account/sessions/close" (hash 'id reopen-id) reopen-token))
+    (check-equal? r3 "200")
+    (define-values (r4 rb4 ignore-r4) (request "POST" "/api/account/sessions" (hash) admin-session #t))
+    (define offline-row (for/or ([x (in-list (hash-ref rb4 'sessions))]
+                                 #:when (string-prefix? (hash-ref x 'id "") reopen-id)) x))
+    (check-not-false offline-row)
+    (check-true (hash-ref offline-row 'offline #f))
+    (define-values (r5 rb5 ignore-r5) (request "POST" "/api/agents" (hash) reopen-token #t))
+    (check-equal? r5 "401")
+    (check-equal? (hash-ref rb5 'code) "account-required")
+
+    ;; Reopen (the admin restores the signed-out device): the row is
+    ;; active again and its token works.
+    (define-values (r6 rb6 ignore-r6) (request "POST" "/api/account/sessions/reopen" (hash 'id reopen-id) admin-session #t))
+    (check-equal? r6 "200")
+    (check-equal? (hash-ref (hash-ref rb6 'session) 'id) reopen-id)
+    (check-false (hash-ref (hash-ref rb6 'session) 'offline #f))
+    (define-values (r7 rb7 ignore-r7) (request "POST" "/api/agents" (hash) reopen-token #t))
+    (check-equal? r7 "200")
+
+    ;; An unknown session id answers 404 not-found; a member cannot reopen
+    ;; another account's session.
+    (define-values (r8 rb8 ignore-r8) (request "POST" "/api/account/sessions/reopen" (hash 'id "n_missing") admin-session #t))
+    (check-equal? r8 "404")
+    (check-equal? (hash-ref rb8 'code) "not-found")
+    (define-values (a1 ab1 ignore-a1) (request "POST" "/api/account/sessions" (hash) admin-session #t))
+    (define admin-row (for/or ([x (in-list (hash-ref ab1 'sessions))] #:when (hash-ref x 'current #f)) x))
+    (define-values (a2 ab2 ignore-a2) (request "POST" "/api/account/sessions/reopen" (hash 'id (hash-ref admin-row 'id)) reopen-token))
+    (check-equal? a2 "403")
+
+    ;; Each account's roster comes from its own file: an agent stored for one
+;; account is seen by that account only, and the default account's file
+;; does not leak into it.
+(with-account "carol"
+  (lambda ()
+    (agents:save-agents! (list (agents:agent "carol-agent" "Carol" "claude-code" "default" 'idle "" "" #f)))
+    (check-true (for/or ([m (in-list (agents-now))]) (string=? (agents:agent-id m) "carol-agent")))))
+(with-account default-account
+  (lambda ()
+    (check-false (for/or ([m (in-list (agents-now))]) (string=? (agents:agent-id m) "carol-agent")))))
+
+    ;; A freshly registered account lands in its own workspace: a second
+    ;; sign-in does not fall back to the default workspace, and its roster
+    ;; route answers 200.
+    (define-values (m1 mb1 ignore-m1) (request "POST" "/api/platform/registration-mode" (hash 'mode "open") admin-session #t))
+    (check-equal? m1 "200")
+    (define-values (g1 gb1 gc1) (request "POST" "/api/account/register" (hash 'name "Rookie" 'password "rookie-pass-123")))
+    (check-equal? g1 "200")
+    (define rookie-ws (hash-ref (hash-ref gb1 'workspace) 'id))
+    (define-values (g2 gb2 gc2) (request "POST" "/api/account/login" (hash 'name "Rookie" 'password "rookie-pass-123")
+                                          #f #f "Troupe-test/2"))
+    (check-equal? g2 "200")
+    (define rookie-token (cadr (regexp-match #px"troupe_session=([0-9a-f]+)" gc2)))
+    (define-values (g3 gb3 ignore-g3) (request "POST" "/api/workspaces" (hash) rookie-token))
+    (check-equal? g3 "200")
+    (check-equal? (hash-ref gb3 'current) rookie-ws)
+    (check-not-equal? (hash-ref gb3 'current) "default")
+    (define-values (g4 gb4 ignore-g4) (request "POST" "/api/agents" (hash) rookie-token #t))
+    (check-equal? g4 "200")
+
+    ;; A plan whose deadline has passed reports expired at read time,
+    ;; without restarting the server.
+    (define past (- (current-seconds) 60))
+    (define-values (p1 pb1 ignore-p1) (request "POST" "/api/platform/workspaces/plan"
+                                               (hash 'id "default" 'seats 0 'nodes 0 'expiresAt past)
+                                               admin-session #t))
+    (check-equal? p1 "200")
+    (define-values (p2 pb2 ignore-p2) (request "POST" "/api/account/me" (hash) admin-session #t))
+    (check-equal? (hash-ref (hash-ref pb2 'workspacePlan) 'expired) #t)
+
+(shutdown))
   (delete-directory/files root))

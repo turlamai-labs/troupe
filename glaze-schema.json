@@ -13,11 +13,63 @@
     },
     {
       "method": "POST",
+      "path": "/api/client/status"
+    },
+    {
+      "method": "POST",
+      "path": "/api/client/connect"
+    },
+    {
+      "method": "POST",
+      "path": "/api/client/open"
+    },
+    {
+      "method": "POST",
+      "path": "/api/client/disconnect"
+    },
+    {
+      "method": "POST",
       "path": "/api/agents"
     },
     {
       "method": "POST",
       "path": "/api/engines"
+    },
+    {
+      "method": "GET",
+      "path": "/api/skills"
+    },
+    {
+      "method": "POST",
+      "path": "/api/skills"
+    },
+    {
+      "method": "GET",
+      "path": "/api/skills/:name"
+    },
+    {
+      "method": "POST",
+      "path": "/api/skills/files"
+    },
+    {
+      "method": "POST",
+      "path": "/api/skills/upload"
+    },
+    {
+      "method": "POST",
+      "path": "/api/skills/rename"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/skills/:name/markdown"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/skills/:name"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/engines/:id/models"
     },
     {
       "method": "POST",
@@ -94,6 +146,14 @@
     {
       "method": "POST",
       "path": "/api/conversations/fork"
+    },
+    {
+      "method": "POST",
+      "path": "/api/import/conversations"
+    },
+    {
+      "method": "POST",
+      "path": "/api/import/local"
     },
     {
       "method": "POST",
@@ -181,39 +241,19 @@
     },
     {
       "method": "POST",
-      "path": "/api/node/register"
-    },
-    {
-      "method": "POST",
-      "path": "/api/node/poll"
-    },
-    {
-      "method": "POST",
-      "path": "/api/node/event"
-    },
-    {
-      "method": "POST",
-      "path": "/api/node/answer"
-    },
-    {
-      "method": "POST",
-      "path": "/api/node/cancel"
-    },
-    {
-      "method": "POST",
-      "path": "/api/nodes"
-    },
-    {
-      "method": "POST",
-      "path": "/api/nodes/close"
-    },
-    {
-      "method": "POST",
       "path": "/api/account/me"
     },
     {
       "method": "POST",
       "path": "/api/account/claim"
+    },
+    {
+      "method": "POST",
+      "path": "/api/account/register"
+    },
+    {
+      "method": "POST",
+      "path": "/api/platform/registration-mode"
     },
     {
       "method": "POST",
@@ -250,6 +290,106 @@
     {
       "method": "POST",
       "path": "/api/accounts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/create"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/update"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/instructions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/switch"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/members"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/members/add"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/members/remove"
+    },
+    {
+      "method": "POST",
+      "path": "/api/node/register"
+    },
+    {
+      "method": "POST",
+      "path": "/api/node/poll"
+    },
+    {
+      "method": "POST",
+      "path": "/api/node/event"
+    },
+    {
+      "method": "POST",
+      "path": "/api/node/answer"
+    },
+    {
+      "method": "POST",
+      "path": "/api/node/cancel"
+    },
+    {
+      "method": "POST",
+      "path": "/api/nodes"
+    },
+    {
+      "method": "POST",
+      "path": "/api/nodes/rename"
+    },
+    {
+      "method": "GET",
+      "path": "/api/nodes/default"
+    },
+    {
+      "method": "POST",
+      "path": "/api/nodes/default"
+    },
+    {
+      "method": "POST",
+      "path": "/api/nodes/share"
+    },
+    {
+      "method": "POST",
+      "path": "/api/nodes/close"
+    },
+    {
+      "method": "POST",
+      "path": "/api/platform/codes"
+    },
+    {
+      "method": "POST",
+      "path": "/api/platform/codes/batch"
+    },
+    {
+      "method": "POST",
+      "path": "/api/platform/codes/list"
+    },
+    {
+      "method": "POST",
+      "path": "/api/platform/codes/revoke"
+    },
+    {
+      "method": "POST",
+      "path": "/api/platform/workspaces"
+    },
+    {
+      "method": "POST",
+      "path": "/api/platform/workspaces/plan"
     }
   ],
   "schema": {
@@ -333,6 +473,37 @@
           },
           {
             "name": "newPassword",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "accountRegister",
+        "parameters": [
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "password",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "code",
             "type": {
               "kind": "scalar",
               "name": "String"
@@ -996,6 +1167,71 @@
       },
       {
         "errors": [],
+        "name": "clientConnect",
+        "parameters": [
+          {
+            "name": "server",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "password",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "device",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "clientDisconnect",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "clientOpen",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "clientStatus",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
         "name": "connectors",
         "parameters": [],
         "result": {
@@ -1153,6 +1389,23 @@
       },
       {
         "errors": [],
+        "name": "enginesIdModels",
+        "parameters": [
+          {
+            "name": "models",
+            "type": {
+              "kind": "scalar",
+              "name": "Value"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
         "name": "health",
         "parameters": [],
         "result": {
@@ -1172,6 +1425,32 @@
             }
           }
         ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "importConversations",
+        "parameters": [
+          {
+            "name": "conversations",
+            "type": {
+              "kind": "scalar",
+              "name": "Value"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "importLocal",
+        "parameters": [],
         "result": {
           "kind": "scalar",
           "name": "Value"
@@ -1307,6 +1586,16 @@
               "kind": "scalar",
               "name": "Value"
             }
+          },
+          {
+            "name": "jobId",
+            "type": {
+              "element": {
+                "kind": "scalar",
+                "name": "String"
+              },
+              "kind": "optional"
+            }
           }
         ],
         "result": {
@@ -1338,6 +1627,13 @@
               "kind": "scalar",
               "name": "Value"
             }
+          },
+          {
+            "name": "nodeId",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
           }
         ],
         "result": {
@@ -1363,6 +1659,295 @@
             "type": {
               "kind": "scalar",
               "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "nodesDefault-get",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "nodesDefault-post",
+        "parameters": [
+          {
+            "name": "default",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "nodesRename",
+        "parameters": [
+          {
+            "name": "nodeId",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "nodesShare",
+        "parameters": [
+          {
+            "name": "nodeId",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "shared",
+            "type": {
+              "kind": "scalar",
+              "name": "Bool"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "platformCodes",
+        "parameters": [
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "seats",
+            "type": {
+              "kind": "scalar",
+              "name": "Int64"
+            }
+          },
+          {
+            "name": "nodes",
+            "type": {
+              "kind": "scalar",
+              "name": "Int64"
+            }
+          },
+          {
+            "name": "expiresAt",
+            "type": {
+              "kind": "scalar",
+              "name": "Int64"
+            }
+          },
+          {
+            "name": "days",
+            "type": {
+              "kind": "scalar",
+              "name": "Int64"
+            }
+          },
+          {
+            "name": "note",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "platformCodesBatch",
+        "parameters": [
+          {
+            "name": "count",
+            "type": {
+              "kind": "scalar",
+              "name": "Int64"
+            }
+          },
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "seats",
+            "type": {
+              "kind": "scalar",
+              "name": "Int64"
+            }
+          },
+          {
+            "name": "nodes",
+            "type": {
+              "kind": "scalar",
+              "name": "Int64"
+            }
+          },
+          {
+            "name": "expiresAt",
+            "type": {
+              "kind": "scalar",
+              "name": "Int64"
+            }
+          },
+          {
+            "name": "days",
+            "type": {
+              "kind": "scalar",
+              "name": "Int64"
+            }
+          },
+          {
+            "name": "note",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "platformCodesList",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "platformCodesRevoke",
+        "parameters": [
+          {
+            "name": "code",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "platformRegistrationMode",
+        "parameters": [
+          {
+            "name": "mode",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "platformWorkspaces",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "platformWorkspacesPlan",
+        "parameters": [
+          {
+            "name": "id",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "seats",
+            "type": {
+              "kind": "scalar",
+              "name": "Int64"
+            }
+          },
+          {
+            "name": "nodes",
+            "type": {
+              "kind": "scalar",
+              "name": "Int64"
+            }
+          },
+          {
+            "name": "expiresAt",
+            "type": {
+              "kind": "scalar",
+              "name": "Int64"
+            }
+          },
+          {
+            "name": "extendDays",
+            "type": {
+              "kind": "scalar",
+              "name": "Int64"
             }
           }
         ],
@@ -1422,6 +2007,302 @@
             "type": {
               "kind": "scalar",
               "name": "Value"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "skills-get",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "skills-post",
+        "parameters": [
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "markdown",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "skillsFiles",
+        "parameters": [
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "files",
+            "type": {
+              "kind": "scalar",
+              "name": "Value"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "skillsName-delete",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "skillsName-get",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "skillsNameMarkdown",
+        "parameters": [
+          {
+            "name": "markdown",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "skillsRename",
+        "parameters": [
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "to",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "skillsUpload",
+        "parameters": [
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "zip",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "workspaces",
+        "parameters": [],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "workspacesCreate",
+        "parameters": [
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "workspacesInstructions",
+        "parameters": [
+          {
+            "name": "text",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "workspacesMembers",
+        "parameters": [
+          {
+            "name": "id",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "workspacesMembersAdd",
+        "parameters": [
+          {
+            "name": "id",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "account",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "role",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "workspacesMembersRemove",
+        "parameters": [
+          {
+            "name": "id",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "account",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "workspacesSwitch",
+        "parameters": [
+          {
+            "name": "id",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "name": "Value"
+        }
+      },
+      {
+        "errors": [],
+        "name": "workspacesUpdate",
+        "parameters": [
+          {
+            "name": "id",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
+            }
+          },
+          {
+            "name": "name",
+            "type": {
+              "kind": "scalar",
+              "name": "String"
             }
           }
         ],
