@@ -19,6 +19,7 @@
          client-disconnect!
          client-device-name
          client-server-root
+         client-page-url
          client-connect!
          save-client!
          client-start-node!
@@ -65,6 +66,16 @@
 
 (define (client-server-root server)
   (string-trim server #rx"/*"))
+
+;; The server's page for the desktop window, marked as the desktop client
+;; and carrying the saved session so the page adopts it instead of showing
+;; its sign-in form.
+(define (client-page-url server)
+  (define cfg (client-config))
+  (define token (and cfg (hash-ref cfg 'token "")))
+  (if (and token (non-empty-string? token))
+      (format "~a/?session=~a&client=1" (client-server-root server) token)
+      (string-append (client-server-root server) "/?client=1")))
 
 ;; Asks the server whether the saved token still opens the account.
 (define (token-valid? server token)

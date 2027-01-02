@@ -183,8 +183,7 @@ What works today, end to end with Claude Code, Codex, Doubao CLI and ZCode:
   plan is extended. Payment plugs into code generation later. See
   `docs/ARCHITECTURE.md`.
 
-**Not yet:** the desktop app connecting to a remote server, push of
-events, licensing, and a native phone app. The phone reaches a server
+**Not yet:** push of events, licensing, and a native phone app. The phone reaches a server
 today over HTTPS behind a reverse proxy (`troupe-server --public`), or
 over the LAN entry (`troupe-server --lan`). Those pages say so instead
 of showing empty controls.
@@ -215,7 +214,12 @@ name for this computer. After that the window shows the server's page
 (data and conversations live on the server) and this computer signs in
 to the server as an *engine node*: it polls the server over HTTPS,
 runs a dispatched turn with a local engine (Claude Code, Codex, …) and
-streams the events back. Nothing connects into this computer, so it
+streams the events back. The same connection is on the local app's Devices page
+(「云服务」): connect a server there and the window opens that server's
+page — its conversations, agents, applications, skills and members,
+read from the server, nothing copied — with a Window menu to return to
+this computer's page; the window starts there whenever the app opens
+connected. Nothing connects into this computer, so it
 works behind a company network. The node appears on the server's
 Devices page, where it can be signed out; its engines appear in the
 engine list as `<engine> · <computer>`. When the computer is offline,

@@ -665,16 +665,19 @@
      (define on-tool (hash-ref sinks 'on-tool #f))
      (when on-tool (on-tool event))]
     [("files")
-     ;; Files the node built for an application under apps/<id>/, written
-     ;; into the conversation's directory as a local engine would have.
+     ;; Files the node wrote in the conversation's directory (an
+     ;; application under apps/<id>/, a note, anything the turn produced),
+     ;; stored as a local engine would have. Dot entries are the node's
+     ;; own (skills, memory) and never come back.
      (for ([f (in-list (hash-ref body 'files '()))]
            #:when (hash? f))
        (define rel (hash-ref f 'path ""))
        (define content (hash-ref f 'content ""))
        (when (and (non-empty-string? rel)
-                  (regexp-match? #rx"^apps/[^/]+/" rel)
+                  (not (string-prefix? rel "/"))
                   (not (string-contains? rel "\\"))
-                  (not (for/or ([part (in-list (explode-path rel))]) (equal? part 'up)))
+                  (not (for/or ([part (in-list (string-split rel "/"))])
+                         (or (string=? part "") (string=? part "..") (string-prefix? part "."))))
                   (<= (string-length content) 4000000))
          (with-workspace (hash-ref job 'account (current-account)) (hash-ref job 'workspace default-workspace-id)
            (lambda ()
@@ -686,7 +689,9 @@
      (define q (hash-ref body 'question (hasheq)))
      (define options
        (for/list ([o (in-list (hash-ref q 'options '()))])
-         (hasheq 'optionId (hash-ref o 'id "")
+         ;; An option without an id is named by its kind (a permission
+         ;; request offers allow_once / reject_once that way).
+         (hasheq 'optionId (let ([id (hash-ref o 'id "")]) (if (non-empty-string? id) id (hash-ref o 'kind "")))
                  'name (hash-ref o 'label (hash-ref o 'name ""))
                  'kind (hash-ref o 'kind "other"))))
      (define question

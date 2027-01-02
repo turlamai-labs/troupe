@@ -313,8 +313,9 @@
 (check-true (hash-ref (node-event (hash 'type "chunk" 'text "你")) 'ok #f))
 (check-true (hash-ref (node-event (hash 'type "chunk" 'text "好")) 'ok #f))
 
-;; Files the node built for an application land under the conversation's
-;; directory; a path leaving apps/<id>/ is dropped.
+;; Files the node wrote land under the conversation's directory (an
+;; application page and a note alike); a path leaving it, or a dot entry
+;; (the node's injected skills), is dropped.
 (check-true (hash-ref
             (node-event (hash 'type "files"
                               'files (list (hasheq 'path "apps/30/index.html" 'content "<h1>看板</h1>")
@@ -325,7 +326,9 @@
 (define built-page (build-path built-dir "apps" "30" "index.html"))
 (check-equal? (file->string built-page) "<h1>看板</h1>")
 (check-false (file-exists? (build-path built-dir "apps" "escape.txt")))
-(check-false (file-exists? (build-path built-dir "notes" "keep.txt")))
+(check-true (file-exists? (build-path built-dir "notes" "keep.txt")))
+(check-true (hash-ref (node-event (hash 'type "files" 'files (list (hasheq 'path ".user_skills/tlai-note/SKILL.md" 'content "x")))) 'ok #f))
+(check-false (file-exists? (build-path built-dir ".user_skills" "tlai-note" "SKILL.md")))
 (check-true (hash-ref (node-event
                         (hash 'type "tool" 'tool (hasheq 'toolCallId "t1" 'title "git log" 'kind "execute" 'status "completed")))
                       'ok #f))

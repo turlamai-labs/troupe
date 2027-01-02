@@ -42,7 +42,8 @@
          agents-store!
          apps-now
          application-value
-         application-not-found)
+         application-not-found
+         allow-build)
 
 ;; The schema the operation types reference. Revision bumps whenever a
 ;; record, enum, parameter or result changes in a way adapters must notice.

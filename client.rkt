@@ -35,7 +35,7 @@
 (define (navigate! server)
   (define wv (unbox webview-box))
   (when wv
-    (webview-navigate wv (if server (string-append server "/") (unbox local-url-box)))))
+    (webview-navigate wv (if server (client-page-url server) (unbox local-url-box)))))
 
 (define-api-routes client-routes
   [(POST "api/client/status" #:returns GValue)

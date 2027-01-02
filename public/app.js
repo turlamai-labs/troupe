@@ -465,6 +465,10 @@ function renderRecent() {
   });
   var list = $('sideConvs'); list.textContent = '';
   var openId = current.view === 'chat' ? current.chat : null;
+  // A row removed from the list moves the next one up under the finger that
+  // confirmed the removal; for a moment the list ignores taps so a stray
+  // second event cannot open the next row or its menu.
+  function listJustChanged() { return Date.now() - listChangedAt < 400; }
   // Archived conversations are listed under "Archived" below, with the
   // agents' archived ones. A draft (`new-`) has no message yet: it is not a
   // record until the first send, so it never takes a sidebar row.
@@ -486,9 +490,9 @@ function renderRecent() {
     more.title = L('重命名、归档或删除', 'Rename, archive or delete');
     more.setAttribute('aria-label', L('重命名、归档或删除', 'Rename, archive or delete'));
     more.appendChild(icon('more'));
-    more.addEventListener('click', function (e) { e.stopPropagation(); openChatMenu(c, more); });
+    more.addEventListener('click', function (e) { e.stopPropagation(); if (listJustChanged()) return; openChatMenu(c, more); });
     b.appendChild(more);
-    b.addEventListener('click', function () { show('chat', { chat: c.id }); });
+    b.addEventListener('click', function () { if (listJustChanged()) return; show('chat', { chat: c.id }); });
     b.addEventListener('keydown', function (e) {
       if (e.target !== b) return;
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); show('chat', { chat: c.id }); }
@@ -573,10 +577,36 @@ function openAgentSettings(a) {
 // row, and from a right-click on that row. Keyboard: Escape closes,
 // items are buttons in order.
 var chatMenu = null;
+// When the sidebar list last lost or gained a row (see listJustChanged).
+var listChangedAt = 0;
 function closeChatMenu() { if (chatMenu) { chatMenu.remove(); chatMenu = null; } }
 // The row's "more" opens a bottom sheet with the conversation actions;
 // the row itself opens the conversation. No hover-only or right-click
 // path on touch.
+// The menu of an open application. Archiving is last and asks first.
+function openAppMenu(a, anchor) {
+  var menu = [];
+  if (a.state === 'failed') menu.push({ label: L('重新制作', 'Build again'), fn: function () { post('apps/retry', { id: a.id }, function (j) { setStatus(j.ok ? S(a.name) + L('：重新开始制作', ': building again') : appErrorText(j.error)); if (current.view === 'apps') renderApps(); }); } });
+  menu.push({ label: L('归档这个应用…', 'Archive this application…'), danger: true, fn: function () { archiveApp(a, anchor); } });
+  openSheet({ menu: menu });
+}
+function archiveApp(a, back) {
+  confirmDialog({
+    back: back,
+    title: L('归档这个应用？', 'Archive this application?'),
+    body: L('「' + S(a.name) + '」会从应用列表收起，可在已归档里恢复。', '"' + S(a.name) + '" leaves the application list; it can be restored from the archived ones.'),
+    ok: L('归档', 'Archive'), danger: true
+  }).then(function (yes) {
+    if (!yes) return;
+    post('apps/archive', { id: a.id }, function (j) {
+      setStatus(j.ok ? S(a.name) + L('已归档，回到列表', ' archived; back to the list') : appErrorText(j.error));
+      if (j.ok) setStatusAction(S(a.name) + L('已归档', ' archived'), L('撤销', 'Undo'), function () {
+        post('apps/unarchive', { id: a.id }, function (u) { setStatus(u.ok ? S(a.name) + L('已恢复', ' restored') : appErrorText(u.error)); if (u.ok && current.view === 'apps') renderApps(); });
+      });
+      current.app = null; if (current.view === 'apps') renderApps();
+    });
+  });
+}
 function openChatMenu(conv, anchor) {
   var c = conv;
   openSheet({
@@ -601,7 +631,7 @@ function deleteConversation(c, back) {
         .then(function (r) { return r.json(); })
         .then(function (j) {
           if (j.ok === false) throw new Error(j.error || 'failed');
-          convs = convs.filter(function (x) { return x.id !== c.id; }); delete threads[c.id];
+          convs = convs.filter(function (x) { return x.id !== c.id; }); delete threads[c.id]; listChangedAt = Date.now();
           if (current.view === 'chat' && current.chat === c.id) newChat(c.agent); else renderRecent();
           setStatus(L('已删除对话', 'Conversation deleted'));
         })
@@ -612,7 +642,7 @@ function archiveConversation(c, archived) {
   fetch('/api/conversations/archive', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversation: c.id, archived: archived }) })
     .then(function (r) { return r.json(); })
     .then(function (j) {
-      c.archived = !!j.archived;
+      c.archived = !!j.archived; listChangedAt = Date.now();
       if (archived && current.view === 'chat' && current.chat === c.id) newChat(c.agent); else renderRecent();
       var title = S(c.title || '空白对话');
       if (archived) setStatusAction(L('已归档「' + title + '」', 'Archived "' + title + '"'), L('撤销', 'Undo'), function () { archiveConversation(c, false); });
@@ -659,7 +689,9 @@ function openSheet(opts) {
       var menu = h('div', 'sheet-menu');
       opts.menu.forEach(function (m) {
         var b = h('button', 'sheet-menu-item' + (m.danger ? ' danger' : ''), m.label);
-        b.addEventListener('click', function () { close(); m.fn(); });
+        // The item is its own target: the tap that opened the sheet ended on
+        // the caller's button, so no opening gesture can reach this handler.
+        b.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); close(); m.fn(); });
         menu.appendChild(b);
       });
       body.appendChild(menu);
@@ -674,9 +706,12 @@ function openSheet(opts) {
       });
       panel.appendChild(acts);
     }
+    var opened = Date.now();
     function close() { o.remove(); document.removeEventListener('keydown', key, true); resolve(false); }
     function key(e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } }
-    back.addEventListener('click', close);
+    // The tap that opened the sheet is still finishing when it appears;
+    // it must not also close it.
+    back.addEventListener('click', function () { if (Date.now() - opened < 250) return; close(); });
     document.addEventListener('keydown', key, true);
     o.appendChild(back); o.appendChild(panel);
     document.body.appendChild(o);
@@ -2218,17 +2253,9 @@ function renderAppOpen(a) {
   // it here on open archived every app the moment its page was shown.
   var more = h('button', 'quiet icon-btn'); more.type = 'button';
   more.setAttribute('aria-label', L('更多操作', 'More')); more.appendChild(icon('more'));
-  more.addEventListener('click', function (e) {
-    e.stopPropagation();
-    if (!live) return;
-    post('apps/archive', { id: a.id }, function (j) {
-      setStatus(j.ok ? S(a.name) + L('已归档，回到列表', ' archived; back to the list') : appErrorText(j.error));
-      if (j.ok) setStatusAction(S(a.name) + L('已归档', ' archived'), L('撤销', 'Undo'), function () {
-        post('apps/unarchive', { id: a.id }, function (u) { setStatus(u.ok ? S(a.name) + L('已恢复', ' restored') : appErrorText(u.error)); if (u.ok && current.view === 'apps') renderApps(); });
-      });
-      current.app = null; if (current.view === 'apps') renderApps();
-    });
-  });
+  // The more button opens a menu; nothing in it runs on the tap that
+  // opened it. Archiving is the last item and asks first.
+  more.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); openAppMenu(a, more); });
   head.appendChild(more);
   // Stage note: says where the page runs, in one line.
   var note = $('appNote'); note.textContent = ''; note.hidden = a.state !== 'ready'; note.appendChild(icon('shield'));
@@ -2768,6 +2795,54 @@ function renderSettings() {
     var s5 = section(L('手机应用', 'Phone apps'), L('iPhone、iPad 和 Android 的原生应用是手机上唯一的入口；通知只带一句「有智能体在等你」，内容回到这台服务器上取。', 'Native apps on iPhone, iPad and Android are the only phone entry. A notification carries just "an agent needs you"; the content is fetched from this server.'));
     body.appendChild(s4); body.appendChild(s5);
   } else if (settingsTab === 'devices') {
+    // The cloud service: this computer signs in to a troupe-server, offers
+    // its engines to it as a node, and the window can show that server's
+    // page in place of the local one. Nothing is copied here: the server's
+    // page reads the server's own data.
+        var cs = section(L('云服务', 'Cloud service'));
+    var csCard = h('div', 'card'); csCard.style.padding = '0 16px';
+    var csList = h('div'); csList.style.padding = 'var(--space-2) 0';
+    csCard.appendChild(csList); cs.appendChild(csCard); body.appendChild(cs);
+    function cloudRender(j) {
+      if (current.view !== 'settings' || settingsTab !== 'devices') return;
+      csList.textContent = '';
+      if (j && j.connected) {
+        var host = (j.server || '').replace(/^https?:\/\//, '').replace(/\/$/, '');
+        var act = h('span', 'row-actions');
+        var openBtn = h('button', 'sm', L('打开服务器工作区', 'Open the server workspace'));
+        openBtn.addEventListener('click', function () { openBtn.disabled = true; post('client/open', {}, function (r) { openBtn.disabled = false; if (r && r.ok === false) setStatus(L('打不开服务器页面', 'Could not open the server page'), 'error'); }); });
+        act.appendChild(openBtn);
+        var offBtn = h('button', 'sm', L('断开，只在本地使用', 'Disconnect, use this computer only')); offBtn.style.color = 'var(--danger)';
+        offBtn.addEventListener('click', function () { offBtn.disabled = true; post('client/disconnect', {}, function () { loadNodes(); post('client/status', {}, cloudRender); }); });
+        act.appendChild(offBtn);
+        csList.appendChild(settingRow(L('已连接 ', 'Connected to ') + host, S(j.account) + (j.device ? ' · ' + S(j.device) : ''), act));
+        if (j.node && j.node.state) csList.appendChild(settingRow(L('本地节点', 'This computer as a node'), S(j.node.state), null));
+        return;
+      }
+      var form = h('form', 'cloud-form');
+      var fServer = h('input'); fServer.placeholder = 'https://'; fServer.setAttribute('aria-label', L('服务器地址', 'Server address')); fServer.required = true;
+      var fName = h('input'); fName.placeholder = L('账号', 'Account'); fName.setAttribute('aria-label', L('账号', 'Account')); fName.required = true; fName.autocomplete = 'username';
+      var fPw = h('input'); fPw.type = 'password'; fPw.placeholder = L('密码', 'Password'); fPw.setAttribute('aria-label', L('密码', 'Password')); fPw.required = true; fPw.autocomplete = 'current-password';
+      [fServer, fName, fPw].forEach(function (i) { i.className = 'cloud-input'; form.appendChild(i); });
+      var go = h('button', 'sm primary', L('连接', 'Connect')); go.type = 'submit';
+      form.appendChild(go);
+      form.addEventListener('submit', function (e) {
+        e.preventDefault(); go.disabled = true;
+        var s = fServer.value.trim(); if (s && !/^https?:\/\//.test(s)) s = 'https://' + s;
+        fetch('/api/client/connect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ server: s, name: fName.value.trim(), password: fPw.value, device: (navigator.platform || 'desktop') }) })
+          .then(function (r) { return r.json(); }).then(function (r) {
+            go.disabled = false;
+            if (!r || !r.ok) { setStatus(L('连接失败：账号或密码不对，或服务器地址有误', 'Could not connect: wrong account, password or server address'), 'error'); return; }
+            fPw.value = ''; loadNodes();
+            post('client/open', {}, function () { post('client/status', {}, cloudRender); });
+          }).catch(function (e2) { go.disabled = false; setStatus(L('连接失败：', 'Could not connect: ') + errorReason(e2.message), 'error'); });
+      });
+      csList.appendChild(settingRow(L('连接服务器', 'Connect a server'), L('连接后这个窗口打开服务器上的工作区，数据都在服务器上。', 'Once connected this window opens the server\'s workspace; the data stays on the server.'), form));
+    }
+    // Only the desktop application shows this section: its window opens the
+    // page with `client=1`, which the page remembers for this origin. A
+    // browser never gets the flag, so the section is not in its page at all.
+    if (!live || localStorage.getItem('troupeClient') === '1') post('client/status', {}, cloudRender); else cs.remove();
     // Nodes: the computers that run engines. Remote operation controls a
     // node; every signed-in device sees the same data, there is no
     // "switch device".
@@ -3222,7 +3297,7 @@ function renderWorkspaceMembers(card) {
     return;
   }
   members.forEach(function (m) {
-    var ctl = h('span'); ctl.style.cssText = 'display:inline-flex;gap:8px;align-items:center';
+    var ctl = h('span', 'row-actions'); ctl.style.cssText = 'display:inline-flex;gap:8px;align-items:center';
     ctl.appendChild(h('span', 'role', wsRoleLabel(m.role)));
     var isSelf = me && m.account === me.id;
     if (!isSelf && m.role !== 'owner') {
@@ -3376,15 +3451,17 @@ function renderSkillLibrary() {
   var admin = canManageWorkspace();
   if (!lib.length) card.appendChild(settingRow(L('还没有技能', 'No skills yet'), L('添加后可以在智能体编辑里启用。', 'Add one, then enable it on an agent.'), null));
   lib.forEach(function (sk) {
-    var meta = h('div', 'd');
+    // Meta on one line: the badge, then the count and the size, never split
+    // between a number and its unit.
+    var meta = h('div', 'd skill-meta');
     if (sk.scripts) meta.appendChild(h('span', 'tag', L('脚本', 'scripts')));
     var parts = [];
     if (typeof sk.files === 'number') parts.push(L(sk.files + ' 个文件', sk.files === 1 ? '1 file' : sk.files + ' files'));
     if (sk.bytes) parts.push(fmtSize(sk.bytes));
-    if (parts.length) meta.appendChild(h('span', null, parts.join(' · ')));
+    if (parts.length) meta.appendChild(h('span', 'skill-meta-num', parts.join(' · ')));
     var ctl = null;
     if (admin) {
-      ctl = h('span', 'skill-actions');
+      ctl = h('span', 'skill-actions row-actions');
       var rename = h('button', 'sm', L('改名', 'Rename'));
       rename.addEventListener('click', function () { renameSkill(sk); });
       var edit = h('button', 'sm', L('编辑', 'Edit'));
@@ -3393,9 +3470,21 @@ function renderSkillLibrary() {
       del.addEventListener('click', function () { deleteSkill(sk); });
       ctl.appendChild(rename); ctl.appendChild(edit); ctl.appendChild(del);
     }
-    var row = settingRow(sk.name, S(sk.description), ctl);
+    // The description shows three lines; a longer one gets an expander.
+    var desc = h('div', 'skill-desc'); desc.textContent = S(sk.description || '');
+    var row = settingRow(sk.name, desc, ctl);
+    row.classList.add('skill-row');
     row.querySelector('.txt').appendChild(meta);
     card.appendChild(row);
+    requestAnimationFrame(function () {
+      if (!desc.parentNode || desc.scrollHeight <= desc.clientHeight + 1) return;
+      var more = h('button', 'skill-more', L('展开', 'More'));
+      more.addEventListener('click', function () {
+        var open = desc.classList.toggle('open');
+        more.textContent = open ? L('收起', 'Less') : L('展开', 'More');
+      });
+      desc.parentNode.appendChild(more);
+    });
   });
   if (admin) {
     var fName = textField(L('技能名', 'Skill name'), 'skillName');
@@ -3925,6 +4014,8 @@ document.addEventListener('contextmenu', function (e) {
   var q = null;
   try { q = new URLSearchParams(location.search); } catch (e) {}
   if (q && q.get('tab')) settingsTab = q.get('tab');
+  // The desktop window marks its page once; the flag stays for this origin.
+  if (q && q.get('client') === '1') { try { localStorage.setItem('troupeClient', '1'); } catch (e) {} }
   if (q && q.get('lang') === 'en') lang = 'en';
   if (q && (q.get('theme') === 'light' || q.get('theme') === 'dark')) {
     document.documentElement.setAttribute('data-theme', q.get('theme'));
@@ -3941,6 +4032,16 @@ document.addEventListener('contextmenu', function (e) {
     if (demo === 'error') current.chat = 'build';
   } catch (e) { console.error('boot: demo fixture failed', e); }
   try { applyLang(); } catch (e) { console.error('boot: applyLang failed', e); }
+  // The desktop window opens the page with the session it saved for this
+  // server: adopt it into the cookie, then load the page without it.
+  if (q && q.get('session')) {
+    var handoff = q.get('session'); q.delete('session');
+    var rest = q.toString();
+    rawFetch('/api/account/adopt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: handoff }) })
+      .then(function (r) { return r.json(); }).then(function () { location.replace(location.pathname + (rest ? '?' + rest : '')); })
+      .catch(function () { location.replace(location.pathname + (rest ? '?' + rest : '')); });
+    return;
+  }
   try { show((q && q.get('view')) || 'chat', { chat: current.chat }); } catch (e) { console.error('boot: show failed', e); }
   // The roster comes from the Core before anything is edited: the
   // fixture agents never stand in for the owner's own.

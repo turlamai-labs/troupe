@@ -60,7 +60,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '
 // In-memory mock for the session and app routes the UI probes exercise. The
 // rest of the /api/* calls fall back to an empty ok response; the shell keeps
 // its fixtures when those fail.
-const mock = { reopenCalls: [], retryCalls: [], sessions: [], apps: [] };
+const mock = { reopenCalls: [], retryCalls: [], archiveCalls: [], sessions: [], apps: [] };
 function seedMock() {
   const now = Math.floor(Date.now() / 1000);
   mock.reopenCalls = [];
@@ -105,9 +105,16 @@ const server = http.createServer(async (req, res) => {
       const a = mock.apps.find((x) => x.id === body.id);
       if (a) a.status = 'building';
       payload = { ok: true, application: a || {} };
+    } else if (p === '/api/apps/archive') {
+      mock.archiveCalls.push(body.id);
+      const a = mock.apps.find((x) => x.id === body.id); if (a) a.archived = true;
+      payload = { ok: true };
+    } else if (p === '/api/apps/unarchive') {
+      const a = mock.apps.find((x) => x.id === body.id); if (a) a.archived = false;
+      payload = { ok: true };
     } else if (p === '/api/apps/change') payload = { ok: true };
-    else if (p === '/api/__mock') payload = { ok: true, reopenCalls: mock.reopenCalls, retryCalls: mock.retryCalls, sessions: mock.sessions };
-    else if (p === '/api/__reset') { seedMock(); payload = { ok: true }; }
+    else if (p === '/api/__mock') payload = { ok: true, reopenCalls: mock.reopenCalls, retryCalls: mock.retryCalls, archiveCalls: mock.archiveCalls, sessions: mock.sessions };
+    else if (p === '/api/__reset') { seedMock(); mock.archiveCalls.length = 0; payload = { ok: true }; }
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(payload));
     return;
@@ -562,6 +569,58 @@ async function appsChecks(width, label) {
   const openVisible = await evalJs(`!document.getElementById('appsOpenPane').hidden`);
   check(label + ': tapping an app opens its page', openVisible, '');
 
+  // The page fills the stage: no padding, border or radius around it, and
+  // the page wrapper spans the viewport.
+  const bleed = await evalJs(`(() => {
+    const f = document.querySelector('#appFrame'); if (!f) return null;
+    const w = f.querySelector('.web'); const fs = getComputedStyle(f); const st = document.querySelector('.app-stage'); const ss = getComputedStyle(st);
+    return { pad: ss.padding, border: fs.borderTopWidth, radius: fs.borderTopLeftRadius, bg: fs.backgroundColor,
+             w: w ? w.getBoundingClientRect().width : 0, vw: st.getBoundingClientRect().width,
+             noteHidden: getComputedStyle(document.querySelector('.app-stage .app-note')).display === 'none' };
+  })()`);
+  check(label + ': the application page fills the stage edge to edge',
+    !!bleed && bleed.pad === '0px' && bleed.border === '0px' && bleed.radius === '0px' && Math.abs(bleed.w - bleed.vw) <= 1,
+    JSON.stringify(bleed));
+  if (width < 720) check(label + ': no note above the page on a phone', !!bleed && bleed.noteHidden, JSON.stringify(bleed));
+
+  // The more button opens a menu and nothing else: a real tap on it leaves
+  // the application open and sends no archive; archiving asks first.
+  await evalJs(`fetch('/api/__reset', { method: 'POST' })`);
+  await sleep(100);
+  await evalJs(`(() => { const r = document.querySelector('#appsList .row-item'); if (r) r.click(); })()`);
+  await sleep(200);
+  const moreAt = await evalJs(`(() => { const b = document.querySelector('#appHead button[aria-label="更多操作"]'); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  check(label + ': the open application has a more button', !!moreAt, JSON.stringify(moreAt));
+  if (moreAt) {
+    await realClick(moreAt.x, moreAt.y);
+    const afterMore = await evalJs(`({ open: !document.getElementById('appsOpenPane').hidden, sheet: !!document.getElementById('sheet'), items: [...document.querySelectorAll('#sheet .sheet-menu-item')].map(b => b.textContent) })`);
+    check(label + ': tapping more keeps the application open and shows the menu', afterMore.open && afterMore.sheet, JSON.stringify(afterMore));
+    check(label + ': archive is the last item', /归档/.test(afterMore.items[afterMore.items.length - 1] || ''), JSON.stringify(afterMore.items));
+    const count = async () => (await (await fetch(`http://127.0.0.1:${serverPort}/api/__mock`, { method: 'POST' })).json()).archiveCalls.length;
+    check(label + ': tapping more sends no archive', (await count()) === 0, '');
+    const itemAt = await evalJs(`(() => { const b = [...document.querySelectorAll('#sheet .sheet-menu-item')].pop(); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    await realClick(itemAt.x, itemAt.y);
+    const confirmShown = await evalJs(`({ confirm: !!document.getElementById('confirm'), text: (document.getElementById('confirm') || {}).textContent || '' })`);
+    check(label + ': archive asks first', confirmShown.confirm && /归档这个应用/.test(confirmShown.text), JSON.stringify(confirmShown));
+    check(label + ': opening the confirmation sends no archive', (await count()) === 0, '');
+    const cancelAt = await evalJs(`(() => { const b = document.querySelector('#confirm button.quiet'); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, buttons: [...document.querySelectorAll('#confirm button')].map(x => x.className), sheet: !!document.getElementById('sheet') }; })()`);
+    check(label + ': the confirmation has a cancel button', !!cancelAt, JSON.stringify({ cancelAt, confirmShown }));
+    if (cancelAt) await realClick(cancelAt.x, cancelAt.y);
+    check(label + ': cancelling sends no archive', (await count()) === 0 && !(await evalJs(`!!document.getElementById('confirm')`)), '');
+    await realClick(moreAt.x, moreAt.y);
+    await sleep(200);
+    const sheet2 = await evalJs(`({ sheet: !!document.getElementById('sheet'), items: [...document.querySelectorAll('#sheet .sheet-menu-item')].map(b => b.textContent), open: !document.getElementById('appsOpenPane').hidden })`);
+    check(label + ': the menu opens again', sheet2.sheet && sheet2.open, JSON.stringify(sheet2));
+    await realClick(itemAt.x, itemAt.y);
+    await sleep(200);
+    const okAt = await evalJs(`(() => { const b = document.querySelector('#confirm button.destructive'); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    check(label + ': the confirmation opens again', !!okAt, JSON.stringify({ okAt, sheet2 }));
+    if (okAt) await realClick(okAt.x, okAt.y);
+    await sleep(200);
+    check(label + ': confirming archives once', (await count()) === 1, '');
+    await evalJs(`fetch('/api/__reset', { method: 'POST' })`);
+    await evalJs(`(() => { const b = document.querySelector('#appHead .back'); if (b) b.click(); })()`);
+  }
   await evalJs(`(() => { const b = document.querySelector('#appHead .back'); if (b) b.click(); })()`);
   await sleep(200);
   const after = await evalJs(`[...document.querySelectorAll('#appsList .row-item .name')].map(n => n.textContent.trim())`);
@@ -616,6 +675,8 @@ async function controlAuditChecks(width, label) {
 
 async function settingsChecks(width, label) {
   await open('/index.html?view=settings&tab=devices&lang=zh', width);
+  const cloud = await evalJs(`(() => { const c = [...document.querySelectorAll('.setting')].find(r => /云服务|已连接|连接服务器/.test(r.textContent)); return c ? c.textContent : null; })()`);
+  check(label + ': devices tab has the cloud service section', !!cloud, JSON.stringify(cloud));
   const fold = await evalJs(`(() => { const f = document.querySelector('details.sessions-fold'); return f ? { open: f.open, rows: document.querySelectorAll('.session-row').length } : null; })()`);
   check(label + ': sessions fold lists devices', !!fold && fold.rows >= 1, JSON.stringify(fold));
   await evalJs(`(() => { const f = document.querySelector('details.sessions-fold'); const s = f && f.querySelector('summary'); if (s) s.click(); })()`);

@@ -158,6 +158,12 @@
 (check-equal? (public-status signed-in) "200")
 (check-true (string-contains? signed-in "; Secure"))
 (define session (cadr (regexp-match #px"troupe_session=([a-f0-9]+)" signed-in)))
+;; The desktop window hands a saved session to the page: the page adopts
+;; it and the cookie carries it; an unknown session is refused.
+(define adopted (via-public "POST" "/api/account/adopt" (hash 'token session)))
+(check-equal? (public-status adopted) "200")
+(check-true (string-contains? adopted "troupe_session="))
+(check-equal? (public-status (via-public "POST" "/api/account/adopt" (hash 'token "no-such-session"))) "401")
 
 ;; An application page is served through the public entry for a signed-in
 ;; member only; the app server behind it answers for the app itself.
@@ -248,4 +254,11 @@
   (check-true (string-prefix? response "HTTP/1.1 200"))
   (check-true (string-contains? response "draft-only"))
   (check-equal? (length (history-load "chat-intake")) 2))))
+;; An app build answers its own permission request: the first allow option
+;; wins, an allow option without an id falls back to its kind, and a
+;; request with no allow option is refused (nothing is picked).
+(check-equal? (allow-build (hash 'options (list (hash 'optionId "deny" 'kind "other") (hash 'optionId "a1" 'kind "allow_once")))) "a1")
+(check-equal? (allow-build (hash 'options (list (hash 'optionId "" 'kind "allow_always")))) "allow_always")
+(check-false (allow-build (hash 'options (list (hash 'optionId "x" 'kind "other")))))
+(check-false (allow-build (hash)))
 (delete-directory/files scratch)

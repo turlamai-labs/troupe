@@ -450,6 +450,14 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 button.sm { height: var(--control-h-inline); padding: 0 var(--space-3); font-size: 13px; }
 button.sm svg { width: 14px; height: 14px; }
 .skill-actions { display: inline-flex; gap: var(--space-2); flex-wrap: wrap; justify-content: flex-end; }
+/* Skill library rows: a clear name, a secondary description held to three
+   lines, and one meta line whose number and unit never split. */
+.skill-row .l { font-weight: 600; }
+.skill-desc { color: var(--muted); font-size: 13px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.skill-desc.open { display: block; -webkit-line-clamp: unset; overflow: visible; }
+.skill-more { display: block; margin-top: 2px; padding: 4px 0; min-height: 0; height: auto; background: none; border: none; color: var(--accent); font-size: 13px; cursor: pointer; }
+.skill-meta { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); white-space: nowrap; }
+.skill-meta-num { overflow: hidden; text-overflow: ellipsis; }
 .icon-btn { width: var(--control-h); padding: 0; }
 
 input, select, textarea {
@@ -995,6 +1003,11 @@ td.files { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
 }
 .app-history .row-item { min-height: 44px; }
 .app-history .v { font-family: var(--mono); font-size: 12px; color: var(--muted); width: 52px; flex: none; }
+/* The connect-a-server form on the Devices page: one field a line, the
+   button at the end of the last line. */
+.cloud-form { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-2); width: min(100%, 320px); }
+.cloud-form .cloud-input { width: 100%; min-width: 0; }
+.cloud-form button { align-self: flex-end; }
 .app-stage {
   flex: 1;
   min-height: 0;
@@ -1152,6 +1165,10 @@ input, select, textarea { accent-color: var(--accent); }
   .settings-nav .nav-item { width: auto; white-space: nowrap; }
   .settings-body { padding: var(--space-4) var(--space-3); }
   .setting { flex-wrap: wrap; }
+  /* A row's buttons drop to their own line at the bottom of the card on
+     phones, right-aligned, so the description keeps the full width. */
+  .setting > .row-actions { flex-basis: 100%; width: 100%; justify-content: flex-end; }
+  .skill-more { min-height: 44px; padding: 8px 0; }
   .setting .stack { min-width: 0; width: 100%; }
   /* The quiet-period picker wraps under its label instead of squeezing the
      text column; the two time fields keep a full-width row. */

@@ -7,9 +7,10 @@
 (require glaze
          racket/random
          racket/runtime-path
+         racket/string
          "shared/engine/main.rkt"
-         (only-in "troupe/core/client-config.rkt" client-config client-connected? client-start-node!
-                  client-disconnect! token-valid? current-client-navigate)
+         (only-in "troupe/core/client-config.rkt" client-config client-connected? client-start-node! client-page-url
+                  client-disconnect! token-valid? current-client-navigate current-node)
          (only-in "troupe/core/account-id.rkt" shell-token))
 
 (define-runtime-path public "public")
@@ -32,12 +33,12 @@
 ;; service switches the window between the local page and a server's.
 (define troupe-window (box #f))
 (define troupe-window-url (box #f))
+(define (show-server! server)
+  (webview-navigate (unbox troupe-window)
+                    (if server (client-page-url server) (unbox troupe-window-url))))
 (void
  (current-client-navigate
-  (lambda (server)
-    (when (unbox troupe-window)
-      (webview-navigate (unbox troupe-window)
-                        (if server (string-append server "/") (unbox troupe-window-url)))))))
+  (lambda (server) (when (unbox troupe-window) (show-server! server)))))
 
 ;; A saved cloud connection starts this computer's node with the app.
 (void (when (and (client-connected?) (not (token-valid? (hash-ref (client-config) 'server "") (hash-ref (client-config) 'token ""))))
@@ -63,6 +64,24 @@
                          (lambda (wv u)
                            (set-box! troupe-window-url u)
                            (set-box! troupe-window wv)
+                           ;; The Window menu moves between this computer's
+                           ;; page and the connected server's; the server's
+                           ;; page is the window's when the app starts
+                           ;; connected, since that is what the connection is
+                           ;; for.
+                           (define server (and (client-connected?) (current-node) (hash-ref (client-config) 'server #f)))
+                           (webview-set-menu! wv
+                             (list (make-menu "窗口 / Window"
+                                     (list (make-menu-item "本地工作区 / This computer"
+                                                           #:id "local"
+                                                           #:action (lambda () (show-server! #f)))
+                                           (make-menu-item (if server
+                                                               (string-append "服务器工作区 / Server: " (regexp-replace #rx"^https?://" server ""))
+                                                               "服务器工作区 / Server workspace")
+                                                           #:id "server"
+                                                           #:enabled? (and server #t)
+                                                           #:action (lambda () (show-server! (hash-ref (client-config) 'server ""))))))))
+                           (when server (show-server! server))
                            (set-shell-appearance-setter!
                             (lambda (mode)
                               (webview-set-appearance! wv (string->symbol mode))))))])
