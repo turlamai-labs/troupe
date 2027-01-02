@@ -34,7 +34,7 @@
          "account-id.rkt"
          "connectors.rkt"
          "history.rkt"
-         "memory.rkt"
+         (only-in "memory.rkt" agent-notice agent-notice/skills agent-skills-dir agent-memory-dir agent-environment)
          (only-in "settings.rkt" workspace-instructions)
          "../engines/acp.rkt"
          "../engines/headless.rkt"
@@ -648,12 +648,21 @@
   (define local-engine (hash-ref remote 'engine))
   (define announce (current-node-announce))
   (when announce (announce remote))
+  ;; The node has neither the agent's memory directory nor its skills
+  ;; directory: the job's skills sit under .user_skills in the working
+  ;; directory, and nothing learned is written back.
+  (define (remote-notice)
+    (define notice (agent-notice engine-id agent-id))
+    (string-replace
+     (string-replace notice (path->string (agent-skills-dir agent-id)) ".user_skills")
+     (path->string (agent-memory-dir agent-id))
+     (format ".troupe-memory (not kept on this node; do not write memory here)")))
   (define agent-rules
     (string-trim
      (if agent-id
          (string-append (string-trim instructions)
                         (if (non-empty-string? (string-trim instructions)) "\n\n" "")
-                        (agent-notice engine-id agent-id))
+                        (remote-notice))
          instructions)))
   (define rules
     (string-trim (string-append (workspace-rules-prefix) agent-rules)))

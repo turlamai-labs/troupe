@@ -2271,7 +2271,10 @@ function liveAppFrame(a) {
     // one origin, so its own api/ fetches work; it still cannot reach
     // the shell (another origin) or anything on the network.
     fr.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups');
-    fr.src = a.url;
+    // On the web the loopback address is the server's own: the public
+    // entry serves the same page at /apps/<id>/ on this origin.
+    fr.src = /^http:\/\/127\.0\.0\.1:\d+\/apps\//.test(a.url) && !/^https?:\/\/127\.0\.0\.1/.test(location.origin)
+      ? a.url.replace(/^http:\/\/127\.0\.0\.1:\d+/, '') : a.url;
   } else {
     // No backend behind this version: the page is shown on its own.
     fr.setAttribute('sandbox', 'allow-scripts');

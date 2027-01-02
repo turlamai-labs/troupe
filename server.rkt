@@ -23,7 +23,9 @@
          racket/runtime-path
          racket/string
          racket/tcp
-         (only-in "troupe/core/accounts.rkt" accounts-load)
+         racket/list
+         (only-in "troupe/core/accounts.rkt" accounts-load session-account session-cookie-name)
+         (only-in "troupe/core/app-server.rkt" app-server-port)
          "shared/engine/main.rkt")
 
 (define-runtime-path public "public")
@@ -139,22 +141,52 @@
 ;; `token-thunk` is asked per connection for the capability cookie to add
 ;; (or #f for none), so a value that changes while the service runs is
 ;; read fresh.
+;; The application page route: /apps/<id>/... answers from the loopback
+;; app server instead of the shell, so a phone opens an application on
+;; the public domain. Only a signed-in member's browser (the session
+;; cookie) is let through; the app server itself checks nothing.
+(define (app-page-request? head)
+  (and (regexp-match #rx#"^GET /apps/[A-Za-z0-9_-]+(/|[?])" head) (app-server-port) #t))
+
+(define (signed-in? head)
+  (define cookie-line
+    (for/or ([line (in-list (string-split (bytes->string/latin-1 head) "\r\n"))])
+      (and (string-prefix? line "Cookie:") line)))
+  (define m (and cookie-line
+                 (regexp-match (string-append (regexp-quote session-cookie-name) "=([A-Za-z0-9]+)") cookie-line)))
+  (and m (session-account (second m)) #t))
+
+(define (refuse out status text)
+  (define body (string->bytes/utf-8 text))
+  (write-bytes (bytes-append (string->bytes/utf-8 (format "HTTP/1.1 ~a ~a\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ~a\r\nConnection: close\r\n\r\n" status (if (string=? status "401") "Unauthorized" "Not Found") (bytes-length body))) body) out)
+  (flush-output out))
+
 (define (proxy-connection in out target-port [token-thunk (lambda () #f)])
   (with-handlers ([exn:fail? (lambda (_) (void))])
-    (define-values (tin tout) (tcp-connect "127.0.0.1" target-port))
     (define-values (head rest) (read-head in))
-    (when (positive? (bytes-length head))
-      (write-bytes (rewrite-head head target-port (token-thunk)) tout)
-      (write-bytes rest tout)
-      (flush-output tout)
-      ;; The request body follows the head: the up thread copies the
-      ;; client's remaining bytes to the upstream's output port. Writing
-      ;; to the input port here would lose the body and leave the upstream
-      ;; waiting for it until its timeout.
-      (define up (thread (lambda () (with-handlers ([exn:fail? void]) (pump in tout)))))
-      (with-handlers ([exn:fail? void]) (pump tin out))
-      (kill-thread up))
-    (close-input-port tin) (close-output-port tout))
+    (cond [(not (positive? (bytes-length head))) (void)]
+          [(and (app-page-request? head) (not (signed-in? head)))
+           (refuse out "401" "sign in to open an application")]
+          [(app-page-request? head)
+           (define-values (tin tout) (tcp-connect "127.0.0.1" (app-server-port)))
+           (write-bytes (rewrite-head head (app-server-port)) tout)
+           (write-bytes rest tout)
+           (flush-output tout)
+           (with-handlers ([exn:fail? void]) (pump tin out))
+           (close-input-port tin) (close-output-port tout)]
+          [else
+           (define-values (tin tout) (tcp-connect "127.0.0.1" target-port))
+           (write-bytes (rewrite-head head target-port (token-thunk)) tout)
+           (write-bytes rest tout)
+           (flush-output tout)
+           ;; The request body follows the head: the up thread copies the
+           ;; client's remaining bytes to the upstream's output port. Writing
+           ;; to the input port here would lose the body and leave the upstream
+           ;; waiting for it until its timeout.
+           (define up (thread (lambda () (with-handlers ([exn:fail? void]) (pump in tout)))))
+           (with-handlers ([exn:fail? void]) (pump tin out))
+           (kill-thread up)
+           (close-input-port tin) (close-output-port tout)]))
   (with-handlers ([exn:fail? void]) (close-input-port in))
   (with-handlers ([exn:fail? void]) (close-output-port out)))
 

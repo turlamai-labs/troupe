@@ -312,6 +312,20 @@
 
 (check-true (hash-ref (node-event (hash 'type "chunk" 'text "你")) 'ok #f))
 (check-true (hash-ref (node-event (hash 'type "chunk" 'text "好")) 'ok #f))
+
+;; Files the node built for an application land under the conversation's
+;; directory; a path leaving apps/<id>/ is dropped.
+(check-true (hash-ref
+            (node-event (hash 'type "files"
+                              'files (list (hasheq 'path "apps/30/index.html" 'content "<h1>看板</h1>")
+                                           (hasheq 'path "apps/30/../../escape.txt" 'content "x")
+                                           (hasheq 'path "notes/keep.txt" 'content "x"))))
+                      'ok #f))
+(define built-dir (build-path root "accounts" acct-id "workspaces" default-workspace-id "work" conv))
+(define built-page (build-path built-dir "apps" "30" "index.html"))
+(check-equal? (file->string built-page) "<h1>看板</h1>")
+(check-false (file-exists? (build-path built-dir "apps" "escape.txt")))
+(check-false (file-exists? (build-path built-dir "notes" "keep.txt")))
 (check-true (hash-ref (node-event
                         (hash 'type "tool" 'tool (hasheq 'toolCallId "t1" 'title "git log" 'kind "execute" 'status "completed")))
                       'ok #f))
