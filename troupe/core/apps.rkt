@@ -39,6 +39,7 @@
          apps-all
          apps-reset!
          find-app
+         app-scope
          application->value
          application-source-path
          application-entry-path
@@ -105,7 +106,22 @@
 
 (define (turn-running? id) (hash-has-key? active-turns id))
 
+;; The custodian build threads run under: the server's, not a page
+;; connection's, so the turn survives the response that started it.
+(define app-custodian (current-custodian))
+
 (define stored-apps (make-hash))   ;; apps file -> stored record list
+;; The account and workspace each application id belongs to: the loopback
+;; app server has no request scope of its own and reads the record
+;; through this.
+(define app-scopes (make-hash))
+(define scope-parameters (list current-account current-workspace-id current-apps-file current-history-dir))
+(define (remember-app-scope! a)
+  (hash-set! app-scopes (application-id a)
+             (for/list ([p (in-list scope-parameters)]) (cons p (p)))))
+;; The parameter values that were in force where the application was
+;; loaded, as a list to parameterize with.
+(define (app-scope id) (hash-ref app-scopes id #f))
 
 (define (apps-dir)
   (build-path (path-only (current-apps-file)) "apps"))
@@ -231,6 +247,7 @@
   (define others (for/list ([o (in-list (apps-all))] #:unless (string=? (application-id o) (application-id a))) o))
   (define saved (append others (list a)))
   (hash-set! stored-apps (current-apps-file) saved)
+  (remember-app-scope! a)
   (save-apps! saved)
   a)
 
@@ -238,13 +255,15 @@
   (define file (current-apps-file))
   (unless (hash-has-key? stored-apps file)
     (define loaded (apps-load))
-    (hash-set! stored-apps file (or loaded '())))
+    (hash-set! stored-apps file (or loaded '()))
+    (for-each remember-app-scope! (hash-ref stored-apps file)))
   (hash-ref stored-apps file))
 
 ;; Forgets what was loaded, so the next read loads the stored records
 ;; again; tests use it to start from their own file.
 (define (apps-reset!)
-  (hash-clear! stored-apps))
+  (hash-clear! stored-apps)
+  (hash-clear! app-scopes))
 
 (define (apps-listed)
   (filter (lambda (a) (not (application-archived a))) (apps-all)))
@@ -415,7 +434,10 @@ The page itself is still shown in a sandbox that cannot reach Troupe's own pages
   ;; and its outcome write back to this account's files, not the defaults.
   (define snapshot (account-snapshot (current-account) (current-workspace-id)))
   (hash-set! active-turns id #t)
-  (thread
+  ;; The build outlives the request that started it: a thread under the
+  ;; connection's custodian is shut down with the response before it runs.
+  (parameterize ([current-custodian app-custodian])
+   (thread
    (lambda ()
      (dynamic-wind
       void
@@ -441,7 +463,7 @@ The page itself is still shown in a sandbox that cannot reach Troupe's own pages
                       (if (string=? (application-status next) "failed")
                           (struct-copy application next [error (format "the turn ended without an entry page in ~a" (application-source a))])
                           next))])))))
-      (lambda () (hash-remove! active-turns id))))))
+      (lambda () (hash-remove! active-turns id)))))))
 
 ;; A "building" record with no running turn was interrupted (server restart,
 ;; archived mid-turn, dead thread): mark it failed with a retry prompt.

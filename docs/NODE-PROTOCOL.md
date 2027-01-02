@@ -52,6 +52,7 @@ nodeId 不属于当前账号 → 404 `no such node`。
 - `chunk` `{text}`：回复的一块，转给页面的流。
 - `tool` `{tool:{id,name,status,input,...}}`：工具调用，原样转给页面（与本地 ACP 的 tool 事件同形）。页面展开面板防御式读取可选细节：`command/cmd`、`output/out`、`exitCode`、`duration/ms`、`startedAt/atStart`、`endedAt/atEnd`、`thought/text`；回流未带这些字段时对应区域留空，页面不自行补数据。
 - `question` `{question:{id,title,options:[{id,label}],...}}`：引擎提问。服务器把它登记为该对话的待答问题，页面用 `api/chat/answer` 回答；节点随后用 `/api/node/answer` 取回答。服务器立即响应 `{ok:true}`。历史 question 记录带所选 `answer`（optionId 或 `refused`），页面据此渲染已决态；live 选项为 `{optionId,name,kind}`。
+- `files` `{files:[{path,content}]}`：节点为应用构建出的文件，在 `done` 之前发。`path` 相对会话目录，必须以 `apps/<id>/` 开头、只用 `/`、不含 `..`；文本文件、单个 ≤4 MB。服务器把它们写进该账号工作区的会话目录（与本地引擎产出的位置相同），应用据此完成第一版。不合规则的路径静默丢弃。
 - `done` `{stopReason}`：回合正常结束，服务器写历史（agent 条目，内容为全部 chunk 拼接）。
 - `error` `{message}`：回合失败，服务器写 error 条目并把 message 抛给页面流（error 事件）。节点在启动引擎前先核对 runtimes：技能需要的运行时在本机缺失时，不启动引擎，直接发一条 error 事件正常结束任务（不是超时），message 形如 `节点「<节点名>」缺少 Racket（技能 <技能名> 需要它）；在这台电脑上安装后重试，或换一个节点`；缺多个运行时/技能时用 `、` 罗列，复数用「它们」。页面标题显示出错，可重试。
 jobId 不属于本节点 → 404 `no such job`；任务在中枢已结束（超时或取消）→ `{ok:false, code:"job-cancelled", jobId, cancelled:true}`，而不是静默 404。

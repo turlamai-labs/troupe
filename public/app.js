@@ -2271,7 +2271,10 @@ function liveAppFrame(a) {
     // one origin, so its own api/ fetches work; it still cannot reach
     // the shell (another origin) or anything on the network.
     fr.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups');
-    fr.src = a.url;
+    // On the web the loopback address is the server's own: the public
+    // entry serves the same page at /apps/<id>/ on this origin.
+    fr.src = /^http:\/\/127\.0\.0\.1:\d+\/apps\//.test(a.url) && !/^https?:\/\/127\.0\.0\.1/.test(location.origin)
+      ? a.url.replace(/^http:\/\/127\.0\.0\.1:\d+/, '') : a.url;
   } else {
     // No backend behind this version: the page is shown on its own.
     fr.setAttribute('sandbox', 'allow-scripts');
@@ -2292,7 +2295,8 @@ function appBackendStrip(a, b) {
   bar.setAttribute('data-log', (b.log || []).join('\n'));
   var label = { absent: L('没有后端，页面自己运行', 'No backend; the page runs on its own'), stopped: L('后端已停止，用到工具时会自动启动', 'Backend stopped; starts again when a tool is called'),
     starting: L('后端正在启动…', 'Backend starting…'), running: L('后端运行中', 'Backend running'), failed: L('后端启动失败', 'Backend failed') }[b.state] || b.state;
-  bar.appendChild(h('span', 'pill ' + (b.state === 'running' ? 'ok' : (b.state === 'failed' ? 'err' : 'idle')), S(b.state || 'absent')));
+  var pill = { absent: L('无后端', 'none'), stopped: L('已停止', 'stopped'), starting: L('启动中', 'starting'), running: L('运行中', 'running'), failed: L('失败', 'failed') }[b.state] || b.state;
+  bar.appendChild(h('span', 'pill ' + (b.state === 'running' ? 'ok' : (b.state === 'failed' ? 'err' : 'idle')), S(pill)));
   bar.appendChild(h('span', 'l', label));
   if (b.error) { var e = h('span', 'err'); e.textContent = b.error; bar.appendChild(e); }
   bar.appendChild(h('span', 'grow'));

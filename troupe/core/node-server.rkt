@@ -20,6 +20,7 @@
          racket/async-channel
          racket/file
          racket/list
+         racket/path
          racket/set
          racket/string
          (only-in "../engines/registry.rkt" engine-by-id engine-name engine)
@@ -27,14 +28,14 @@
          (only-in "account-id.rkt" current-account current-workspace-id default-workspace-id)
          (only-in "accounts.rkt" troupe-root session-account session-close! session-close-by-id! session-prefix
                   account-default-node account-set-default-node!
-                  find-workspace workspace-admin?)
+                  find-workspace workspace-admin? with-workspace)
          (only-in "account-http.rkt" request-session-token request-admin current-http-request
                   read-only-response)
          (only-in "entitlements.rkt" workspace-expired? node-available?)
          (only-in "chat.rkt" current-question-timeout
                   current-remote-claim current-remote-start current-remote-wait
                   current-remote-cancel current-remote-answer)
-         (only-in "history.rkt" history-append! history-summary)
+         (only-in "history.rkt" history-append! history-summary current-history-dir)
          (only-in "settings.rkt" setting-ref)
          (only-in "skills.rkt" read-workspace-skill read-workspace-skill-runtime
                   read-workspace-skill-dispatch))
@@ -401,6 +402,8 @@
             'question (box #f)
             'sinks (hasheq 'on-chunk on-chunk 'on-question on-question 'on-tool on-tool)
             'lastEvent (box (current-seconds))
+            'workspace (current-workspace-id)
+            'account (current-account)
             'outcome (box #f)))
   (call-with-semaphore jobs-lock (lambda () (hash-set! jobs job-id job)))
   (define rec (lookup-node (current-account) node-id))
@@ -661,6 +664,24 @@
      (history-append! conversation event)
      (define on-tool (hash-ref sinks 'on-tool #f))
      (when on-tool (on-tool event))]
+    [("files")
+     ;; Files the node built for an application under apps/<id>/, written
+     ;; into the conversation's directory as a local engine would have.
+     (for ([f (in-list (hash-ref body 'files '()))]
+           #:when (hash? f))
+       (define rel (hash-ref f 'path ""))
+       (define content (hash-ref f 'content ""))
+       (when (and (non-empty-string? rel)
+                  (regexp-match? #rx"^apps/[^/]+/" rel)
+                  (not (string-contains? rel "\\"))
+                  (not (for/or ([part (in-list (explode-path rel))]) (equal? part 'up)))
+                  (<= (string-length content) 4000000))
+         (with-workspace (hash-ref job 'account (current-account)) (hash-ref job 'workspace default-workspace-id)
+           (lambda ()
+             (define file (build-path (current-history-dir) conversation rel))
+             (make-directory* (path-only file))
+             (with-output-to-file file #:exists 'replace
+               (lambda () (display content)))))))]
     [("question")
      (define q (hash-ref body 'question (hasheq)))
      (define options

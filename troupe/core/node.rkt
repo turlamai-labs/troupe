@@ -21,7 +21,8 @@
          "../engines/status.rkt"
          "../engines/default-model.rkt"
          "chat.rkt"
-         "runtime.rkt")
+         "runtime.rkt"
+         racket/path)
 
 (provide node-login!
          start-node!
@@ -342,7 +343,20 @@
   ;; Long-polls for the owner's answer to the engine's question.
   ;; Returns the chosen option id, or #f when the job finished unanswered;
   ;; a null optionId without finished means keep waiting.
-  (define (wait-answer node-id jobId)
+  ;; Every file under the conversation's apps/ directory: {path, content}
+  ;; with the path relative to the conversation, text files up to 4 MB.
+  (define (built-app-files conversation)
+    (define base (build-path (current-workspace) conversation))
+    (define root (build-path base "apps"))
+    (if (directory-exists? root)
+        (for/list ([f (in-list (find-files file-exists? root))]
+                   #:when (and (<= (file-size f) 4000000)
+                               (not (regexp-match? #rx"\\.(png|jpg|jpeg|gif|webp|zip|woff2?|ttf|exe)$" (path->string f)))))
+          (hasheq 'path (string-replace (path->string (find-relative-path base f)) "\\" "/")
+                  'content (file->string f)))
+        '()))
+
+(define (wait-answer node-id jobId)
     (let loop ()
       (define res (post-json server token "/api/node/answer"
                              (hasheq 'nodeId node-id 'jobId jobId)
@@ -442,6 +456,11 @@
                                     'vault job-vault 'secretsIni job-secrets)])
               ((current-node-run-turn) engine conversation text on-chunk on-question
                                        on-tool instructions agent-id)))
+          ;; An application built on this node lives here only; its files
+          ;; go back with the turn so the hub can serve them.
+          (define built (built-app-files conversation))
+          (unless (null? built)
+            (event! node-id jobId conversation 'files (hasheq 'files built)))
           (event! node-id jobId conversation 'done
                   (hasheq 'stopReason (hash-ref result 'stopReason "")))
           (finish-poller)

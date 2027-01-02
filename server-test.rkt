@@ -158,6 +158,11 @@
 (check-equal? (public-status signed-in) "200")
 (check-true (string-contains? signed-in "; Secure"))
 (define session (cadr (regexp-match #px"troupe_session=([a-f0-9]+)" signed-in)))
+
+;; An application page is served through the public entry for a signed-in
+;; member only; the app server behind it answers for the app itself.
+(check-equal? (public-status (via-public "GET" "/apps/30/")) "401")
+(check-equal? (public-status (via-public "GET" "/apps/nobody/" #f (list (cons "Cookie" (string-append "troupe_session=" session))))) "404")
 (define no-session (public-json (via-public "POST" "/api/agents")))
 (check-equal? (hash-ref no-session 'code) "account-required")
 (define with-session (public-json (via-public "POST" "/api/agents" #f (list (cons "X-Troupe-Session" session)))))
