@@ -12,7 +12,8 @@
          (only-in "accounts.rkt" troupe-root)
          "node.rkt")
 
-(provide token-valid?
+(provide token-status
+         token-valid?
          client-config-file
          client-config
          client-connected?
@@ -77,16 +78,21 @@
       (format "~a/?session=~a&client=1" (client-server-root server) token)
       (string-append (client-server-root server) "/?client=1")))
 
-;; Asks the server whether the saved token still opens the account.
-(define (token-valid? server token)
-  (with-handlers ([exn:fail? (lambda (_) #f)])
+;; Asks the server whether the saved token still opens the account:
+;; 'valid, 'invalid (the server answered and refused it), or 'unreachable
+;; (no answer: the server may be restarting, so the saved connection stays).
+(define (token-status server token)
+  (with-handlers ([exn:fail:network? (lambda (_) 'unreachable)]
+                  [exn:fail? (lambda (_) 'invalid)])
     (define in (post-pure-port (string->url (string-append (client-server-root server) "/api/account/me"))
                                #""
                                (list (format "X-Troupe-Session: ~a" token)
                                      "Content-Type: application/json")))
     (define body (with-handlers ([exn:fail? (lambda (_) #f)]) (string->jsexpr (port->string in))))
     (close-input-port in)
-    (and (hash? body) (equal? (hash-ref body 'ok #f) #t))))
+    (if (and (hash? body) (equal? (hash-ref body 'ok #f) #t)) 'valid 'invalid)))
+
+(define (token-valid? server token) (eq? (token-status server token) 'valid))
 
 ;; After a connect the window shows the server's page; the shell
 ;; installs this (main.rkt and client.rkt own the webview).
