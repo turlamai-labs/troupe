@@ -10,7 +10,7 @@
          racket/string
          "shared/engine/main.rkt"
          (only-in "troupe/core/client-config.rkt" client-config client-connected? client-start-node! client-page-url
-                  client-disconnect! token-valid? current-client-navigate current-node)
+                  client-disconnect! token-valid? token-status current-client-navigate current-node)
          (only-in "troupe/core/account-id.rkt" shell-token))
 
 (define-runtime-path public "public")
@@ -41,7 +41,10 @@
   (lambda (server) (when (unbox troupe-window) (show-server! server)))))
 
 ;; A saved cloud connection starts this computer's node with the app.
-(void (when (and (client-connected?) (not (token-valid? (hash-ref (client-config) 'server "") (hash-ref (client-config) 'token ""))))
+;; Only a server that refuses the token ends the connection; a server
+;; that cannot be reached right now keeps it.
+(void (when (and (client-connected?)
+                 (eq? 'invalid (token-status (hash-ref (client-config) 'server "") (hash-ref (client-config) 'token ""))))
          (client-disconnect!)))
 (void (client-start-node!))
 
