@@ -251,6 +251,9 @@ async function agentMenuFlow(width, label) {
 
   await realClick(more.x, more.y);
   await waitFor(async () => (await evalJs('!!document.querySelector(".sheet, .menu")')) === true);
+  // The menu mounts a frame after the opening tap and ignores taps for a
+  // short while, so an item always takes a tap of its own.
+  await sleep(450);
   const menuText = await evalJs(`[...document.querySelectorAll('.sheet-menu-item, .menu-item')].map(b => b.textContent.trim()).join('|')`);
   check(label + ': menu offers 编辑智能体', /编辑智能体/.test(menuText), menuText);
 
@@ -593,6 +596,13 @@ async function appsChecks(width, label) {
   check(label + ': the open application has a more button', !!moreAt, JSON.stringify(moreAt));
   if (moreAt) {
     await realClick(moreAt.x, moreAt.y);
+    // A second tap at the same place right after the menu opened (a
+    // double tap, or an event the browser derives from the tap) picks
+    // nothing.
+    await realClick(moreAt.x, moreAt.y);
+    await sleep(500);
+    const doubleTap = await evalJs(`({ confirm: !!document.getElementById('confirm'), sheet: !!document.getElementById('sheet') })`);
+    check(label + ': a second tap right after opening the menu picks nothing', doubleTap.sheet && !doubleTap.confirm, JSON.stringify(doubleTap));
     const afterMore = await evalJs(`({ open: !document.getElementById('appsOpenPane').hidden, sheet: !!document.getElementById('sheet'), items: [...document.querySelectorAll('#sheet .sheet-menu-item')].map(b => b.textContent) })`);
     check(label + ': tapping more keeps the application open and shows the menu', afterMore.open && afterMore.sheet, JSON.stringify(afterMore));
     check(label + ': archive is the last item', /归档/.test(afterMore.items[afterMore.items.length - 1] || ''), JSON.stringify(afterMore.items));
@@ -600,6 +610,7 @@ async function appsChecks(width, label) {
     check(label + ': tapping more sends no archive', (await count()) === 0, '');
     const itemAt = await evalJs(`(() => { const b = [...document.querySelectorAll('#sheet .sheet-menu-item')].pop(); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
     await realClick(itemAt.x, itemAt.y);
+    await sleep(500);
     const confirmShown = await evalJs(`({ confirm: !!document.getElementById('confirm'), text: (document.getElementById('confirm') || {}).textContent || '' })`);
     check(label + ': archive asks first', confirmShown.confirm && /归档这个应用/.test(confirmShown.text), JSON.stringify(confirmShown));
     check(label + ': opening the confirmation sends no archive', (await count()) === 0, '');
@@ -608,11 +619,11 @@ async function appsChecks(width, label) {
     if (cancelAt) await realClick(cancelAt.x, cancelAt.y);
     check(label + ': cancelling sends no archive', (await count()) === 0 && !(await evalJs(`!!document.getElementById('confirm')`)), '');
     await realClick(moreAt.x, moreAt.y);
-    await sleep(200);
+    await sleep(500);
     const sheet2 = await evalJs(`({ sheet: !!document.getElementById('sheet'), items: [...document.querySelectorAll('#sheet .sheet-menu-item')].map(b => b.textContent), open: !document.getElementById('appsOpenPane').hidden })`);
     check(label + ': the menu opens again', sheet2.sheet && sheet2.open, JSON.stringify(sheet2));
     await realClick(itemAt.x, itemAt.y);
-    await sleep(200);
+    await sleep(500);
     const okAt = await evalJs(`(() => { const b = document.querySelector('#confirm button.destructive'); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
     check(label + ': the confirmation opens again', !!okAt, JSON.stringify({ okAt, sheet2 }));
     if (okAt) await realClick(okAt.x, okAt.y);
@@ -625,6 +636,26 @@ async function appsChecks(width, label) {
   await sleep(200);
   const after = await evalJs(`[...document.querySelectorAll('#appsList .row-item .name')].map(n => n.textContent.trim())`);
   check(label + ': opening an app does not archive it (list unchanged)', JSON.stringify(before) === JSON.stringify(after), JSON.stringify({ before, after }));
+
+  // The new-app form and an open application own a history entry: the
+  // browser's back closes them instead of leaving the page.
+  const h0 = await evalJs('history.length');
+  await evalJs(`document.getElementById('addApp').click()`);
+  await sleep(150);
+  const draftOpen = await evalJs(`({ shown: !document.getElementById('appDraft').hidden, entry: history.state && history.state.troupe, len: history.length })`);
+  check(label + ': the new-app form pushes a history entry', draftOpen.shown && draftOpen.entry === 'apps-panel', JSON.stringify({ h0, draftOpen }));
+  await evalJs(`history.back()`);
+  await sleep(300);
+  const draftClosed = await evalJs(`({ shown: !document.getElementById('appDraft').hidden, len: history.length })`);
+  check(label + ': back closes the new-app form', !draftClosed.shown && draftClosed.len === h0, JSON.stringify(draftClosed));
+  await evalJs(`(() => { const r = document.querySelector('#appsList .row-item'); if (r) r.click(); })()`);
+  await sleep(150);
+  const appEntry = await evalJs(`({ open: !document.getElementById('appsOpenPane').hidden, entry: history.state && history.state.troupe })`);
+  check(label + ': an open application owns a history entry', appEntry.open && appEntry.entry === 'apps-panel', JSON.stringify(appEntry));
+  await evalJs(`history.back()`);
+  await sleep(300);
+  const appClosed = await evalJs(`!document.getElementById('appsListPane').hidden`);
+  check(label + ': back returns from an application to the list', appClosed, '');
 }
 
 async function welcomeChecks(width, label) {
