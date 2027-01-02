@@ -2785,11 +2785,11 @@ function renderSettings() {
         var openBtn = h('button', 'sm', L('打开服务器工作区', 'Open the server workspace'));
         openBtn.addEventListener('click', function () { openBtn.disabled = true; post('client/open', {}, function (r) { openBtn.disabled = false; if (r && r.ok === false) setStatus(L('打不开服务器页面', 'Could not open the server page'), 'error'); }); });
         act.appendChild(openBtn);
-        var offBtn = h('button', 'sm', L('断开，只在本机使用', 'Disconnect, use this computer only')); offBtn.style.color = 'var(--danger)';
+        var offBtn = h('button', 'sm', L('断开，只在本地使用', 'Disconnect, use this computer only')); offBtn.style.color = 'var(--danger)';
         offBtn.addEventListener('click', function () { offBtn.disabled = true; post('client/disconnect', {}, function () { loadNodes(); post('client/status', {}, cloudRender); }); });
         act.appendChild(offBtn);
         csList.appendChild(settingRow(L('已连接 ', 'Connected to ') + host, S(j.account) + (j.device ? ' · ' + S(j.device) : ''), act));
-        if (j.node && j.node.state) csList.appendChild(settingRow(L('本机节点', 'This computer as a node'), S(j.node.state), null));
+        if (j.node && j.node.state) csList.appendChild(settingRow(L('本地节点', 'This computer as a node'), S(j.node.state), null));
         return;
       }
       var form = h('form', 'cloud-form');

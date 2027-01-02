@@ -566,9 +566,9 @@ async function appsChecks(width, label) {
   // the page wrapper spans the viewport.
   const bleed = await evalJs(`(() => {
     const f = document.querySelector('#appFrame'); if (!f) return null;
-    const w = f.querySelector('.web'); const fs = getComputedStyle(f); const ss = getComputedStyle(document.querySelector('.app-stage'));
+    const w = f.querySelector('.web'); const fs = getComputedStyle(f); const st = document.querySelector('.app-stage'); const ss = getComputedStyle(st);
     return { pad: ss.padding, border: fs.borderTopWidth, radius: fs.borderTopLeftRadius, bg: fs.backgroundColor,
-             w: w ? w.getBoundingClientRect().width : 0, vw: innerWidth,
+             w: w ? w.getBoundingClientRect().width : 0, vw: st.getBoundingClientRect().width,
              noteHidden: getComputedStyle(document.querySelector('.app-stage .app-note')).display === 'none' };
   })()`);
   check(label + ': the application page fills the stage edge to edge',

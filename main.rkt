@@ -72,7 +72,7 @@
                            (define server (and (client-connected?) (current-node) (hash-ref (client-config) 'server #f)))
                            (webview-set-menu! wv
                              (list (make-menu "窗口 / Window"
-                                     (list (make-menu-item "本机工作区 / This computer"
+                                     (list (make-menu-item "本地工作区 / This computer"
                                                            #:id "local"
                                                            #:action (lambda () (show-server! #f)))
                                            (make-menu-item (if server
