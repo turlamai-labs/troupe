@@ -28,6 +28,11 @@ pack_server() {
   rm -rf "$OUT/troupe-server-$SHA"
   mkdir -p "$REL/collections"
   cp -R server.rkt VERSION public shared troupe app "$REL/"
+  # The page's script and stylesheet carry the release in their URL, so a
+  # browser never keeps the previous release's page code.
+  sed -i.bak -e "s#href=\"shared.css\"#href=\"shared.css?v=$SHA\"#" \
+             -e "s#src=\"app.js\"#src=\"app.js?v=$SHA\"#" "$REL/public/index.html"
+  rm -f "$REL/public/index.html.bak"
   # Multi-collection packages: the named directory inside the package is
   # the collection. Single-collection packages: the package root is.
   for spec in glaze:glaze keel:keel waybill:waybill mcp-stdio:.; do

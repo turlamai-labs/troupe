@@ -603,7 +603,7 @@ function archiveApp(a, back) {
       if (j.ok) setStatusAction(S(a.name) + L('已归档', ' archived'), L('撤销', 'Undo'), function () {
         post('apps/unarchive', { id: a.id }, function (u) { setStatus(u.ok ? S(a.name) + L('已恢复', ' restored') : appErrorText(u.error)); if (u.ok && current.view === 'apps') renderApps(); });
       });
-      current.app = null; if (current.view === 'apps') renderApps();
+      appsPanelClose(); if (current.view === 'apps') renderApps();
     });
   });
 }
@@ -660,14 +660,19 @@ function confirmDialog(opts) {
     if (opts.body) card.appendChild(h('p', 'sub', opts.body));
     var row = h('div', 'confirm-row');
     var cancel = h('button', 'quiet', L('取消', 'Cancel')); var ok = h('button', opts.danger ? 'destructive' : 'primary', opts.ok || L('确定', 'OK'));
-    function done(v) { o.remove(); document.removeEventListener('keydown', key, true); if (opts.back && opts.back.focus) opts.back.focus(); resolve(v); }
+    var gone = false;
+    function done(v) { gone = true; o.remove(); document.removeEventListener('keydown', key, true); if (opts.back && opts.back.focus) opts.back.focus(); resolve(v); }
     function key(e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); } }
-    cancel.addEventListener('click', function () { done(false); });
-    ok.addEventListener('click', function () { done(true); });
+    // The dialog mounts on the next frame and ignores clicks for a moment:
+    // the tap that opened it (and any second event the browser derives from
+    // it) must land on nothing.
+    var opened = 0;
+    function settle() { return Date.now() - opened >= 350; }
+    cancel.addEventListener('click', function () { if (settle()) done(false); });
+    ok.addEventListener('click', function () { if (settle()) done(true); });
     row.appendChild(cancel); row.appendChild(ok); card.appendChild(row); o.appendChild(card);
     document.addEventListener('keydown', key, true);
-    document.body.appendChild(o);
-    cancel.focus();
+    requestAnimationFrame(function () { if (gone) return; document.body.appendChild(o); opened = Date.now(); cancel.focus(); });
   });
 }
 // Bottom sheet: backdrop + panel, used for row menus and confirmations.
@@ -691,7 +696,7 @@ function openSheet(opts) {
         var b = h('button', 'sheet-menu-item' + (m.danger ? ' danger' : ''), m.label);
         // The item is its own target: the tap that opened the sheet ended on
         // the caller's button, so no opening gesture can reach this handler.
-        b.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); close(); m.fn(); });
+        b.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); if (!settle()) return; close(); m.fn(); });
         menu.appendChild(b);
       });
       body.appendChild(menu);
@@ -701,21 +706,29 @@ function openSheet(opts) {
       var acts = h('div', 'sheet-actions');
       opts.actions.forEach(function (a) {
         var b = h('button', a.danger ? 'destructive' : (a.primary ? 'primary' : 'quiet'), a.label);
-        b.addEventListener('click', function () { close(); a.fn(); });
+        b.addEventListener('click', function () { if (!settle()) return; close(); a.fn(); });
         acts.appendChild(b);
       });
       panel.appendChild(acts);
     }
-    var opened = Date.now();
+    // The sheet mounts on the next frame, after the click that opened it has
+    // finished dispatching, and ignores clicks on the backdrop and on its
+    // own items for a moment: no event derived from the opening tap can
+    // close it or pick an item. An item always needs its own tap.
+    var opened = 0;
+    function settle() { return Date.now() - opened >= 350; }
     function close() { o.remove(); document.removeEventListener('keydown', key, true); resolve(false); }
     function key(e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } }
-    // The tap that opened the sheet is still finishing when it appears;
-    // it must not also close it.
-    back.addEventListener('click', function () { if (Date.now() - opened < 250) return; close(); });
+    back.addEventListener('click', function () { if (settle()) close(); });
     document.addEventListener('keydown', key, true);
     o.appendChild(back); o.appendChild(panel);
-    document.body.appendChild(o);
-    var first = panel.querySelector('input, select, button'); if (first) first.focus();
+    requestAnimationFrame(function () {
+      if (closed) return;
+      document.body.appendChild(o); opened = Date.now();
+      var first = panel.querySelector('input, select, button'); if (first) first.focus();
+    });
+    var closed = false; var origClose = close;
+    close = function () { closed = true; origClose(); };
   });
 }
 function renameChat(c) {
@@ -2042,8 +2055,43 @@ function renderApps() {
   if (live) { loadApps(function () { renderAppsNow(); }); return; }
   renderAppsNow();
 }
+// An open app panel or the new-app form owns one history entry, so the
+// browser's back gesture closes it instead of leaving the page.
+var appsPanelEntry = null;
+function appsPanelPush(kind, id) {
+  if (appsPanelEntry) return;
+  appsPanelEntry = { troupe: 'apps-panel', kind: kind, id: id || '' };
+  try { history.pushState(appsPanelEntry, ''); } catch (e) { appsPanelEntry = null; }
+}
+function appsPanelClosed() {
+  appsPanelEntry = null;
+  current.app = null; appDraft = false; appHistoryOpen = false;
+  $('draftText').value = ''; $('draftName').value = '';
+  if (current.view === 'apps') renderApps();
+}
+// Closes the open panel; with a history entry the close happens on the
+// popstate that follows, so the entry is consumed.
+function appsPanelClose() {
+  if (appsPanelEntry) { history.back(); return; }
+  appsPanelClosed();
+}
+window.addEventListener('popstate', function (e) {
+  var st = e.state;
+  if (current.view !== 'apps') { appsPanelEntry = null; return; }
+  if (st && st.troupe === 'apps-panel') {
+    // Forward navigation reopens what the entry names.
+    appsPanelEntry = st;
+    if (st.kind === 'draft') { appDraft = true; current.app = null; }
+    else if (appById(st.id)) { current.app = st.id; appDraft = false; }
+    else appsPanelClosed();
+    renderApps();
+    return;
+  }
+  if (appsPanelEntry) appsPanelClosed();
+});
 function renderAppsNow() {
   var open = current.app && appById(current.app);
+  if (open || appDraft) appsPanelPush(open ? 'app' : 'draft', open ? open.id : '');
   $('nApps').textContent = String(apps.length);
   renderSideApps();
   if (live) { appTimers.forEach(clearTimeout); appTimers = []; }
@@ -2163,8 +2211,9 @@ function renderAppsList() {
   if (live) renderLiveArtifacts(box, !apps.length);
 }
 $('addApp').addEventListener('click', function () {
-  appDraft = !appDraft; renderAppsList(); if (appDraft) $('draftText').focus(); });
-$('draftCancel').addEventListener('click', function () { appDraft = false; renderAppsList(); });
+  if (appDraft) { appsPanelClose(); return; }
+  appDraft = true; renderAppsList(); if (appDraft) $('draftText').focus(); });
+$('draftCancel').addEventListener('click', appsPanelClose);
 $('draftStart').addEventListener('click', function () {
   var text = $('draftText').value.trim(); if (!text) { $('draftText').focus(); return; }
   var owner = $('draftOwner').value || 'assistant'; var o = agentById(owner);
@@ -2207,7 +2256,7 @@ function renderAppOpen(a) {
   var o = appOwner(a);
   var head = $('appHead'); head.textContent = '';
   var back = h('button', 'quiet icon-btn back'); back.setAttribute('aria-label', L('返回应用列表', 'Back to apps')); back.appendChild(icon('back'));
-  back.addEventListener('click', function () { appHistoryOpen = false; current.app = null; renderApps(); });
+  back.addEventListener('click', appsPanelClose);
   head.appendChild(back);
   head.appendChild(h('span', 'app-tile lg', S(a.glyph)));
   head.appendChild(h('span', 'name', S(a.name)));
