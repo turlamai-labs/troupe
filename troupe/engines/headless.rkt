@@ -29,7 +29,10 @@
   (for ([pair (in-list extra-env)])
     (environment-variables-set! env (string->bytes/utf-8 (car pair)) (string->bytes/utf-8 (cdr pair))))
   (define-values (proc out _in err)
-    (parameterize ([current-environment-variables env])
+    (parameterize ([current-environment-variables env]
+                 ;; The engine gets a group of its own, so a kill ends
+                 ;; whatever it started as well.
+                 [subprocess-group-enabled #t])
       (apply subprocess #f #f #f (car command) args)))
   (hash-set! processes conversation proc)
   ;; stderr is drained while stdout is read, so a chatty process cannot
@@ -51,14 +54,21 @@
            (thread (lambda ()
                      (let copy ()
                        (define b (make-bytes 4096))
-                       (define n (read-bytes! b out))
+                       ;; read-bytes! waits for a full buffer or EOF on a
+                       ;; pipe; this returns as soon as anything arrived.
+                       (define n (read-bytes-avail! b out))
                        (channel-put pieces (if (eof-object? n) n (subbytes b 0 n)))
                        (when (exact-positive-integer? n) (copy))))))
          (let drain ()
            (define v (sync/timeout (acp-idle-timeout) pieces))
            (cond [(not v) (set! idle-killed? #t) (subprocess-kill proc #t)
-                  ;; The ended engine closes stdout: the reader reports it.
-                  (sync/timeout 10 pieces)]
+                  ;; The ended engine closes stdout; what it wrote before
+                  ;; that still counts.
+                  (let end ([v (sync/timeout 10 pieces)])
+                    (cond [(not v) (void)]
+                          [(eof-object? v) (void)]
+                          [else (write-bytes v (current-output-port) 0 (bytes-length v))
+                                (end (sync/timeout 10 pieces))]))]
                  [(eof-object? v) (void)]
                  [else (write-bytes v (current-output-port) 0 (bytes-length v)) (drain)]))
          (kill-thread reader-out)))))

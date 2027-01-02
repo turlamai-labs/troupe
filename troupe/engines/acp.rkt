@@ -215,7 +215,8 @@
       ;; Claude Code to run). The child gets them with its copy of the
       ;; environment; the app's own environment is left as it was.
       (call-with-environment environment
-                             (lambda () (apply subprocess #f #f #f (launch-command exe (cdr cmd)))))))
+                             (lambda () (parameterize ([subprocess-group-enabled #t])
+                               (apply subprocess #f #f #f (launch-command exe (cdr cmd))))))))
   ;; subprocess yields (process child-stdout child-stdin pid): the
   ;; engine's stdout is what we read, its stdin is what we write.
   (define c (acp-conn p o i pid (make-hash) 0 (make-semaphore 1) on-update on-permission #t
