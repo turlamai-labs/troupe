@@ -1,0 +1,43 @@
+/* ============================================================
+   Troupe site.css — per-site sections only.
+   Shared frame lives in family.css (site-kit); do not duplicate.
+   ============================================================ */
+
+.terminal {
+    margin-top: 44px;
+    background: #1E1E22;
+    border-radius: var(--kit-radius-m);
+    box-shadow: var(--kit-shadow-lift);
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    text-align: left;
+}
+.terminal-bar {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 11px 14px;
+    background: rgba(255, 255, 255, 0.045);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+.terminal-bar i { width: 11px; height: 11px; border-radius: 50%; background: rgba(255, 255, 255, 0.22); }
+.terminal-bar i:nth-child(1) { background: #FF5F57; }
+.terminal-bar i:nth-child(2) { background: #FEBC2E; }
+.terminal-bar i:nth-child(3) { background: #28C840; }
+.terminal-bar span {
+    flex: 1;
+    text-align: center;
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.45);
+    font-family: var(--kit-font-mono);
+    margin-right: 54px;
+}
+.terminal pre { margin: 0; padding: 20px 22px; overflow-x: auto; }
+.terminal code {
+    font-family: var(--kit-font-mono);
+    font-size: 13px;
+    line-height: 1.75;
+    color: rgba(255, 255, 255, 0.86);
+    white-space: pre;
+}
+.terminal .prompt { color: #C792EA; font-weight: 700; }

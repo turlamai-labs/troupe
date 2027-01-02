@@ -1,0 +1,21 @@
+# Racket
+compiled/
+*.zo
+*.dep
+*~
+\#*
+.\#*
+
+# Prototype screenshots (regenerate with capture.rkt)
+design/prototype/shots/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Build output
+dist/
+
+# glaze build scratch
+.glaze-build/
+glaze-build-entry.rkt

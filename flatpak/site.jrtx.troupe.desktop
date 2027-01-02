@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Troupe
+GenericName=Resident AI members
+Comment=A crew of AI members that keep working on schedule and come to you for decisions
+Exec=Troupe
+Icon=site.jrtx.troupe
+Terminal=false
+Categories=Development;Network;
