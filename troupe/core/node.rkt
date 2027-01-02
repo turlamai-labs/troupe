@@ -124,14 +124,14 @@
 (define (platform-name)
   (case (system-type 'os)
     [(windows) "windows"]
-    [(macos) "macos"]
+    [(macos macosx) "macos"]
     [else "linux"]))
 
 ;; Title-case form the HTTP UA and the session device name use.
 (define (platform-title)
   (case (system-type 'os)
     [(windows) "Windows"]
-    [(macos) "macOS"]
+    [(macos macosx) "macOS"]
     [else "Linux"]))
 
 ;; ---------- HTTP ----------------------------------------------------------------------------
