@@ -344,17 +344,27 @@
   ;; Returns the chosen option id, or #f when the job finished unanswered;
   ;; a null optionId without finished means keep waiting.
   ;; Every file under the conversation's apps/ directory: {path, content}
-  ;; with the path relative to the conversation, text files up to 4 MB.
+  ;; Files the turn wrote inside the conversation's directory, sent back
+  ;; so the hub holds what a local engine would have produced. Text files
+  ;; up to 4 MB; the injected skills and memory, dot entries and binaries
+  ;; stay on the node.
   (define (built-app-files conversation)
     (define base (build-path (current-workspace) conversation))
-    (define root (build-path base "apps"))
-    (if (directory-exists? root)
-        (for/list ([f (in-list (find-files file-exists? root))]
+    (if (directory-exists? base)
+        (for/list ([f (in-list (find-files file-exists? base))]
                    #:when (and (<= (file-size f) 4000000)
-                               (not (regexp-match? #rx"\\.(png|jpg|jpeg|gif|webp|zip|woff2?|ttf|exe)$" (path->string f)))))
+                               (not (for/or ([part (in-list (explode-path (find-relative-path base f)))])
+                                      (or (equal? part 'up)
+                                          (regexp-match? #rx"^\\." (path->string part)))))
+                               (not (regexp-match? #rx"\\.(png|jpg|jpeg|gif|webp|zip|woff2?|ttf|exe|pdf)$" (path->string f)))
+                               (utf8-text? f)))
           (hasheq 'path (string-replace (path->string (find-relative-path base f)) "\\" "/")
                   'content (file->string f)))
         '()))
+  (define (utf8-text? f)
+    (with-handlers ([exn:fail? (lambda (_) #f)])
+      (file->string f)
+      #t))
 
 (define (wait-answer node-id jobId)
     (let loop ()
