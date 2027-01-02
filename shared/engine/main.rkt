@@ -711,7 +711,9 @@
   ;; for the preview.
   [(POST "api/apps" #:returns GValue)
    (apps)
-   (hasheq 'ok #t 'artifacts (artifacts) 'applications (map live-app-value (apps-now)))]
+   ;; Archived applications ride along so the page can list them for restoring.
+   (hasheq 'ok #t 'artifacts (artifacts) 'applications (map live-app-value (apps-now))
+          'archived (map live-app-value (filter apps:application-archived (apps:apps-all))))]
 
   [(POST "api/apps/file" #:returns GValue)
    (apps-file [conversation GString] [name GString])

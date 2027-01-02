@@ -1978,7 +1978,7 @@ if (live) loadSchedules(function () { if (current.view === 'schedules') renderSc
 // the product: the page gets no bridge to the Core. Every change request is a
 // new version of the owning Agent's build conversation; older versions can
 // be restored.
-var appDraft = false, appHistoryOpen = false, appTimers = [];
+var appDraft = false, appHistoryOpen = false, appTimers = [], archivedApps = [];
 function appPill(a) {
   if (a.state === 'waiting') return pill('needs', L('等待节点上线', 'Waiting for node'));
   if (a.state === 'building') return pill('working', L('制作中', 'Building'));
@@ -2104,6 +2104,7 @@ function loadApps(after) {
   fetch('/api/apps', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
     liveArtifacts = j.artifacts || [];
     apps = (j.applications || []).map(fromServerApp);
+    archivedApps = (j.archived || []).map(fromServerApp);
     if (after) after();
   }).catch(function () { liveArtifacts = []; if (after) after(); });
 }
@@ -2209,10 +2210,32 @@ function renderAppsList() {
     box.appendChild(b);
   });
   if (live) renderLiveArtifacts(box, !apps.length);
+  // Archived applications leave every list except this one, with a way back.
+  if (live && archivedApps.length) {
+    var arch = h('div', 'archived-agents archived-apps');
+    arch.appendChild(h('div', 'section-label', L('已归档的应用', 'Archived applications')));
+    archivedApps.forEach(function (a) {
+      var row = h('div', 'archived-row');
+      row.appendChild(h('span', 'avatar', S(a.glyph || '?')));
+      var t = h('span', 't'); var l1 = h('span', 'l1'); l1.appendChild(h('span', 'name', S(a.name))); t.appendChild(l1);
+      t.appendChild(h('span', 'l2', a.state === 'ready' ? 'v' + a.v : L('制作失败 · 重试', 'Failed · Retry')));
+      row.appendChild(t);
+      var restore = h('button', 'quiet sm', L('恢复', 'Restore'));
+      restore.addEventListener('click', function () {
+        post('apps/unarchive', { id: a.id }, function (u) {
+          setStatus(u.ok ? S(a.name) + L('已恢复', ' restored') : appErrorText(u.error));
+          if (u.ok && current.view === 'apps') renderApps();
+        });
+      });
+      row.appendChild(restore);
+      arch.appendChild(row);
+    });
+    box.appendChild(arch);
+  }
 }
 $('addApp').addEventListener('click', function () {
   if (appDraft) { appsPanelClose(); return; }
-  appDraft = true; renderAppsList(); if (appDraft) $('draftText').focus(); });
+  appDraft = true; appsPanelPush('draft'); renderAppsList(); if (appDraft) $('draftText').focus(); });
 $('draftCancel').addEventListener('click', appsPanelClose);
 $('draftStart').addEventListener('click', function () {
   var text = $('draftText').value.trim(); if (!text) { $('draftText').focus(); return; }
