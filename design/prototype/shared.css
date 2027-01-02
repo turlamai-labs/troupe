@@ -1160,7 +1160,9 @@ input, select, textarea { accent-color: var(--accent); }
   .split.no-detail .list-pane { display: flex; }
   .split:not(.no-detail) .list-pane { display: none; }
   .list-pane .list-head { padding: 0 var(--space-2); }
-  .settings { grid-template-columns: minmax(0, 1fr); }
+  .settings { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  /* A long path in a field wraps instead of running past the card edge. */
+  .field .mono { overflow-wrap: anywhere; word-break: break-all; }
   .settings-nav { flex-direction: row; overflow-x: auto; border-right: none; border-bottom: 1px solid var(--border); padding: var(--space-2); }
   .settings-nav .nav-item { width: auto; white-space: nowrap; }
   .settings-body { padding: var(--space-4) var(--space-3); }

@@ -2771,7 +2771,7 @@ function saveEngineModels(rec, area, btn) {
     .catch(function (e) { btn.disabled = false; setStatus(L('保存失败：' + errorReason(e.message), 'Could not save: ' + errorReason(e.message)), 'error'); });
 }
 function renderSettings() {
-  var TAB_TITLES = { engines: L('引擎', 'Engines'), connectors: L('连接', 'Connectors'), channels: L('渠道', 'Channels'), notify: L('通知', 'Notifications'), access: L('访问', 'Access'), devices: L('设备', 'Devices'), account: L('工作区与外观', 'Workspace and appearance'), platform: L('平台管理', 'Platform') };
+  var TAB_TITLES = { skills: L('技能库', 'Skills'), engines: L('引擎', 'Engines'), connectors: L('连接', 'Connectors'), channels: L('渠道', 'Channels'), notify: L('通知', 'Notifications'), access: L('访问', 'Access'), devices: L('设备', 'Devices'), account: L('工作区与外观', 'Workspace and appearance'), platform: L('平台管理', 'Platform') };
   $('settingsTitle').textContent = TAB_TITLES[settingsTab] || '';
   // The platform admin tab only exists for account-level platform admins.
   var navPlatform = $('navPlatform');
@@ -3163,7 +3163,7 @@ function renderSettings() {
     if (live) fetch('/api/health').then(function (r) { return r.json(); }).then(function (j) { if (!updReleaseUrl && upd.className === 'pill idle' && j.version) upd.textContent = 'v' + j.version; });
     var updBtn = h('button', 'sm', L('检查更新', 'Check for updates'));
     var updReleaseUrl = '';
-    var updCtl = h('span'); updCtl.style.cssText = 'display:inline-flex;align-items:center;gap:8px'; updCtl.appendChild(upd); updCtl.appendChild(updBtn);
+    var updCtl = h('span', 'row-actions'); updCtl.style.cssText = 'display:inline-flex;align-items:center;gap:8px'; updCtl.appendChild(upd); updCtl.appendChild(updBtn);
     updBtn.addEventListener('click', function () {
       if (updReleaseUrl) { if (live) post('app/open-url', { url: updReleaseUrl }, function () {}); return; }
       upd.className = 'pill working'; upd.textContent = L('检查中…', 'Checking…'); updBtn.disabled = true;
