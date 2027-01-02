@@ -2056,7 +2056,7 @@ function openArtifact(f) {
       var body = $('detailBody'); body.textContent = '';
       if (file.kind === 'text' && /\.(html?|svg)$/i.test(f.name)) {
         // A produced page runs on its own: sandboxed, no access to the app.
-        var fr = document.createElement('iframe'); fr.setAttribute('sandbox', ''); fr.style.cssText = 'width:100%;height:100%;border:0;background:#fff';
+        var fr = document.createElement('iframe'); fr.setAttribute('sandbox', ''); fr.style.cssText = 'width:100%;height:100%;border:0;background:transparent';
         fr.srcdoc = file.text; body.appendChild(fr); return;
       }
       if (file.kind === 'image') { var img = document.createElement('img'); img.style.maxWidth = '100%'; img.src = 'data:image/' + (f.name.split('.').pop() || 'png') + ';base64,' + file.data; body.appendChild(img); return; }
@@ -2179,6 +2179,13 @@ function renderAppOpen(a) {
   head.appendChild(appPill(a));
   head.appendChild(h('span', 'owner', L('负责：', 'Built by ') + S(o.name)));
   head.appendChild(h('span', 'grow'));
+  // The same page on its own tab, for the full screen.
+  if (a.state === 'ready' && (a.url || a.backend)) {
+    var ext = h('button', 'quiet icon-btn'); ext.type = 'button'; ext.setAttribute('aria-label', L('在新标签页打开', 'Open in a new tab'));
+    ext.appendChild(icon('external')); ext.title = L('在新标签页打开', 'Open in a new tab');
+    ext.addEventListener('click', function (e) { e.stopPropagation(); window.open(appPageUrl(a.url), '_blank', 'noopener'); });
+    head.appendChild(ext);
+  }
   var hist = h('button', 'quiet sm'); hist.appendChild(icon('history'));
   hist.appendChild(h('span', 'history-label', a.history.length ? L('历史 · ', 'History · ') + a.history.length + L(' 版', ' versions') : L('历史', 'History')));
   hist.setAttribute('aria-expanded', appHistoryOpen ? 'true' : 'false');
@@ -2264,7 +2271,7 @@ function liveAppFrame(a) {
   var w = h('div', 'web'); w.style.padding = '0';
   var fr = document.createElement('iframe');
   fr.setAttribute('title', S(a.name));
-  fr.style.cssText = 'width:100%;height:100%;border:0;background:#fff';
+  fr.style.cssText = 'width:100%;height:100%;border:0;background:transparent';
   if (a.url) {
     // Served from the loopback server: the page and its backend share
     // one origin, so its own api/ fetches work; it still cannot reach
@@ -2272,8 +2279,7 @@ function liveAppFrame(a) {
     fr.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups');
     // On the web the loopback address is the server's own: the public
     // entry serves the same page at /apps/<id>/ on this origin.
-    fr.src = /^http:\/\/127\.0\.0\.1:\d+\/apps\//.test(a.url) && !/^https?:\/\/127\.0\.0\.1/.test(location.origin)
-      ? a.url.replace(/^http:\/\/127\.0\.0\.1:\d+/, '') : a.url;
+    fr.src = appPageUrl(a.url);
   } else {
     // No backend behind this version: the page is shown on its own.
     fr.setAttribute('sandbox', 'allow-scripts');
@@ -2287,6 +2293,14 @@ function liveAppFrame(a) {
 }
 // The backend strip under an open app: what it is doing, its last
 // lines when it failed, and a way to stop it.
+// Where an application's page loads from: on the web the loopback
+// address is the server's own and the public entry serves it on this
+// origin; the shell opens the loopback address directly.
+function appPageUrl(url) {
+  return /^http:\/\/127\.0\.0\.1:\d+\/apps\//.test(url) && !/^https?:\/\/127\.0\.0\.1/.test(location.origin)
+    ? url.replace(/^http:\/\/127\.0\.0\.1:\d+/, '') : url;
+}
+
 function appBackendStrip(a, b) {
   var bar = h('div', 'app-backend');
   b = b || { state: 'absent' };

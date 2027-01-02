@@ -1001,23 +1001,25 @@ td.files { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
   overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-4) var(--space-6);
-  background: var(--bg-alt);
+  gap: 0;
+  padding: 0;
+  background: var(--bg);
 }
 .app-note { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: var(--space-2); flex: none; }
 .app-note svg { width: 14px; height: 14px; flex: none; }
+/* The application's page fills the stage edge to edge; the page keeps
+   its own margins. Nothing of Troupe frames it. */
 .app-frame {
   flex: 1;
   min-height: 320px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
-  background: var(--surface-1);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   overflow: auto;
   display: flex;
   flex-direction: column;
 }
-.app-frame > .web { flex: 1; min-height: 0; }
+.app-frame > .web { flex: 1; min-height: 0; width: 100%; margin: 0; max-width: none; }
 /* A card an app answered with, in the conversation: Troupe's look. */
 .app-card { margin: var(--space-2) 0 var(--space-4); max-width: 30rem; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface-1); overflow: hidden; }
 .app-card-head { display: flex; align-items: center; gap: var(--space-2); padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--muted); }
@@ -1172,8 +1174,11 @@ input, select, textarea { accent-color: var(--accent); }
   #viewApps .page-head .sub { display: none; }
   #appHead .app-tile, #appHead .owner, #appHead .history-label { display: none; }
   .app-history { right: var(--space-2); left: var(--space-2); width: auto; }
-  .app-stage { padding: var(--space-3); }
+  /* On a phone the application is the screen below its head: no note,
+     no composer, no padding; the page is edited from its conversation. */
+  .app-stage { padding: 0; }
   .app-frame { min-height: 240px; }
+  .apps-open .app-note, .apps-open .app-backend, .apps-open .composer-wrap { display: none; }
   .web { padding: 16px; }
   #appsList .row-item .side .when { display: none; }
   /* 16px inputs stop iOS from zooming on focus; every tap target reaches 44. */
