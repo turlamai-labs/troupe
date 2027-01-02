@@ -16,6 +16,7 @@
 ;; and enforced by the adapter's authorization policy, not here.
 
 (require keel/operation
+         (prefix-in id: "account-id.rkt")
          keel/schema
          keel/value
          racket/format
@@ -24,10 +25,12 @@
          (only-in "history.rkt" history-append! history-load history-entries history-summary)
          "agents.rkt"
          (only-in "memory.rkt" agent-dirs-delete!)
+         (only-in "skills.rkt" list-workspace-skills)
          "delivery.rkt"
          "apps.rkt"
          (only-in "app-backends.rkt" backend-state-value backend-stop! backend-has?)
          (only-in "app-tools.rkt" call-app-tool!)
+         (only-in "node-server.rkt" node-claim)
          "version.rkt")
 
 (provide troupe-schema
@@ -44,7 +47,7 @@
 ;; The schema the operation types reference. Revision bumps whenever a
 ;; record, enum, parameter or result changes in a way adapters must notice.
 (define troupe-schema
-  (make-app-schema "io.turlamai.troupe.core" 10
+  (make-app-schema "io.turlamai.troupe.core" 11
                    #:records
                    (list (schema-record "Agent"
                                         (list (schema-field "id" String)
@@ -54,6 +57,7 @@
                                               (schema-field "state" (reference-type "AgentState"))
                                               (schema-field "description" String)
                                               (schema-field "instructions" String)
+                                              (schema-field "skills" (list-type String))
                                               (schema-field "archived" Bool)))
                          (schema-record "Status"
                                         (list (schema-field "version" String)
@@ -117,7 +121,7 @@
                    #:enums
                    (list (schema-enum "AgentState" '(idle working needs offline))
                          (schema-enum "ConversationState" '(running ended))
-                         (schema-enum "AppState" '(building ready failed))
+                         (schema-enum "AppState" '(building waiting ready failed))
                          (schema-enum "AppBackendState" '(absent installing stopped starting running failed)))))
 
 ;; Applications get their turns the same way the chat operation does:
@@ -126,7 +130,28 @@
  (lambda (agent conversation text)
    (define m (find-any-agent agent))
    (unless m (error 'app-build "no agent named ~a" agent))
-   (chat-turn! (agent-engine m) conversation text void #f #f (agent-instructions m) (agent-id m))))
+   ;; The owner asked for this build: writes and commands inside the app's
+   ;; directory are allowed without a confirmation nobody is watching.
+   (chat-turn! (agent-engine m) conversation text void allow-build #f (agent-instructions m)
+               (agent-id m) (agent-model m) (agent-skills m))))
+
+;; Answers a build turn's permission request with the engine's first
+;; allow option; with none on offer the request is refused.
+(define (allow-build params)
+  (for/first ([o (in-list (hash-ref params 'options '()))]
+              #:when (member (hash-ref o 'kind "") '("allow_once" "allow_always" "allow")))
+    (define id (hash-ref o 'optionId ""))
+    (if (non-empty-string? id) id (hash-ref o 'kind "allow_once"))))
+
+;; A remote engine needs an online node to claim; a local engine runs in
+;; process. No claim means the app waits instead of starting a doomed turn.
+(current-app-can-run?
+ (lambda (agent)
+   (define m (find-any-agent agent))
+   (and m
+        (with-handlers ([exn:fail? (lambda (_) #f)])
+          (node-claim (agent-engine m))
+          #t))))
 
 ;; Every application the owner sees, each brought up to date with its
 ;; files first; the one changed last comes first.
@@ -134,6 +159,12 @@
   (for/fold ([t 0]) ([v (in-list (application-versions a))]) (max t (list-ref v 1))))
 
 (define (apps-now)
+  (apps-reconcile!)
+  ;; Waiting builds start once a node comes online and the list is read.
+  (for ([a (in-list (apps-listed))])
+    (when (and (string=? (application-status a) "waiting")
+               ((current-app-can-run?) (application-agent a)))
+      (application-retry! a)))
   (define shown
     (for/list ([a (in-list (apps-listed))])
       (with-handlers ([exn:fail? (lambda (_) a)]) (application-sync! a))))
@@ -163,15 +194,26 @@
 ;; thread is seen by every thread; current-agents is only an override
 ;; for tests. The first roster is the stored one, or the fresh-install
 ;; one when nothing was stored yet.
-(define stored-roster (box (or (load-agents) (default-agents))))
+;; Each account reads its own file the first time it asks, so a server
+;; restart keeps every account's agents instead of the fresh-install set.
+(define rosters (make-hash))
+;; Cache keyed by account and workspace: an account's roster in one
+;; workspace never shows through into another.
+(define (roster-key) (cons (id:current-account) (id:current-workspace-id)))
+(define (roster-box)
+  (define key (roster-key))
+  (or (hash-ref rosters key #f)
+      (let ([b (box (or (load-agents) (default-agents)))])
+        (hash-set! rosters key b)
+        b)))
 (define current-agents (make-parameter #f))
-(define (agents-now) (or (current-agents) (unbox stored-roster)))
+(define (agents-now) (or (current-agents) (unbox (roster-box))))
 
 ;; The roster in memory as a test wants it: the fresh-install one, or
 ;; the one the test names. Tests that count on several agents call this
 ;; first, with current-agents-file pointing at a file of their own so
 ;; the owner's roster is not written.
-(define (roster-reset! [roster (default-agents)]) (set-box! stored-roster roster))
+(define (roster-reset! [roster (default-agents)]) (set-box! (roster-box) roster))
 
 ;; The roster store. Every change replaces one agent in the box and
 ;; writes the whole file, so two surfaces editing different agents
@@ -179,7 +221,7 @@
 (define (agents-store! m)
   (define others (for/list ([o (in-list (agents-now))] #:unless (string=? (agent-id o) (agent-id m))) o))
   (define agents (append others (list m)))
-  (set-box! stored-roster agents)
+  (set-box! (roster-box) agents)
   (save-agents! agents)
   m)
 
@@ -189,7 +231,7 @@
 ;; directories. The caller makes sure nothing refers to it any more.
 (define (agents-remove! id)
   (define agents (for/list ([o (in-list (agents-now))] #:unless (string=? (agent-id o) id)) o))
-  (set-box! stored-roster agents)
+  (set-box! (roster-box) agents)
   (save-agents! agents)
   (agent-dirs-delete! id))
 
@@ -215,7 +257,8 @@
               (with-handlers ([exn:fail? (lambda (err)
                                            (history-append! conversation
                                                              (hash 'type "error" 'text (exn-message err))))])
-                (chat-turn! (agent-engine m) conversation text void #f #f (agent-instructions m) (agent-id m))))))
+                (chat-turn! (agent-engine m) conversation text void #f #f (agent-instructions m)
+               (agent-id m) (agent-model m) (agent-skills m))))))
   (hash-set! started-turns conversation th)
   (hash "conversation" conversation "state" (conversation-state conversation)))
 
@@ -245,6 +288,7 @@
         "state" (symbol->string (agent-state m))
         "description" (agent-description m)
         "instructions" (agent-instructions m)
+        "skills" (agent-skills m)
         "archived" (agent-archived m)))
 
 ;; The agents every read surface shows: those not archived.
@@ -258,9 +302,23 @@
 
 (define not-found "not-found")
 (define invalid-argument "invalid-argument")
+;; A skill the agent names is not in the workspace library.
+(define no-such-skill "no-such-skill")
 ;; The app exists but cannot do what was asked right now: its backend
 ;; failed to start or did not answer.
 (define unavailable "unavailable")
+
+;; A list of strings from an operation input, or the empty list when the
+;; field is absent or not a list.
+(define (input-name-list input key)
+  (define v (hash-ref input key #f))
+  (if (list? v) (filter string? v) '()))
+
+;; The first requested skill name absent from the workspace library, or
+;; #f when every name is known.
+(define (unknown-skill-name names)
+  (define known (for/list ([s (in-list (list-workspace-skills))]) (hash-ref s 'name)))
+  (for/or ([n (in-list names)]) (and (not (member n known)) n)))
 
 (define (delivery-action proc)
   (with-handlers ([exn:fail? (lambda (e)
@@ -315,27 +373,36 @@
                           (schema-parameter "engine" String)
                           (schema-parameter "model" (optional-type String))
                           (schema-parameter "description" (optional-type String))
-                          (schema-parameter "instructions" (optional-type String)))
+                          (schema-parameter "instructions" (optional-type String))
+                          (schema-parameter "skills" (optional-type (list-type String))))
                     (reference-type "Agent")
-                    (list invalid-argument)
+                    (list invalid-argument no-such-skill)
                     #:description "Add an agent to the troupe and store it. The id is made from the name."
                     #:permission 'write
                     #:handler
                     (lambda (input)
                       (define name (string-trim (hash-ref input "name")))
-                      (if (string=? name "")
-                          (make-app-error invalid-argument "an agent needs a name" (hash "name" ""))
-                          (let ([taken (map agent-id (agents-now))])
-                            (agent-record
-                             (agents-create!
-                              (agent (fresh-agent-id name taken)
-                                      name
-                                      (hash-ref input "engine")
-                                      (or (hash-ref input "model" #f) "default")
-                                      'idle
-                                      (or (hash-ref input "description" #f) "")
-                                      (or (hash-ref input "instructions" #f) "")
-                                      #f)))))))
+                      (define skills (input-name-list input "skills"))
+                      (define unknown (unknown-skill-name skills))
+                      (cond
+                        [(string=? name "")
+                         (make-app-error invalid-argument "an agent needs a name" (hash "name" ""))]
+                        [unknown
+                         (make-app-error no-such-skill (format "no such skill ~a" unknown)
+                                         (hash "skill" unknown))]
+                        [else
+                         (let ([taken (map agent-id (agents-now))])
+                           (agent-record
+                            (agents-create!
+                             (agent (fresh-agent-id name taken)
+                                     name
+                                     (hash-ref input "engine")
+                                     (or (hash-ref input "model" #f) "default")
+                                     'idle
+                                     (or (hash-ref input "description" #f) "")
+                                     (or (hash-ref input "instructions" #f) "")
+                                     #f
+                                     skills))))])))
     (make-operation "agents.update"
                     (list (schema-parameter "id" String)
                           (schema-parameter "name" (optional-type String))
@@ -343,20 +410,29 @@
                           (schema-parameter "model" (optional-type String))
                           (schema-parameter "description" (optional-type String))
                           (schema-parameter "instructions" (optional-type String))
-                          (schema-parameter "archived" (optional-type Bool)))
+                          (schema-parameter "archived" (optional-type Bool))
+                          (schema-parameter "skills" (optional-type (list-type String))))
                     (reference-type "Agent")
-                    (list not-found invalid-argument)
+                    (list not-found invalid-argument no-such-skill)
                     #:description "Change the stored settings of an agent; a field left out keeps its value."
                     #:permission 'write
                     #:handler
                     (lambda (input)
                       (define m (find-any-agent (hash-ref input "id")))
                       (define given-name (hash-ref input "name" #f))
+                      (define given-skills (hash-ref input "skills" #f))
+                      (define skills (if (list? given-skills)
+                                          (filter string? given-skills)
+                                          (agent-skills m)))
+                      (define unknown (and (list? given-skills) (unknown-skill-name skills)))
                       (cond [(not m)
                              (make-app-error not-found (format "no agent named ~a" (hash-ref input "id"))
                                              (hash "id" (hash-ref input "id")))]
                             [(and given-name (string=? (string-trim given-name) ""))
                              (make-app-error invalid-argument "an agent needs a name" (hash "id" (hash-ref input "id")))]
+                            [unknown
+                             (make-app-error no-such-skill (format "no such skill ~a" unknown)
+                                             (hash "skill" unknown))]
                             [else
                              (agent-record
                               (agents-store!
@@ -366,7 +442,8 @@
                                               #:model (hash-ref input "model" (agent-model m))
                                               #:description (hash-ref input "description" (agent-description m))
                                               #:instructions (hash-ref input "instructions" (agent-instructions m))
-                                              #:archived (hash-ref input "archived" (agent-archived m)))))])))
+                                              #:archived (hash-ref input "archived" (agent-archived m))
+                                              #:skills skills)))])))
     (make-operation "agents.archive"
                     (list (schema-parameter "id" String))
                     (reference-type "Agent")
@@ -427,7 +504,8 @@
                           (let* ([reply ""]
                                  [result (chat-turn! (agent-engine m) (hash-ref input "conversation") (hash-ref input "text")
                                                      (lambda (piece) (set! reply (string-append reply piece)))
-                                                     #f #f (agent-instructions m) (agent-id m))])
+                                                     #f #f (agent-instructions m) (agent-id m)
+                                                     (agent-model m) (agent-skills m))])
                             (hash "conversation" (hash-ref input "conversation")
                                   "text" reply
                                   "stopReason" (hash-ref result 'stopReason ""))))))
@@ -543,6 +621,21 @@
                       (if a
                           (application-value (application-change! a (hash-ref input "text")))
                           (application-not-found (hash-ref input "id")))))
+    (make-operation "apps.retry"
+                    (list (schema-parameter "id" String))
+                    (reference-type "App")
+                    (list not-found invalid-argument)
+                    #:description "Re-run the build prompt for a failed or waiting application. Read apps.get later for the result."
+                    #:permission 'write
+                    #:handler
+                    (lambda (input)
+                      (define a (find-app (hash-ref input "id")))
+                      (cond [(not a) (application-not-found (hash-ref input "id"))]
+                            [else
+                             (define outcome (application-retry! a))
+                             (if (symbol? outcome)
+                                 (make-app-error invalid-argument "the application is not in a retryable state" (hash "id" (hash-ref input "id")))
+                                 (application-value (or (find-app (application-id a)) outcome)))])))
     (make-operation "apps.restore"
                     (list (schema-parameter "id" String)
                           (schema-parameter "version" Int64))

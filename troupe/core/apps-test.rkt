@@ -8,6 +8,7 @@
          racket/list
          racket/string
          (only-in "history.rkt" current-history-dir)
+         (only-in "account-id.rkt" current-workspace-id)
          (only-in "ops.rkt" current-agents)
          "apps.rkt")
 
@@ -18,6 +19,8 @@
 ;; The turn runner stands in for an engine: it records what it was
 ;; asked and does what the test says.
 (define turns '())
+;; The account/workspace scope the build thread saw, captured per turn.
+(define seen-scope '())
 (define turn-action (make-parameter void))
 (define board-text "<p>board</p>")
 
@@ -31,9 +34,11 @@
 
 (define (fake-turn agent conversation text)
   (set! turns (append turns (list (list agent conversation text))))
+  (set! seen-scope (append seen-scope (list (cons (current-workspace-id) (current-history-dir)))))
   ((turn-action) text))
 
 (parameterize ([current-history-dir work]
+               [current-workspace-id "ws-test"]
                [current-apps-file (build-path root "apps.json")]
                [current-app-build-turn! fake-turn]
                [turn-action (lambda (text)
@@ -61,7 +66,12 @@
   (check-equal? (application-create! "Other" "" "" "assistant" "c1" #f #f) 'no-way)
   (check-equal? (application-create! "Other" "" "" "assistant" "c1" "../escape" #f) 'bad-source)
   (check-equal? (application-create! "Other" "" "" "assistant" "c1" "C:/x" #f) 'bad-source)
-  (check-equal? (application-create! "  " "" "" "assistant" "c1" "x" #f) 'no-name)
+  ;; A blank name defaults to 新应用 and auto-numbers on collision; an
+  ;; explicit duplicate is still refused.
+  (define blank-one (application-create! "  " "" "" "assistant" "c1" "tools/kanban" #f))
+  (check-equal? (application-name blank-one) "新应用")
+  (define blank-two (application-create! "" "" "" "assistant" "c1" "tools" #f))
+  (check-equal? (application-name blank-two) "新应用 2")
 
   ;; A directory without an entry page cannot be opened.
   (define empty-dir (application-create! "Empty" "" "" "assistant" "c1" "tools" #f))
@@ -98,6 +108,10 @@
   (check-equal? (take (list-ref turns 0) 2) (list "assistant" "c1"))
   (check-regexp-match #rx"apps/board" (list-ref (list-ref turns 0) 2))
   (check-regexp-match #rx"a board of merges" (list-ref (list-ref turns 0) 2))
+  ;; The build thread sees the caller's account/workspace scope, not the
+  ;; installation defaults.
+  (check-equal? (caar seen-scope) "ws-test")
+  (check-equal? (cdar seen-scope) work)
 
   ;; A change request is one more turn in the same conversation: the
   ;; turn writes the files again, so the change is kept as a version.
@@ -113,6 +127,34 @@
     (wait-app "board")
     (check-equal? (application-status (find-app "board")) "failed")
     (check-regexp-match #rx"engine down" (application-error (find-app "board"))))
+
+  ;; A failed app can be retried: the build prompt runs again.
+  (parameterize ([turn-action (lambda (text)
+                                (make-directory* (build-path work "c1" "apps" "board"))
+                                (with-output-to-file (build-path work "c1" "apps" "board" "index.html") #:exists 'replace (lambda () (display "<p>back</p>"))))])
+    (define retry-outcome (application-retry! (find-app "board")))
+    (check-pred application? retry-outcome)
+    (wait-app "board")
+    (check-equal? (application-status (find-app "board")) "ready"))
+
+  ;; No online node: the build waits instead of starting a doomed turn.
+  (parameterize ([current-app-can-run? (lambda (agent) #f)])
+    (define waiting-app (application-create! "Waiting" "" "" "assistant" "c1" #f "build me"))
+    (check-equal? (application-status waiting-app) "waiting"))
+  ;; Once a node can run it, retry starts the turn.
+  (parameterize ([current-app-can-run? (lambda (agent) #t)])
+    (define w2 (application-retry! (find-app "waiting")))
+    (check-equal? (application-status w2) "building")
+    (wait-app "waiting"))
+
+  ;; A building record with no running turn was interrupted: reconcile marks
+  ;; it failed with a retry prompt instead of hanging at 制作中.
+  (define orphan (application "orphan" "Orphan" "" "" "assistant" "c1" "apps/orphan" "building" 0 '() "" #f #f ""))
+  (apps-store! orphan)
+  (check-equal? (application-status (find-app "orphan")) "building")
+  (apps-reconcile!)
+  (check-equal? (application-status (find-app "orphan")) "failed")
+  (check-equal? (application-error (find-app "orphan")) "构建被中断，请重试")
 
   ;; Settings change; a new directory is looked at afresh; a name that
   ;; is taken is refused.

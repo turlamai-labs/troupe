@@ -11,6 +11,30 @@ var lang = 'zh';
 var $ = function (id) { return document.getElementById(id); };
 function L(zh, en) { return lang === 'zh' ? zh : en; }
 function S(pair) { if (!pair) return ''; return typeof pair === 'string' ? pair : (lang === 'zh' ? pair.zh : pair.en); }
+// Permission option ids and tool kinds arrive from the engine in English;
+// map them to the interface language, falling back to the raw label.
+var OPTION_LABELS = {
+  allow_once: ['允许一次', 'Allow once'],
+  allow_always: ['始终允许', 'Allow always'],
+  reject_once: ['拒绝', 'Reject'],
+  reject_always: ['拒绝并停止', 'Reject and stop'],
+  reject: ['拒绝', 'Reject'],
+  allow: ['允许', 'Allow'],
+  refused: ['已拒绝', 'Refused']
+};
+function optionLabel(id, fallback) {
+  var m = OPTION_LABELS[String(id || '').toLowerCase()];
+  return m ? L(m[0], m[1]) : (fallback != null && fallback !== '' ? String(fallback) : String(id || ''));
+}
+var KIND_LABELS = {
+  read: ['读取', 'Read'], edit: ['编辑', 'Edit'], write: ['写入', 'Write'],
+  execute: ['执行命令', 'Run a command'], bash: ['运行命令', 'Run a command'],
+  search: ['搜索', 'Search'], web: ['网页', 'Web']
+};
+function kindLabel(k) {
+  var m = KIND_LABELS[String(k || '').toLowerCase()];
+  return m ? L(m[0], m[1]) : (k ? String(k) : '');
+}
 function h(tag, cls, text) {
   var e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -82,6 +106,16 @@ function setStatus(text, kind) { toast(text, { kind: kind || (errorPattern.test(
 // reading it, such as undoing an archive.
 function setStatusAction(text, label, action) { toast(text, { action: action, label: label }); }
 
+// Collapsible panels keep their open state for the session, keyed by panel
+// id. A list refresh or an action that re-renders the settings body recreates
+// the element; restoring from this map keeps the panel where the owner left
+// it. The toggle listener records any manual expand/collapse.
+var foldState = {};
+function attachFold(el, key) {
+  if (foldState[key] != null) el.open = !!foldState[key];
+  el.addEventListener('toggle', function () { foldState[key] = el.open; });
+}
+
 // ---- fixtures ----------------------------------------------------------------
 var agents = [
   { id: 'assistant', name: { zh: '助理', en: 'Assistant' }, initial: '助', builtIn: true, engine: 'Claude Code', model: 'default', state: 'needs',
@@ -89,21 +123,38 @@ var agents = [
     instructions: { zh: '你负责日常运转：每个工作日早上整理前一天的进展；发布前检查测试结果，切换流量前必须等用户确认。文件统一放在 notes/ 目录。', en: 'You keep things running: every weekday morning compile the previous day\'s progress; before a release check the test results and always wait for the user to confirm before switching traffic. Files go under notes/.' },
     
     skills: ['gh', 'git', 'daily-digest'], conns: ['GitHub', '飞书'], memory: '~/.local/share/troupe/assistant/memory' },
-  { id: 'reviewer', name: 'Reviewer', initial: 'R', engine: 'Claude Code', model: 'Sonnet', state: 'working',
+  { id: 'reviewer', name: 'Reviewer', initial: 'R', engine: 'Claude Code', model: 'sonnet', state: 'working',
     description: { zh: '代码评审与测试', en: 'Code review and tests' },
     instructions: { zh: '收到评审请求后只读代码并运行测试，不修改文件；结论写成通过、不通过或需要人决定，并说明依据。', en: 'On a review request read the code and run the tests without changing files; conclude with pass, fail or needs a human, and say why.' },
     
     skills: ['raco-test', 'gh'], conns: ['GitHub'], memory: '~/.local/share/troupe/reviewer/memory' },
-  { id: 'scout', name: 'Scout', initial: 'C', engine: 'ZCode', model: 'GLM', state: 'idle',
+  { id: 'scout', name: 'Scout', initial: 'C', engine: 'ZCode', model: 'glm-4.6', state: 'idle',
     description: { zh: '调研：依赖、资料、对比', en: 'Research: dependencies, sources, comparisons' },
     instructions: { zh: '查资料先找一手来源，结论附链接；找不到可靠来源就直说，不猜。', en: 'Look for primary sources first and attach links; when none is reliable say so instead of guessing.' },
     
     skills: ['web-search', 'deps'], conns: [], memory: '~/.local/share/troupe/scout/memory' },
-  { id: 'writer', name: 'Writer', initial: 'W', engine: 'Codex', model: '—', state: 'offline',
+  { id: 'writer', name: 'Writer', initial: 'W', engine: 'Codex', model: 'default', state: 'offline',
     description: { zh: '文案与发布', en: 'Copy and publishing' },
     instructions: { zh: '把文档改写给外部读者看；发布前给用户看一遍。', en: 'Rewrite documents for outside readers; show the user before publishing.' },
     
     skills: [], conns: [], memory: '~/.local/share/troupe/writer/memory' }
+];
+// Workspace skills library (fixture): one entry per SKILL.md in the
+// workspace. The shell replaces these from GET /api/skills.
+var skills = [
+  { name: 'gh', description: { zh: '用 gh 处理 GitHub 工单、PR 与查询', en: 'Use gh for GitHub issues, pull requests and queries' },
+    markdown: '---\nname: gh\ndescription: Handle GitHub issues, pull requests and queries with the gh CLI.\n---\n\nUse `gh` for GitHub lookups and changes; attach the issue or PR link to the conclusion.' },
+  { name: 'git', description: { zh: '提交、分支与变更梳理', en: 'Commits, branches and change review' },
+    markdown: '---\nname: git\ndescription: Inspect history, branch and stage changes.\n---\n\nRead history with git log/diff before changing anything; keep commits small and explained.' },
+  { name: 'daily-digest', description: { zh: '把一天的进展整理成日报', en: 'Compile the day\'s progress into a digest' },
+    markdown: '---\nname: daily-digest\ndescription: Summarize the day\'s merged work, failures and follow-ups.\n---\n\nGroup by item: what merged, what failed, what needs a decision. Keep one line per item.' },
+  { name: 'raco-test', description: { zh: '跑 raco 测试并解读失败', en: 'Run raco tests and read the failures' },
+    files: 2, scripts: true, bytes: 2048,
+    markdown: '---\nname: raco-test\ndescription: Run the Racket test suites and report which case failed.\n---\n\nRun the relevant suite first; quote the failing case and the difference, do not edit files in a review pass.' },
+  { name: 'web-search', description: { zh: '查一手资料并附链接', en: 'Look up primary sources and attach links' },
+    markdown: '---\nname: web-search\ndescription: Find primary sources first and attach links.\n---\n\nPrefer official docs and source commits; when no reliable source exists, say so instead of guessing.' },
+  { name: 'deps', description: { zh: '依赖版本与升级风险体检', en: 'Dependency versions and upgrade risk check' },
+    markdown: '---\nname: deps\ndescription: Compare dependency versions and judge upgrade risk.\n---\n\nReport current vs latest, breaking changes and the risk level; do not upgrade without confirmation.' }
 ];
 function agentById(id) { return agents.filter(function (a) { return a.id === id; })[0]; }
 // Inside the shell the roster is the Core's (POST /api/agents): what is
@@ -113,7 +164,41 @@ var liveAgents = null;
 // Agents the owner archived: out of every list, kept with their
 // conversations until restored or deleted.
 var archivedAgents = [];
-function engineName(id) { var e = engines.filter(function (x) { return x.id === id; })[0]; return e ? e.name : id; }
+// A node engine id (node:<nodeId>:<engineId> or node:auto:<engineId>)
+// names the engine after its second colon; the node is shown apart.
+function engineName(id) {
+  var base = typeof id === 'string' && id.indexOf('node:') === 0 ? id.slice(id.indexOf(':', 5) + 1) : id;
+  var e = engines.filter(function (x) { return x.id === base; })[0] || liveEngines[base];
+  return e ? e.name : base;
+}
+// The chosen model shown in the header and detail: "default" (and the
+// legacy empty marker) read as the engine's own default.
+function modelLabel(model) { return (!model || model === '—' || model === 'default') ? L('引擎默认', 'Engine default') : model; }
+// The label for an agent's chosen model: "default" resolves to the engine's
+// own current default when the node reported one, else the generic default.
+function modelLabelFor(agent) {
+  var m = agent && agent.model;
+  if (!m || m === '—' || m === 'default') {
+    var dm = engineDefaultModel(agent.engineId || agent.engine);
+    return dm ? L('引擎默认（当前 ', 'Engine default (current ') + dm + '）' : L('引擎默认', 'Engine default');
+  }
+  return m;
+}
+// An engine record from the live roster, else the fixture entry.
+function engineRecord(id) { return (liveEngines && liveEngines[id]) || (engines || []).filter(function (e) { return e.id === id; })[0]; }
+function engineModels(e) { var m = e && e.models; return Array.isArray(m) && m.length ? m.slice() : ['default']; }
+// The engine's resolved default model, refreshed with each heartbeat; empty
+// when the node could not read one from its config.
+function engineDefaultModel(id) { var e = engineRecord(id); return (e && (e.defaultModel || e.default)) || ''; }
+// Admin extensions are the models the workspace added after the built-ins.
+// The server may send a separate `builtin` list; until then everything but
+// the default counts as a built-in below.
+function engineExtensions(e) {
+  var models = engineModels(e);
+  if (e && Array.isArray(e.builtin)) return models.filter(function (m) { return e.builtin.indexOf(m) < 0; });
+  return models.filter(function (m) { return m !== 'default'; });
+}
+function skillLibrary() { return liveSkills || skills; }
 function applyLiveAgents(list, archived) {
   liveAgents = list;
   archivedAgents = archived || [];
@@ -121,7 +206,7 @@ function applyLiveAgents(list, archived) {
     var old = agentById(m.id) || {};
     return { id: m.id, name: m.name, initial: S(m.name || '?').slice(0, 1), builtIn: !!old.builtIn, engine: engineName(m.engine), engineId: m.engine,
       model: m.model || '—', state: m.state || 'idle', description: m.description || '', instructions: m.instructions || '',
-      capabilities: [], skills: [], conns: old.conns || [], memory: m.memory || old.memory || '' };
+      capabilities: [], skills: Array.isArray(m.skills) ? m.skills : [], conns: old.conns || [], memory: m.memory || old.memory || '', approval: m.approval || '' };
   });
   if (!agentById(selectedAgent)) selectedAgent = agents.length ? agents[0].id : '';
   // A conversation opened before the roster arrived (the landing one) or
@@ -171,10 +256,18 @@ var threads = {
   digest: [
     { type: 'user', text: { zh: '看一下昨天合进 main 的 PR，整理一份日报。', en: 'Look at the PRs merged into main yesterday and write a digest.' } },
     { type: 'agent', text: { zh: '好，我先列出昨天的提交和合并记录。', en: 'Sure. First the commits and merges from yesterday.' } },
-    { type: 'tool', cmd: 'git log --since=yesterday --oneline main', state: 'done', ms: '0.4s',
-      out: 'a1f2c9e release: 0.3.0 to staging\n9b8c7d1 fix: settings file falls back to defaults\n7c6d5e4 feat: signed update feed' },
-    { type: 'tool', cmd: 'gh pr list --state merged --limit 20 --json number,title', state: 'done', ms: '1.1s',
+    // Consecutive thinking/status notes collapse into one summary row.
+    { type: 'tool', kind: 'think', title: '继续处理任务中', state: 'done', atStart: '09:40:12', atEnd: '09:40:14', ms: '2s',
+      thought: '先看昨天合进 main 的提交，确认有哪些 PR 进了线。' },
+    { type: 'tool', kind: 'think', title: '继续处理任务中', state: 'done', atStart: '09:40:14', atEnd: '09:40:16', ms: '2s',
+      thought: '再查这些 PR 的合并标题和跟进事项，凑成日报条目。' },
+    { type: 'tool', kind: 'think', title: '继续处理任务中', state: 'done', atStart: '09:40:16', atEnd: '09:40:18', ms: '2s',
+      thought: '最后把没关闭的测试失败单独标出来，提醒 Reviewer 复核。' },
+    { type: 'tool', kind: 'execute', title: 'git log', cmd: 'git log --since=yesterday --oneline main', state: 'done', ms: '0.4s', exitCode: 0,
+      out: 'a1f2c9e release: 0.3.0 to staging\n9b8c7d1 fix: settings file falls back to defaults\n7c6d5e4 feat: signed update feed\n31e8a02 refactor: split engine record lookup\n5d0c7be fix: quiet hours settings schema\n88f1d20 chore: update dev dependencies\n2a4e91f feat: workspace roster refresh' },
+    { type: 'tool', kind: 'search', title: '', cmd: 'gh pr list --state merged --limit 20 --json number,title', state: 'done', ms: '1.1s', exitCode: 0,
       out: '[{"number":412,"title":"Signed update feed"},{"number":409,"title":"Settings fallback"}]' },
+    { type: 'tool', kind: 'read', title: '', cmd: 'notes/digest-2026-12-24.md', state: 'done', ms: '' },
     { type: 'handoff', to: 'reviewer', text: { zh: '请 <b>Reviewer</b> 复核 #412 没过的测试', en: 'Asked <b>Reviewer</b> to check the failing test in #412' }, done: true },
     { type: 'agent', text: { zh: '#412 的集成测试没过。Reviewer 跑了一遍，是测试夹具过期，不是代码问题，已经一起修掉了。', en: 'The integration test in #412 failed. Reviewer reran it: the fixture was stale, not the code, and it is fixed now.' } },
     { type: 'decision', kind: 'ask', answered: '带上，写清楚建议', q: { zh: '日报里要不要写上 #412 测试失败的原因和建议？', en: 'Should the digest say why the #412 test failed and what to do?' }, options: ['带上，写清楚建议', '只写结果'] },
@@ -186,8 +279,8 @@ var threads = {
   ],
   build: [
     { type: 'user', text: { zh: '构建挂了，修一下。', en: 'The build is broken, fix it.' } },
-    { type: 'tool', cmd: 'raco test shared/engine/', state: 'fail', ms: '3m 12s', out: 'raco test: subprocess failed\n  shared/engine/updater-test.rkt: check-equal? failed' },
-    { type: 'error', title: { zh: '这一轮没有完成', en: 'This turn did not finish' }, text: { zh: '引擎 10 分钟没有响应，已停止。你发的消息还在，可以直接重试。', en: 'The engine stopped responding for 10 minutes and was stopped. Your message is still here; retry when ready.' } }
+    { type: 'tool', cmd: 'raco test shared/engine/', state: 'fail', ms: '3m 12s', exitCode: 1, out: 'raco test: subprocess failed\n  shared/engine/updater-test.rkt: check-equal? failed' },
+    { type: 'error', title: { zh: '这一轮没有完成', en: 'This turn did not finish' }, text: { zh: '引擎节点在超时时间内没有回应。你发的消息还在，可以直接重试。', en: 'The engine node did not answer within the timeout. Your message is still here; retry when ready.' } }
   ],
   deps: [
     { type: 'agent', text: { zh: '本周 3 个依赖有新版本，其中 crypto 的新版本改了工厂初始化方式，建议先不升。', en: 'Three dependencies have new versions this week. The new crypto release changes factory setup; hold off on that one.' } },
@@ -212,14 +305,30 @@ var bgTasks = [
 // ---- language / theme ---------------------------------------------------------
 function applyLang() {
   document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
-  document.querySelectorAll('[data-zh]').forEach(function (e) { e.textContent = e.getAttribute(lang === 'zh' ? 'data-zh' : 'data-en'); });
-  document.querySelectorAll('[data-zh-placeholder]').forEach(function (e) { e.setAttribute('placeholder', e.getAttribute(lang === 'zh' ? 'data-zh-placeholder' : 'data-en-placeholder')); });
-  $('langToggle').textContent = lang === 'zh' ? 'EN' : '中文';
-  $('themeToggle').setAttribute('aria-label', L('切换浅色/深色外观', 'Switch light/dark appearance'));
+  // Each copy pass and each render step is isolated: one failing panel must
+  // not blank the rest of the sidebar or abort the boot sequence.
+  try {
+    document.querySelectorAll('[data-zh]').forEach(function (e) {
+      var v = e.getAttribute(lang === 'zh' ? 'data-zh' : 'data-en');
+      if (v != null) e.textContent = v;
+    });
+  } catch (e) { console.error('applyLang: copy labels failed', e); }
+  try {
+    document.querySelectorAll('[data-zh-placeholder]').forEach(function (e) {
+      e.setAttribute('placeholder', e.getAttribute(lang === 'zh' ? 'data-zh-placeholder' : 'data-en-placeholder'));
+    });
+  } catch (e) { console.error('applyLang: placeholders failed', e); }
+  try {
+    $('langToggle').textContent = lang === 'zh' ? 'EN' : '中文';
+    $('themeToggle').setAttribute('aria-label', L('切换浅色/深色外观', 'Switch light/dark appearance'));
+  } catch (e) { console.error('applyLang: chrome failed', e); }
   // The footer says which data the page shows; `live` is set below
   // (hoisted var) before the first applyLang runs at boot.
   document.title = 'Troupe';
-  renderRecent(); renderChatHead(); renderThread(); renderAgents(); renderSchedules(); renderApps(); renderSettings();
+  var steps = [renderRecent, renderChatHead, renderThread, renderAgents, renderSchedules, renderApps, renderSettings];
+  steps.forEach(function (fn) {
+    try { fn(); } catch (e) { console.error('applyLang: render step ' + (fn.name || '?') + ' failed', e); }
+  });
 }
 var darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
 function effectiveDark() {
@@ -270,7 +379,7 @@ function show(view, opts) {
     if (on) manageTab = true;
     if (on) n.setAttribute('aria-current', 'page'); else n.removeAttribute('aria-current');
   });
-  var account = document.querySelector('.sidebar-foot .nav-item[data-view="settings"]');
+  var account = document.getElementById('workspaceBtn');
   if (account) { if (view === 'settings' && !manageTab) account.setAttribute('aria-current', 'page'); else account.removeAttribute('aria-current'); }
   renderRecent();
   syncLayout();
@@ -300,6 +409,7 @@ document.querySelectorAll('.nav-item[data-view]').forEach(function (b) {
 document.querySelectorAll('.nav-item[data-manage]').forEach(function (b) {
   b.addEventListener('click', function () { settingsTab = b.getAttribute('data-manage'); current.open = true; show('settings'); });
 });
+$('workspaceBtn').addEventListener('click', openWorkspaceSwitcher);
 $('backBtn').addEventListener('click', function () { current.open = false; syncLayout(); });
 // Phone back buttons on the other pages.
 [['viewAgents', 'mName'], ['viewSchedules', 'h1'], ['viewApps', 'h1'], ['viewSettings', 'h1']].forEach(function (p) {
@@ -329,25 +439,38 @@ function renderRecent() {
   var open = current.view === 'chat' && chatAgent();
   agents.forEach(function (a) {
     var waiting = convs.filter(function (c) { return c.agent === a.id && c.state === 'needs'; }).length;
-    var row = h('button', 'side-agent');
+    // The row is a non-interactive container with a real button for its
+    // trailing "more": nesting an actionable inside a <button> is invalid
+    // interactive content, and the more control must be focusable on its own.
+    var row = h('div', 'side-agent');
+    row.setAttribute('role', 'button');
+    row.setAttribute('tabindex', '0');
     row.setAttribute('aria-current', (open && open.id === a.id) || (current.view === 'agents' && selectedAgent === a.id) ? 'true' : 'false');
     row.appendChild(h('span', 'avatar' + (a.builtIn ? ' accent' : ''), a.initial));
     row.appendChild(h('span', 'name', S(a.name)));
     // The number on an agent counts its conversations that wait for the owner.
     if (waiting) row.appendChild(h('span', 'badge', String(waiting)));
-    var more = h('span', 'more'); more.title = L('设置这个智能体', 'Settings for this agent'); more.appendChild(icon('more'));
-    more.addEventListener('click', function (e) { e.stopPropagation(); selectedAgent = a.id; show('agents'); });
+    var more = h('button', 'more'); more.type = 'button';
+    more.title = L('设置这个智能体', 'Settings for this agent');
+    more.setAttribute('aria-label', L('设置这个智能体', 'Settings for this agent'));
+    more.appendChild(icon('more'));
+    more.addEventListener('click', function (e) { e.stopPropagation(); openAgentMenu(a); });
     row.appendChild(more);
     row.addEventListener('click', function () { openAgent(a.id); });
+    row.addEventListener('keydown', function (e) {
+      if (e.target !== row) return;
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openAgent(a.id); }
+    });
     box.appendChild(row);
   });
   var list = $('sideConvs'); list.textContent = '';
   var openId = current.view === 'chat' ? current.chat : null;
   // Archived conversations are listed under "Archived" below, with the
-  // agents' archived ones.
-  convs.filter(function (c) { return !c.archived; }).forEach(function (c) {
-    var a = agentById(c.agent), draft = /^new-/.test(c.id);
-    var b = h('button', 'conv'); b.setAttribute('role', 'listitem');
+  // agents' archived ones. A draft (`new-`) has no message yet: it is not a
+  // record until the first send, so it never takes a sidebar row.
+  convs.filter(function (c) { return !c.archived && !/^new-/.test(c.id); }).forEach(function (c) {
+    var a = agentById(c.agent);
+    var b = h('div', 'conv'); b.setAttribute('role', 'listitem');
     b.setAttribute('aria-current', c.id === openId ? 'true' : 'false');
     b.appendChild(h('span', 'avatar' + (a && a.builtIn ? ' accent' : ''), a ? a.initial : '?'));
     var title = S(c.title);
@@ -357,12 +480,19 @@ function renderRecent() {
     var note = c.state === 'needs' ? L('等你回答', 'Waiting for you') : convState[c.id] === 'working' ? L('工作中', 'Working') : c.state === 'failed' ? L('上一轮失败', 'Last turn failed') : '';
     if (note) { var n = h('span', 'note' + (c.state === 'needs' ? ' needs' : ''), note); b.appendChild(n); }
     b.appendChild(h('span', 'time', c.at ? dayLabel(new Date(c.at * 1000)) : ''));
-    // The row's "more" shows on hover; a right-click opens the same menu.
-    var more = h('span', 'more'); more.title = L('重命名、归档或删除', 'Rename, archive or delete'); more.appendChild(icon('more'));
+    // Persistent trailing "more": opens the actions bottom sheet. The row
+    // itself opens the conversation; the menu never depends on hover/right-click.
+    var more = h('button', 'more'); more.type = 'button';
+    more.title = L('重命名、归档或删除', 'Rename, archive or delete');
+    more.setAttribute('aria-label', L('重命名、归档或删除', 'Rename, archive or delete'));
+    more.appendChild(icon('more'));
     more.addEventListener('click', function (e) { e.stopPropagation(); openChatMenu(c, more); });
     b.appendChild(more);
     b.addEventListener('click', function () { show('chat', { chat: c.id }); });
-    b.addEventListener('contextmenu', function (e) { e.preventDefault(); openChatMenu(c, b); });
+    b.addEventListener('keydown', function (e) {
+      if (e.target !== b) return;
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); show('chat', { chat: c.id }); }
+    });
     list.appendChild(b);
   });
   renderArchivedConvs();
@@ -404,6 +534,37 @@ function openAgent(id) {
   var c = convs.filter(function (x) { return x.agent === id; })[0];
   if (c) show('chat', { chat: c.id }); else newChat(id);
 }
+// Agent actions menu: edit the agent, archive it, or delete it. Renders as a
+// bottom sheet on phones and a panel on desktop, mirroring the conversation
+// menu. Archive/delete exist only inside the shell, with the same guards the
+// edit form footer uses.
+function openAgentMenu(a) {
+  selectedAgent = a.id;
+  var menu = [
+    { label: L('编辑智能体', 'Edit agent'), fn: function () { openAgentSettings(a); } }
+  ];
+  if (live) {
+    menu.push({ label: L('归档智能体', 'Archive'), fn: function () {
+      if ((liveAgents || []).length < 2) { setStatus(L('至少保留一个智能体', 'Keep at least one agent')); return; }
+      agentAction('/api/agents/archive', { id: a.id }, L('已归档 ' + S(a.name) + '，对话记录保留', 'Archived ' + S(a.name) + '; its conversations stay'), false);
+    } });
+    var deletable = a.id !== 'assistant' && !convs.some(function (c) { return c.agent === a.id; });
+    if (deletable) menu.push({ label: L('删除智能体…', 'Delete agent…'), danger: true, fn: function () {
+      if ((liveAgents || []).length < 2) { setStatus(L('至少保留一个智能体', 'Keep at least one agent')); return; }
+      agentAction('/api/agents/delete', { id: a.id }, L('已删除 ' + S(a.name), 'Deleted ' + S(a.name)), false);
+    } });
+  }
+  openSheet({ title: S(a.name), menu: menu });
+}
+// Open an agent's settings: push the sidebar away on narrow screens, show the
+// agents detail, then open the edit form. Without this the detail pane stays
+// hidden behind the sidebar on phones and the tap appears to do nothing.
+function openAgentSettings(a) {
+  selectedAgent = a.id;
+  current.open = true;
+  show('agents');
+  openEdit(true);
+}
 // Conversation menu (inside the shell): rename and delete, both stored by
 // the Core. Rename edits the title in place; delete moves the directory to
 // trash on the Core side and drops it from the list.
@@ -413,40 +574,18 @@ function openAgent(id) {
 // items are buttons in order.
 var chatMenu = null;
 function closeChatMenu() { if (chatMenu) { chatMenu.remove(); chatMenu = null; } }
+// The row's "more" opens a bottom sheet with the conversation actions;
+// the row itself opens the conversation. No hover-only or right-click
+// path on touch.
 function openChatMenu(conv, anchor) {
-  closeChatMenu();
   var c = conv;
-  chatMenu = h('div', 'menu'); chatMenu.id = 'chatMenu'; chatMenu.setAttribute('role', 'menu');
-  chatMenu.style.cssText = 'right:24px;top:56px';
-  if (anchor) {
-    var r = anchor.getBoundingClientRect();
-    chatMenu.style.right = 'auto';
-    chatMenu.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 184)) + 'px';
-    chatMenu.style.top = Math.min(r.bottom + 4, window.innerHeight - 150) + 'px';
-  }
-  function item(label, fn, danger) {
-    var b = h('button', 'menu-item' + (danger ? ' danger' : ''), label); b.setAttribute('role', 'menuitem'); b.tabIndex = -1;
-    b.addEventListener('click', fn); chatMenu.appendChild(b);
-  }
-  item(L('重命名', 'Rename'), function () { closeChatMenu(); show('chat', { chat: c.id }); renameChat(c); });
-  if (c.archived) {
-    item(L('恢复到对话列表', 'Restore to conversations'), function () { closeChatMenu(); archiveConversation(c, false); });
-  } else {
-    item(L('归档', 'Archive'), function () { closeChatMenu(); archiveConversation(c, true); });
-  }
-  item(L('删除对话…', 'Delete conversation…'), function () { closeChatMenu(); deleteConversation(c, anchor); }, true);
-  // Arrow keys move between the items, Escape closes, as in a native menu.
-  chatMenu.addEventListener('keydown', function (e) {
-    var items = Array.prototype.slice.call(chatMenu.querySelectorAll('[role=menuitem]'));
-    var i = items.indexOf(document.activeElement);
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus(); }
-    else if (e.key === 'Home') { e.preventDefault(); items[0].focus(); }
-    else if (e.key === 'End') { e.preventDefault(); items[items.length - 1].focus(); }
-    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeChatMenu(); var back = anchor && anchor.closest ? anchor.closest('button') : null; if (back) back.focus(); }
+  openSheet({
+    menu: [
+      { label: L('重命名', 'Rename'), fn: function () { show('chat', { chat: c.id }); renameChat(c); } },
+      { label: c.archived ? L('恢复到对话列表', 'Restore to conversations') : L('归档', 'Archive'), fn: function () { archiveConversation(c, !c.archived); } },
+      { label: L('删除对话…', 'Delete conversation…'), danger: true, fn: function () { deleteConversation(c, anchor); } }
+    ]
   });
-  document.body.appendChild(chatMenu);
-  var first = chatMenu.querySelector('button'); if (first) first.focus();
-  setTimeout(function () { document.addEventListener('click', closeChatMenu, { once: true }); }, 0);
 }
 // Deleting is for good: the owner is asked first, with the way out
 // named (archive instead).
@@ -501,9 +640,52 @@ function confirmDialog(opts) {
     cancel.focus();
   });
 }
+// Bottom sheet: backdrop + panel, used for row menus and confirmations.
+// On wide screens it renders as a centered card; on phones it rises from
+// the bottom. Tap the backdrop, press Escape, or the caller's action
+// closes it. `menu` items and `actions` buttons wire their own fn; the
+// promise resolves false on dismiss without an action.
+function openSheet(opts) {
+  return new Promise(function (resolve) {
+    var o = h('div', 'sheet'); o.id = opts.id || 'sheet';
+    var back = h('div', 'sheet-backdrop');
+    var panel = h('div', 'sheet-panel'); panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'true');
+    panel.appendChild(h('div', 'sheet-grab'));
+    if (opts.title) panel.appendChild(h('h2', 'sheet-title', opts.title));
+    if (opts.sub) panel.appendChild(h('p', 'sheet-sub', opts.sub));
+    var body = h('div', 'sheet-body');
+    if (opts.body) body.appendChild(opts.body);
+    if (opts.menu) {
+      var menu = h('div', 'sheet-menu');
+      opts.menu.forEach(function (m) {
+        var b = h('button', 'sheet-menu-item' + (m.danger ? ' danger' : ''), m.label);
+        b.addEventListener('click', function () { close(); m.fn(); });
+        menu.appendChild(b);
+      });
+      body.appendChild(menu);
+    }
+    panel.appendChild(body);
+    if (opts.actions) {
+      var acts = h('div', 'sheet-actions');
+      opts.actions.forEach(function (a) {
+        var b = h('button', a.danger ? 'destructive' : (a.primary ? 'primary' : 'quiet'), a.label);
+        b.addEventListener('click', function () { close(); a.fn(); });
+        acts.appendChild(b);
+      });
+      panel.appendChild(acts);
+    }
+    function close() { o.remove(); document.removeEventListener('keydown', key, true); resolve(false); }
+    function key(e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } }
+    back.addEventListener('click', close);
+    document.addEventListener('keydown', key, true);
+    o.appendChild(back); o.appendChild(panel);
+    document.body.appendChild(o);
+    var first = panel.querySelector('input, select, button'); if (first) first.focus();
+  });
+}
 function renameChat(c) {
   var holder = $('chatName'), input = document.createElement('input');
-  input.type = 'text'; input.value = S(c.title); input.style.cssText = 'font:inherit;font-weight:600;width:min(420px,50vw);padding:0 var(--space-2)';
+  input.type = 'text'; input.value = S(c.title); input.style.cssText = 'font-weight:600;width:min(420px,50vw);padding:0 var(--space-2)';
   holder.replaceWith(input); input.focus(); input.select();
   function done(save) {
     var title = input.value.trim();
@@ -526,6 +708,7 @@ function stateLabel(s) {
 
 // ---- conversation -----------------------------------------------------------------
 var convState = {}; // per conversation: working | idle | offline
+var convNodeLabel = {}; // per conversation: resolved node name from the SSE `node` event
 // The agent a conversation belongs to: looked up through the conversation,
 // never through its id (a conversation id never names an agent).
 function chatAgent() { var c = convById(current.chat); return c && agentById(c.agent); }
@@ -538,17 +721,63 @@ function renderChatHead() {
   $('chatMore').hidden = !live || /^new-/.test(c.id);
   closeChatMenu();
   $('chatAvatar').textContent = a.initial; $('chatAvatar').className = 'avatar lg' + (a.builtIn ? ' accent' : '');
-  $('chatName').textContent = S(a.name);
-  $('chatEngine').textContent = a.engine + (a.model && a.model !== '—' ? ' · ' + a.model : '');
+  // A not-yet-sent draft titles the page "新对话"; the agent is still named
+  // in the composer placeholder.
+  var draftChat = /^new-/.test(current.chat);
+  $('chatName').textContent = draftChat ? L('新对话', 'New conversation') : S(a.name);
+  // Subtitle parts: engine, node, model, approval mode. A part that is
+  // empty (node not resolved yet, default model, no approval mode) is left
+  // out instead of printing an empty " · · " gap; the separator only sits
+  // between two non-empty parts.
+  var resolved = convNodeLabel[c.id];
+  var split = splitEngine(a.engineId);
+  var nodePart = '';
+  // The node name stands alone in zh (no leading "在 " or space); English
+  // keeps the "on " preposition.
+  if (resolved) nodePart = L(resolved, 'on ' + resolved);
+  else if (split.node === 'auto') nodePart = L('自动', 'Auto');
+  else if (split.node !== 'local') nodePart = L(nodeName(split.node), 'on ' + nodeName(split.node));
+  var enginePart = a.engine || '';
+  var modelPart = modelLabelFor(a) || '';
+  var approvalPart = a.approval ? S(a.approval) : '';
+  var isNarrow = window.matchMedia('(max-width: 720px)').matches;
+  // Phones keep engine · node on the meta line; model and approval mode move
+  // into the pill row below. Desktops join every non-empty part in one line.
+  var headParts = isNarrow ? [enginePart, nodePart] : [enginePart, nodePart, modelPart, approvalPart];
+  var parts = headParts.filter(function (p) { return p && String(p).trim(); });
+  $('chatMeta').textContent = parts.join(' · ');
+  // Phones: the model and approval mode move into a compact pill row under
+  // the header; the meta line keeps engine · node on one line with ellipsis.
+  var tags = $('chatMetaTags'); tags.textContent = '';
+  [modelPart, approvalPart].filter(function (p) { return p && String(p).trim(); })
+    .forEach(function (p) { tags.appendChild(tag(p, true)); });
+  tags.hidden = !tags.childNodes.length;
   $('toName').textContent = S(a.name);
   var toAv = $('composer').querySelector('.to .avatar'); toAv.textContent = a.initial; toAv.className = 'avatar' + (a.builtIn ? ' accent' : '');
-  var input = $('input'); input.setAttribute('aria-label', L('给 ' + S(a.name) + ' 发消息', 'Message ' + S(a.name)));
-  input.setAttribute('data-zh-placeholder', '给 ' + S(a.name) + ' 发消息'); input.setAttribute('data-en-placeholder', 'Message ' + S(a.name));
-  input.placeholder = L('给 ' + S(a.name) + ' 发消息', 'Message ' + S(a.name));
+  var input = $('input'); input.setAttribute('aria-label', L('给' + S(a.name) + '发消息', 'Message ' + S(a.name)));
+  input.setAttribute('data-zh-placeholder', '给' + S(a.name) + '发消息'); input.setAttribute('data-en-placeholder', 'Message ' + S(a.name));
+  input.placeholder = L('给' + S(a.name) + '发消息', 'Message ' + S(a.name));
+  var thread = threads[c.id] || [];
+  // The latest turn ended with an error: keep the failure state until the
+  // next send. A timeout message (超时) reads 超时, any other error reads 出错.
+  var lastError = null;
+  for (var i = thread.length - 1; i >= 0; i--) {
+    if (thread[i].type === 'error') { lastError = thread[i]; break; }
+    if (thread[i].type === 'agent' || thread[i].type === 'user') break;
+  }
   var st = convState[c.id] || (c.state === 'failed' ? 'failed' : 'idle');
-  var pending = threads[c.id].some(function (it) { return it.type === 'decision' && !it.answered; });
-  var text = st === 'working' ? L('工作中', 'Working') : st === 'offline' ? L('离线', 'Offline') : pending ? L('等你回答', 'Waiting for you') : L('空闲', 'Idle');
-  var wrap = $('chatState'); wrap.className = 'state' + (st === 'working' ? '' : pending ? ' needs' : '');
+  var pending = thread.some(function (it) { return it.type === 'decision' && !it.answered && it.pending !== false; });
+  var errKind = '';
+  if (lastError && st !== 'working' && st !== 'offline') {
+    errKind = /超时/.test(S(lastError.text || lastError.title || '')) ? 'timeout' : 'error';
+  }
+  var text = st === 'working' ? L('工作中', 'Working')
+    : st === 'offline' ? L('离线', 'Offline')
+    : errKind === 'timeout' ? L('超时', 'Timed out')
+    : errKind === 'error' ? L('出错', 'Failed')
+    : pending ? L('等你回答', 'Waiting for you')
+    : L('空闲', 'Idle');
+  var wrap = $('chatState'); wrap.className = 'state' + (st === 'working' ? ' working' : errKind ? ' failed' : pending ? ' needs' : '');
   wrap.querySelector('.dot').className = 'dot' + (st === 'working' ? ' working' : '');
   $('chatStateText').textContent = text;
   // Composer: a pending decision is answered in its card, not here.
@@ -566,16 +795,133 @@ function renderChatHead() {
 }
 var queueNoteText = '';
 
+// Kinds that are the engine thinking out loud or a status note, not an
+// inspectable tool call. Consecutive entries of this kind collapse into one
+// summary row; real calls (read / search / execute / …) keep their own card.
+var THOUGHT_KINDS = { think: 1, thinking: 1, note: 1, progress: 1, status: 1, message: 1, comment: 1, plan: 1 };
+function isThought(it) {
+  if (it.thought) return true;
+  var k = String(it.kind || '').toLowerCase();
+  if (THOUGHT_KINDS[k]) return true;
+  var title = String(it.title || it.cmd || it.kind || '');
+  // A continuation/status phrase with no executable command reads as thought.
+  return /继续处理|思考中|正在思考|进度|thinking|working|status/i.test(title) &&
+    !/^(read|file|open|search|grep|find|glob|list|execute|run|bash|write|edit|web|fetch)/i.test(k);
+}
+function toolIconFor(it) {
+  var k = String(it.kind || '').toLowerCase();
+  if (/read|file|open/.test(k)) return 'read';
+  if (/search|grep|find|glob|list|web|fetch/.test(k)) return 'search';
+  if (isThought(it)) return 'think';
+  return 'terminal';
+}
+function toolCaret() {
+  var c = h('span', 'caret');
+  c.appendChild(icon('chevron'));
+  return c;
+}
+// A labelled meta chip in the expanded body; rendered only when present.
+function metaChip(label, value) {
+  if (value == null || value === '') return null;
+  var chip = h('span', 'meta-chip');
+  chip.appendChild(h('span', 'meta-k', label));
+  chip.appendChild(document.createTextNode(String(value)));
+  return chip;
+}
+var OUT_LINES = 5, OUT_CHARS = 300;
+// Long output: a short summary up front, with a toggle to reveal the rest.
+function outputBlock(out) {
+  var box = h('div', 'tool-output');
+  var full = String(out);
+  var lines = full.split('\n');
+  var long = lines.length > OUT_LINES || full.length > OUT_CHARS;
+  var summary = long ? lines.slice(0, OUT_LINES).join('\n').slice(0, OUT_CHARS) : full;
+  var pre = h('pre', null, summary);
+  box.appendChild(pre);
+  if (long) {
+    var more = h('button', 'output-more', L('展开全量', 'Show all'));
+    more.addEventListener('click', function (e) {
+      e.preventDefault(); e.stopPropagation();
+      var open = box.classList.toggle('full');
+      pre.textContent = open ? full : summary;
+      more.textContent = open ? L('收起', 'Collapse') : L('展开全量', 'Show all');
+    });
+    box.appendChild(more);
+  }
+  return box;
+}
+function toolBody(it) {
+  var body = h('div', 'tool-body');
+  var detail = false;
+  if (it.cmd) {
+    var row = h('div', 'tool-row');
+    row.appendChild(h('span', 'meta-k', L('命令', 'Command')));
+    row.appendChild(h('span', 'tool-cmd', it.cmd));
+    body.appendChild(row); detail = true;
+  }
+  var meta = h('div', 'tool-meta');
+  var ms = metaChip(L('耗时', 'Duration'), it.ms);
+  var ec = metaChip(L('退出码', 'Exit code'), it.exitCode);
+  if (ms) meta.appendChild(ms);
+  if (ec) meta.appendChild(ec);
+  if (meta.childNodes.length) { body.appendChild(meta); detail = true; }
+  if (it.atStart || it.atEnd) {
+    var times = h('div', 'tool-row');
+    times.appendChild(h('span', 'meta-k', L('时间', 'Time')));
+    times.appendChild(h('span', 'tool-cmd', (it.atStart || '?') + ' → ' + (it.atEnd || '?')));
+    body.appendChild(times); detail = true;
+  }
+  if (it.out) { body.appendChild(outputBlock(it.out)); detail = true; }
+  if (!detail) body.appendChild(h('div', 'tool-empty', L('没有可展开的详情。', 'No detail available.')));
+  return body;
+}
 function elTool(it) {
   var d = h('details', 'tool');
+  var running = it.state === 'running';
+  // Running rows open by themselves; finished rows stay folded unless the
+  // user pinned them open. The toggle event persists the user's choice.
+  d.open = running ? true : it.expanded === true;
   var s = document.createElement('summary');
-  s.appendChild(icon('terminal'));
-  s.appendChild(h('span', 'cmd', it.cmd));
-  var r = h('span', 'result ' + (it.state === 'fail' ? 'fail' : it.state === 'running' ? 'running' : ''));
-  r.textContent = it.state === 'done' ? L('完成 · ', 'done · ') + it.ms : it.state === 'fail' ? L('失败 · ', 'failed · ') + it.ms : L('运行中…', 'running…');
+  s.appendChild(icon(toolIconFor(it)));
+  // The hub forwards the node's tool title (#91); fall back to the kind
+  // (command) when no title was sent.
+  var title = it.title || it.cmd || it.kind || '';
+  s.appendChild(h('span', 'cmd', title));
+  var r = h('span', 'result ' + (it.state === 'fail' ? 'fail' : running ? 'running' : ''));
+  var label = it.state === 'done' ? L('完成', 'done') : it.state === 'fail' ? L('失败', 'failed') : L('运行中…', 'running…');
+  // The duration/detail is a suffix after the label; the separator is
+  // printed only when a detail follows, never as a dangling " ·".
+  r.textContent = it.ms ? label + ' · ' + it.ms : label;
   s.appendChild(r);
+  s.appendChild(toolCaret());
   d.appendChild(s);
-  if (it.out) d.appendChild(h('pre', null, it.out));
+  d.appendChild(toolBody(it));
+  d.addEventListener('toggle', function () { it.expanded = d.open; });
+  return d;
+}
+// A collapsed run of consecutive thinking/status notes: one summary line that
+// expands on tap to list each note.
+function elThoughts(group) {
+  var d = h('details', 'thoughts');
+  var running = group.some(function (it) { return it.state === 'running'; });
+  d.open = running ? true : group.expanded === true;
+  var s = document.createElement('summary');
+  s.appendChild(icon('think'));
+  s.appendChild(h('span', 'cmd', L('思考中', 'Thinking') + ' ×' + group.length));
+  s.appendChild(toolCaret());
+  d.appendChild(s);
+  var list = h('div', 'thought-list');
+  group.forEach(function (it) {
+    var item = h('div', 'thought-item');
+    item.appendChild(h('div', 'thought-text', it.thought || it.title || it.cmd || it.kind || ''));
+    var parts = [];
+    if (it.ms) parts.push(it.ms);
+    if (it.atStart) parts.push(it.atStart + (it.atEnd ? ' → ' + it.atEnd : ''));
+    if (parts.length) item.appendChild(h('div', 'thought-meta', parts.join(' · ')));
+    list.appendChild(item);
+  });
+  d.appendChild(list);
+  d.addEventListener('toggle', function () { group.expanded = d.open; });
   return d;
 }
 // A card an application answered a tool call with: data the app gave,
@@ -623,19 +969,28 @@ function elArtifact(it) {
   return b;
 }
 function elDecision(it) {
-  var d = h('div', 'decision ' + (it.kind === 'confirm' ? 'confirm ' : '') + (it.answered ? 'answered' : ''));
+  // Buttons belong only to the in-flight question. A history record is
+  // decided: show the picked answer (or the refused fallback), no actions.
+  var pending = !it.answered && it.pending !== false;
+  // The card stays inline in the thread; confirmations only carry the
+  // warning edge, not the fixed modal backdrop used by confirmDialog.
+  var d = h('div', 'decision' + (it.kind === 'confirm' && pending ? ' confirm-card' : '') + (pending ? '' : ' answered'));
   var kind = h('span', 'kind'); kind.appendChild(icon(it.kind === 'confirm' ? 'alert' : 'chat'));
-  kind.appendChild(document.createTextNode(it.kind === 'confirm' ? L('需要你确认', 'Confirm') : L('智能体问你', 'Asked you')));
+  kind.appendChild(document.createTextNode(pending
+    ? (it.kind === 'confirm' ? L('需要你确认', 'Confirm') : L('智能体问你', 'Asked you'))
+    : L('已决定', 'Decided')));
   d.appendChild(kind);
   var q = h('div', 'q'); q.textContent = S(it.q);
   if (it.detail) q.appendChild(h('div', 'detail', S(it.detail)));
   d.appendChild(q);
-  if (it.answered) {
+  if (it.answered || !pending) {
     var ans = h('div', 'answer'); ans.appendChild(icon('check'));
-    var aa = h('span', 'a'); aa.textContent = typeof it.answered === 'string' ? L(it.answered, it.answeredEn || it.answered) : S(it.answered);
+    var aa = h('span', 'a');
+    aa.textContent = it.answered ? (typeof it.answered === 'string' ? it.answered : S(it.answered)) : L('已拒绝', 'Refused');
     ans.appendChild(aa); ans.appendChild(h('span', 'expiry', L('已回答', 'answered')));
     d.appendChild(ans);
-  } else {
+  }
+  if (pending) {
     var opts = h('div', 'options');
     it.options.forEach(function (o, i) {
       var label = typeof o === 'string' ? o : S(o.t);
@@ -659,6 +1014,7 @@ function elDecision(it) {
 }
 function answer(node, it, label, value) {
   it.answered = label;
+  it.pending = false;
   // A live engine question is answered through the Core.
   if (it.onAnswer && value) it.onAnswer(value);
   var fresh = elDecision(it); node.replaceWith(fresh);
@@ -669,10 +1025,24 @@ function answer(node, it, label, value) {
 function renderThread() {
   var box = $('thread'); box.textContent = '';
   var a = chatAgent(), lastWho = null;
-  threads[current.chat].forEach(function (it) {
-    if (it.type === 'user') { box.appendChild(elMsg('user', S(it.text), null)); if (live && it.idx !== undefined) box.lastChild.appendChild(elTurnActs(it)); lastWho = 'user'; return; }
-    if (it.type === 'agent') { box.appendChild(elMsg('agent', S(it.text), lastWho === 'user' ? a : null)); lastWho = 'agent'; return; }
+  var items = threads[current.chat];
+  // A draft with no message yet: a centered welcome state, composer below
+  // ready to type. Nothing is stored until the first send.
+  if (/^new-/.test(current.chat) && (!items || !items.length)) box.appendChild(welcomeBlock(a));
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i];
+    if (it.type === 'user') { box.appendChild(elMsg('user', S(it.text), null)); if (live && it.idx !== undefined) box.lastChild.appendChild(elTurnActs(it)); lastWho = 'user'; continue; }
+    if (it.type === 'agent') { box.appendChild(elMsg('agent', S(it.text), lastWho === 'user' ? a : null)); lastWho = 'agent'; continue; }
     lastWho = it.type;
+    // Collapse a consecutive run of thinking/status notes into one summary;
+    // real tool calls stay individual cards.
+    if (it.type === 'tool' && isThought(it)) {
+      var group = [];
+      while (i < items.length && items[i].type === 'tool' && isThought(items[i])) { group.push(items[i]); i++; }
+      box.appendChild(elThoughts(group));
+      i--;
+      continue;
+    }
     if (it.type === 'tool') box.appendChild(elTool(it));
     else if (it.type === 'queued') box.appendChild(elQueued(it));
     else if (it.type === 'card') box.appendChild(elCard(it));
@@ -685,6 +1055,9 @@ function renderThread() {
       if (it.done) ho.appendChild(h('span', 'pill idle', L('已回复', 'replied')));
       box.appendChild(ho);
     } else if (it.type === 'decision') box.appendChild(elDecision(it));
+    else if (it.type === 'aborted') {
+      box.appendChild(h('div', 'queue-note', L('这一轮已停止', 'This turn was stopped') + (S(it.text) ? '：' + S(it.text) : '')));
+    }
     else if (it.type === 'error') {
       var e = h('div', 'turn-error'); var t = h('div', 't'); t.appendChild(icon('alert')); t.appendChild(document.createTextNode(S(it.title)));
       e.appendChild(t); e.appendChild(h('p', null, S(it.text)));
@@ -693,8 +1066,17 @@ function renderThread() {
       var lb = h('button', 'quiet sm', L('查看日志', 'View log'));
       acts.appendChild(rb); acts.appendChild(lb); e.appendChild(acts); box.appendChild(e);
     }
-  });
+  }
   var tr = $('transcript'); tr.scrollTop = tr.scrollHeight;
+}
+// Empty draft: a heading, one welcome line, the composer below. The state
+// holds on the page only; the first message creates and names the record.
+function welcomeBlock(a) {
+  var w = h('div', 'welcome');
+  w.appendChild(h('div', 'welcome-title', L('新对话', 'New conversation')));
+  var who = a ? S(a.name) : '';
+  w.appendChild(h('div', 'welcome-line', who ? L('先写一句话，' + who + '就开始。', 'Say a few words to start with ' + who + '.') : L('先写一句话开始。', 'Say a few words to start.')));
+  return w;
 }
 function elMsg(who, text, showName) {
   var m = h('div', 'msg ' + who);
@@ -708,67 +1090,16 @@ function elMsg(who, text, showName) {
   m.appendChild(body);
   return m;
 }
-// Markdown an agent writes, as DOM (never innerHTML): paragraphs, headings
-// up to four levels, lists, fenced and inline code, bold, italic, quotes,
-// links. A text without any of these is one text node, as before.
+// Markdown an agent writes, rendered to sanitized DOM by public/md.js:
+// paragraphs, headings, lists (ordered, unordered, nested, task),
+// blockquotes, fenced code, tables, hr, links, inline code, bold, italic.
+// The renderer escapes every text node and restricts link schemes; the
+// fragment carried here holds no raw reply HTML.
 function mdNode(text) {
+  var wrap = document.createElement('div');
+  wrap.innerHTML = md.mdToHtml(text);
   var frag = document.createDocumentFragment();
-  var lines = text.replace(/\r\n?/g, '\n').split('\n');
-  function inline(s) {
-    var out = document.createDocumentFragment();
-    var re = /(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\([^)\s]+\)|(?<!\*)\*[^*\n]+\*(?!\*))/g;
-    var last = 0, m;
-    while ((m = re.exec(s))) {
-      if (m.index > last) out.appendChild(document.createTextNode(s.slice(last, m.index)));
-      var t = m[0];
-      if (t.charCodeAt(0) === 96) { var c = document.createElement('code'); c.textContent = t.slice(1, -1); out.appendChild(c); }
-      else if (t.slice(0, 2) === '**') { var b = document.createElement('strong'); b.textContent = t.slice(2, -2); out.appendChild(b); }
-      else if (t.charCodeAt(0) === 91) { var mm = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(t); var a = document.createElement('a'); a.textContent = mm[1]; a.href = mm[2]; a.target = '_blank'; a.rel = 'noopener'; out.appendChild(a); }
-      else { var i = document.createElement('em'); i.textContent = t.slice(1, -1); out.appendChild(i); }
-      last = m.index + t.length;
-    }
-    if (last < s.length) out.appendChild(document.createTextNode(s.slice(last)));
-    return out;
-  }
-  var i = 0;
-  while (i < lines.length) {
-    var line = lines[i];
-    var fence = /^```(\w*)\s*$/.exec(line);
-    if (fence) {
-      var code = [];
-      i++;
-      while (i < lines.length && !/^```\s*$/.test(lines[i])) { code.push(lines[i]); i++; }
-      i++;
-      var pre = document.createElement('pre'); var cc = document.createElement('code'); if (fence[1]) cc.className = 'lang-' + fence[1]; cc.textContent = code.join('\n'); pre.appendChild(cc); frag.appendChild(pre);
-      continue;
-    }
-    var head = /^(#{1,4})\s+(.*)$/.exec(line);
-    if (head) { var level = Math.min(4, head[1].length + 2); var hh = document.createElement('h' + level); hh.appendChild(inline(head[2])); frag.appendChild(hh); i++; continue; }
-    if (/^(-{3,}|\*{3,})\s*$/.test(line)) { frag.appendChild(document.createElement('hr')); i++; continue; }
-    var list = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(line);
-    if (list) {
-      var ordered = /\d/.test(list[2][0]); var ul = document.createElement(ordered ? 'ol' : 'ul');
-      while (i < lines.length) {
-        var item = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(lines[i]);
-        if (!item) break;
-        var li = document.createElement('li'); li.appendChild(inline(item[3])); ul.appendChild(li); i++;
-        while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^(\s*)([-*+]|\d+[.)])\s+/.test(lines[i])) { li.appendChild(document.createTextNode('\n' + lines[i].trim())); i++; }
-      }
-      frag.appendChild(ul);
-      continue;
-    }
-    var quote = /^>\s?(.*)$/.exec(line);
-    if (quote) {
-      var bq = document.createElement('blockquote'); var q = [];
-      while (i < lines.length && /^>/.test(lines[i])) { q.push(lines[i].replace(/^>\s?/, '')); i++; }
-      var qp = document.createElement('p'); qp.appendChild(inline(q.join('\n'))); bq.appendChild(qp); frag.appendChild(bq);
-      continue;
-    }
-    if (!line.trim()) { i++; continue; }
-    var para = [];
-    while (i < lines.length && lines[i].trim() && !/^(#{1,4}\s|```|[-*+]\s|\d+[.)]\s|>)/.test(lines[i])) { para.push(lines[i]); i++; }
-    var p = document.createElement('p'); p.appendChild(inline(para.join('\n'))); frag.appendChild(p);
-  }
+  while (wrap.firstChild) frag.appendChild(wrap.firstChild);
   return frag;
 }
 function retry() {
@@ -784,6 +1115,32 @@ function retry() {
 // server-sent events: chunk / done / error). The file:// preview has no
 // shell and keeps the fixture turn below.
 var liveAbort = null;
+// Poll timer kept while a dropped stream is followed up through history,
+// so a long turn is not lost when the browser SSE connection closes early.
+var recoveryTimer = null;
+function stopRecovery() { if (recoveryTimer) { clearTimeout(recoveryTimer); recoveryTimer = null; } }
+// A turn has reached its stored final entry: an agent reply, an error, or
+// an abort. Questions and partial chunks do not end it.
+function historyTurnFinal(events) {
+  var last = events[events.length - 1];
+  return !!last && ['agent', 'error', 'aborted'].indexOf(last.type) >= 0;
+}
+// The stream ended before a final frame: keep polling history until the
+// turn's final entry lands, then re-render from what the Core recorded.
+function recoverFromEarlyStream(c) {
+  if (recoveryTimer || !live) return;
+  var tick = function () {
+    fetch('/api/history', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ conversation: c.id }) })
+    .then(function (r) { return r.json(); })
+    .then(function (j) {
+      if (historyTurnFinal(j.events || [])) { recoveryTimer = null; loadHistory(c.id); finishTurn(c); }
+      else { recoveryTimer = setTimeout(tick, 10000); }
+    })
+    .catch(function () { recoveryTimer = setTimeout(tick, 10000); });
+  };
+  recoveryTimer = setTimeout(tick, 10000);
+}
 
 // Stored conversations: inside the shell the sidebar lists what the Core
 // kept (POST /api/conversations) instead of the fixtures. A conversation
@@ -807,13 +1164,33 @@ function fromEvent(e) {
   var t = function (s) { return { zh: s, en: s }; };
   if (e.type === 'user') return { type: 'user', text: t(e.text) };
   if (e.type === 'agent') return { type: 'agent', text: t(e.text || '') };
+  if (e.type === 'aborted') return { type: 'aborted', text: t(e.text || '') };
   if (e.type === 'instructions') return { type: 'instructions', text: t(e.text || '') };
   if (e.type === 'card') return { type: 'card', app: e.app || '', tool: e.tool || '', card: e.card || {} };
-  if (e.type === 'tool') return { type: 'tool', id: e.toolCallId, cmd: e.title || e.kind, state: e.status === 'completed' ? 'done' : e.status === 'failed' ? 'fail' : 'done', ms: '' };
+  if (e.type === 'tool') return {
+    type: 'tool', id: e.toolCallId, title: e.title || '', kind: e.kind || '',
+    state: e.status === 'completed' ? 'done' : e.status === 'failed' ? 'fail' : 'done',
+    // Detail fields are read defensively: the stored event currently carries
+    // only title/kind/status, so command, output, exit code and timing stay
+    // blank until the backend forwards them.
+    cmd: e.command || e.cmd || '', out: e.output || e.out || '',
+    exitCode: e.exitCode != null ? e.exitCode : null,
+    ms: e.duration || e.ms || '', atStart: e.startedAt || e.atStart || '',
+    atEnd: e.endedAt || e.atEnd || '', thought: e.thought || e.text || ''
+  };
   if (e.type === 'question') {
-    var chosen = e.answer === 'refused' ? L('已拒绝', 'refused') : e.answer;
-    return { type: 'decision', kind: e.kind === 'edit' || e.kind === 'execute' ? 'confirm' : 'ask', q: t(e.title), detail: e.kind,
-      options: (e.options || []).map(function (o) { return { t: t(o), v: o }; }), answered: chosen };
+    // A history record is a decided entry: it carries the picked option (or
+    // "refused") and never shows buttons again. Only the live in-flight
+    // question stays pending.
+    var decided = e.answer != null && e.answer !== '';
+    var chosen = decided ? optionLabel(e.answer, e.answer === 'refused' ? L('已拒绝', 'Refused') : e.answer) : null;
+    return { type: 'decision', kind: e.kind === 'edit' || e.kind === 'execute' ? 'confirm' : 'ask',
+      q: t(e.title), detail: kindLabel(e.kind), pending: false, answered: chosen,
+      options: (e.options || []).map(function (o) {
+        var id = typeof o === 'object' && o ? (o.optionId || o.id) : o;
+        var name = typeof o === 'object' && o ? o.name : o;
+        return { t: t(optionLabel(id, name)), v: id };
+      }) };
   }
   return { type: 'error', title: t(L('引擎没有回答', 'The engine did not answer')), text: t(e.text) };
 }
@@ -840,7 +1217,9 @@ function newChat(agentId) {
   var open = convs.filter(function (c) { return /^new-/.test(c.id) && c.agent === agent && !(threads[c.id] && threads[c.id].length); })[0];
   if (open) { show('chat', { chat: open.id }); return; }
   var id = 'new-' + Date.now();
-  // A draft has no title until its first message names it.
+  // This record lives only on the page: it is hidden from the sidebar and
+  // nothing reaches the Core until the first send, which creates and names
+  // the stored conversation.
   convs.unshift({ id: id, agent: agent, title: '', at: Date.now() / 1000, state: 'idle' });
   threads[id] = [];
   show('chat', { chat: id });
@@ -911,8 +1290,23 @@ function unqueue(id, it) {
 // and the WebView is left alone.
 var inWebView = !!(window.chrome && window.chrome.webview);
 function notificationsOn() { return !inWebView && typeof Notification !== 'undefined' && Notification.permission === 'granted'; }
-function pageNotify(title, body) {
+// Mirror the Core's quiet window on this device: suppress ordinary events in
+// the quiet period; an important event (question, waiting confirmation) is
+// exempt unless the owner turned the exemption off.
+function quietMuted(important) {
+  var p = liveSettings || {};
+  if (!p['notify.quiet']) return false;
+  var now = new Date(), mins = now.getHours() * 60 + now.getMinutes();
+  var pm = function (s) { var m = /^(\d{1,2}):(\d{2})$/.exec(s || ''); return m ? +m[1] * 60 + +m[2] : null; };
+  var sv = pm(p['notify.quietStart']), ev = pm(p['notify.quietEnd']);
+  var start = sv != null ? sv : 23 * 60, end = ev != null ? ev : 8 * 60;
+  var active = start <= end ? (mins >= start && mins <= end) : (mins >= start || mins < end);
+  if (!active) return false;
+  return !(important && p['notify.important'] !== false);
+}
+function pageNotify(title, body, important) {
   if (!notificationsOn()) return;
+  if (quietMuted(!!important)) return;
   try { new Notification(title, { body: body || '' }); } catch (e) {}
 }
 // Permission needs a user gesture; the first send is one.
@@ -935,8 +1329,11 @@ function sendLive(text) {
   $('input').value = ''; autosize();
   var reply = { type: 'agent', text: { zh: '', en: '' } };
   threads[c.id].push(reply);
+  stopRecovery();
   var buf = '', controller = new AbortController(); liveAbort = controller;
+  var finalSeen = false;
   function fail(message) {
+    finalSeen = true;
     threads[c.id] = threads[c.id].filter(function (it) { return it !== reply; });
     threads[c.id].push({ type: 'error', title: { zh: '引擎没有回答', en: 'The engine did not answer' }, text: { zh: message, en: message } });
     finishTurn(c);
@@ -944,21 +1341,28 @@ function sendLive(text) {
   fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ agent: a.id, conversation: c.id, text: text }), signal: controller.signal })
   .then(function (r) {
-    if (!r.ok) throw new Error('HTTP ' + r.status);
+    if (!r.ok) { fail('HTTP ' + r.status); return; }
     var reader = r.body.getReader(), dec = new TextDecoder(), pending = '';
     function frame(block) {
       var name = (block.match(/^event: (.*)$/m) || [])[1], data = (block.match(/^data: (.*)$/m) || [])[1];
       if (!name || !data) return;
       var j = JSON.parse(data);
       if (name === 'chunk') { buf += j.text; reply.text = { zh: buf, en: buf }; renderThread(); }
-      else if (name === 'done') finishTurn(c);
+      else if (name === 'node') { convNodeLabel[c.id] = j.name || (j.id ? nodeName(j.id) : ''); renderChatHead(); }
+      else if (name === 'done') { finalSeen = true; finishTurn(c); }
       else if (name === 'question') askLive(c, j);
       else if (name === 'tool') toolLive(c, j);
       else if (name === 'error') fail(j.message || 'engine error');
     }
     function pump() {
       return reader.read().then(function (res) {
-        if (res.done) { finishTurn(c); return; }
+        if (res.done) {
+          // Stream closed without a final frame: the turn may still be
+          // running server-side. Follow it through history instead of
+          // ending the thread here.
+          if (finalSeen) finishTurn(c); else recoverFromEarlyStream(c);
+          return;
+        }
         pending += dec.decode(res.value, { stream: true });
         var parts = pending.split('\n\n'); pending = parts.pop();
         parts.forEach(frame); renderThread(); return pump();
@@ -966,7 +1370,12 @@ function sendLive(text) {
     }
     return pump();
   })
-  .catch(function (e) { if (e.name !== 'AbortError') fail(e.message); });
+  .catch(function (e) {
+    if (e.name === 'AbortError') return;
+    if (finalSeen) { finishTurn(c); return; }
+    // Connection dropped mid-turn: poll history until the final entry lands.
+    recoverFromEarlyStream(c);
+  });
   renderThread(); renderChatHead(); renderRecent();
 }
 // A tool call as the engine reports it: one entry per call, placed before
@@ -975,11 +1384,20 @@ function toolLive(c, j) {
   var items = threads[c.id];
   var t = items.filter(function (it) { return it.type === 'tool' && it.id === j.toolCallId; })[0];
   if (!t) {
-    t = { type: 'tool', id: j.toolCallId, cmd: j.title || j.kind, state: 'running', ms: '' };
+    t = { type: 'tool', id: j.toolCallId, title: j.title || '', kind: j.kind || '', state: 'running', ms: '' };
     items.splice(Math.max(0, items.length - 1), 0, t);
   }
+  if (j.title) t.title = j.title;
+  if (j.command) t.cmd = j.command;
+  if (j.output) t.out = j.output;
+  if (j.exitCode != null) t.exitCode = j.exitCode;
+  if (j.duration) t.ms = j.duration;
+  var finished = j.status === 'completed' || j.status === 'failed';
   if (j.status === 'completed') t.state = 'done';
   else if (j.status === 'failed') t.state = 'fail';
+  // A running entry stays open while live; once it ends it folds away again,
+  // unless the user manually pinned it open.
+  if (finished) t.expanded = false;
   renderThread();
 }
 function finishTurn(c) {
@@ -990,7 +1408,7 @@ function finishTurn(c) {
   // announced; a queued message goes out next without one.
   if (document.hidden && !(queued[c.id] || []).length) {
     var last = threads[c.id].filter(function (it) { return it.type === 'agent'; }).pop();
-    if (last && S(last.text)) pageNotify(L('回复完成', 'Reply ready'), S(last.text).slice(0, 120));
+    if (last && S(last.text)) pageNotify(L('回复完成', 'Reply ready'), S(last.text).slice(0, 120), false);
   }
   // The Core now has this conversation; list it where it belongs.
   refreshConversations();
@@ -1006,10 +1424,10 @@ function finishTurn(c) {
 // The engine asks before editing or running something: a confirmation
 // card in the thread, answered with the option the owner picks.
 function askLive(c, j) {
-  var detail = j.kind === 'edit' ? L('修改文件', 'Edit files') : j.kind === 'execute' ? L('运行命令', 'Run a command') : j.kind;
-  if (document.hidden) pageNotify(L('智能体在等你回答', 'An agent waits for your answer'), j.title);
-  threads[c.id].push({ type: 'decision', kind: 'confirm', q: { zh: j.title, en: j.title }, detail: detail,
-    options: j.options.map(function (o) { return { t: { zh: o.name, en: o.name }, v: o.optionId }; }),
+  var detail = kindLabel(j.kind);
+  if (document.hidden) pageNotify(L('智能体在等你回答', 'An agent waits for your answer'), j.title, true);
+  threads[c.id].push({ type: 'decision', kind: 'confirm', q: { zh: j.title, en: j.title }, detail: detail, pending: true,
+    options: j.options.map(function (o) { return { t: t(optionLabel(o.optionId, o.name)), v: o.optionId }; }),
     onAnswer: function (v) {
       fetch('/api/chat/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ conversation: c.id, optionId: v }) });
@@ -1040,6 +1458,7 @@ function stop() {
   if (live && liveAbort) {
     var lc = convById(current.chat);
     liveAbort.abort(); liveAbort = null;
+    stopRecovery();
     fetch('/api/chat/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversation: lc.id }) });
     setStatus(L('已停止这一轮', 'Turn stopped')); finishTurn(lc); return;
   }
@@ -1056,6 +1475,48 @@ function autosize() { var t = $('input'); t.style.height = 'auto'; t.style.heigh
 $('input').addEventListener('input', autosize);
 $('stopBtn').addEventListener('click', stop);
 $('newChat').addEventListener('click', function () { newChat(); setTimeout(function () { $('input').focus(); }, 50); });
+
+// ---- viewport / keyboard state ---------------------------------------------------
+// Keep --vvh on the live visual viewport so the composer stays above the
+// mobile keyboard; the dvh value in CSS is the fallback. Never 100vh.
+function applyViewport() {
+  var vv = window.visualViewport;
+  var h = vv ? vv.height : window.innerHeight;
+  document.documentElement.style.setProperty('--vvh', h + 'px');
+}
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', applyViewport);
+  window.visualViewport.addEventListener('scroll', applyViewport);
+}
+window.addEventListener('resize', applyViewport);
+applyViewport();
+
+function blurFocused() {
+  var ae = document.activeElement;
+  if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) ae.blur();
+}
+// Focusing the input jumps to the newest message; scrolling the transcript
+// dismisses the keyboard (iOS on-drag equivalent); tapping blank space does too.
+$('input').addEventListener('focus', function () { var tr = $('transcript'); tr.scrollTop = tr.scrollHeight; });
+$('transcript').addEventListener('touchmove', function () { blurFocused(); }, { passive: true });
+$('transcript').addEventListener('click', function (e) { if (e.target === this || e.target.classList.contains('thread')) blurFocused(); });
+
+// Reconnect: back from the lock screen, after a network switch, or after a
+// stream error — refetch the open conversation's history so no streamed
+// reply is missed; the login session is never dropped.
+function resyncAfterReconnect() {
+  if (!live) return;
+  refreshConversations();
+  if (current.view === 'chat' && current.chat) loadHistory(current.chat);
+}
+document.addEventListener('visibilitychange', function () { if (!document.hidden) resyncAfterReconnect(); });
+window.addEventListener('online', resyncAfterReconnect);
+
+// Conversation list refresh affordance (pull-to-refresh equivalent).
+$('refreshConvs').addEventListener('click', function () {
+  refreshAgents(function () { refreshConversations(); if (current.view === 'chat') renderThread(); });
+  setStatus(L('已刷新', 'Refreshed'));
+});
 
 // ---- detail panel (artifact preview) -------------------------------------------
 var detailOpen = false;
@@ -1090,6 +1551,9 @@ var selectedAgent = 'assistant';
 // conversations, as the Core refuses to delete those.
 var syncAgentDelete = function () {};
 function renderAgents() {
+  // Test seam: the click test sets this to abort one render step, proving the
+  // other panels and the static sidebar copy survive an isolated failure.
+  if (typeof window !== 'undefined' && window.__troupeBreakRender === 'renderAgents') throw new Error('injected render break');
   var box = $('memberList'); box.textContent = '';
   agents.forEach(function (a) {
     var b = h('button', 'row-item'); b.setAttribute('aria-current', a.id === selectedAgent ? 'true' : 'false');
@@ -1107,11 +1571,11 @@ function renderAgents() {
   $('mAvatar').textContent = a.initial; $('mAvatar').className = 'avatar lg' + (a.builtIn ? ' accent' : '');
   $('mName').textContent = S(a.name);
   var p = $('mPill'); p.className = 'pill ' + (a.state === 'needs' ? 'needs' : a.state === 'working' ? 'working' : a.state === 'offline' ? 'offline' : 'idle'); p.textContent = agentLabel(a);
-  $('mEngineSub').textContent = L('引擎：', 'Engine: ') + a.engine + (a.model !== '—' ? ' · ' + L('模型 ', 'model ') + a.model : '') + (a.state === 'offline' ? ' · ' + L('未登录', 'not signed in') : '');
+  $('mEngineSub').textContent = L('引擎：', 'Engine: ') + a.engine + ' · ' + L('模型 ', 'model ') + modelLabelFor(a) + (a.state === 'offline' ? ' · ' + L('未登录', 'not signed in') : '');
   $('mInstructions').textContent = S(a.instructions);
   var sk = $('mSkills'); sk.textContent = '';
-  (a.skills.length ? a.skills : []).forEach(function (s) { sk.appendChild(tag(s, true)); });
-  if (!a.skills.length) sk.appendChild(h('span', null, L('没有技能', 'No skills'))).style.color = 'var(--muted)';
+  (a.skills || []).forEach(function (s) { sk.appendChild(tag(s, true)); });
+  if (!(a.skills || []).length) sk.appendChild(h('span', null, L('没有启用技能', 'No skills enabled'))).style.color = 'var(--muted)';
   var cn = $('mConns'); cn.textContent = '';
   (a.conns.length ? a.conns : []).forEach(function (s) { cn.appendChild(tag(s)); });
   if (!a.conns.length) cn.appendChild(h('span', null, L('没有连接', 'No connectors'))).style.color = 'var(--muted)';
@@ -1157,31 +1621,137 @@ $('mTalk').addEventListener('click', function () {
 // Each change is one operation on the Core side (agents.update); the
 // page never sends the whole roster. The edit form only exists inside
 // the shell.
+// Engines the edit form offers: what this Troupe reports, by plain engine
+// id. The server's engine list also carries one entry per node engine
+// (node:<id>:<engine>); those are never a choice here, the node is chosen
+// apart and composeEngine builds the full id. Else the built-in list.
+function engineChoices() {
+  if (!liveEngines) return engines;
+  var ids = Object.keys(liveEngines).filter(function (id) { return id.indexOf(':') < 0; });
+  return ids.length ? ids.map(function (id) { return { id: id, name: liveEngines[id].name || engineName(id) }; }) : engines;
+}
+// Engines for a node choice: the chosen node's reported engines, else the
+// engines on this machine (the "local" and "auto" choices).
+function enginesForNode(nodeVal) {
+  if (nodeVal && nodeVal !== 'auto' && nodeVal !== 'local') {
+    var n = nodeById(nodeVal);
+    if (n && Array.isArray(n.engines) && n.engines.length) {
+      return n.engines.map(function (e) { return { id: e.id, name: e.name || e.id }; });
+    }
+    return [];
+  }
+  return engineChoices();
+}
 // The engine a new member gets, and the one the edit form falls back
 // to: the first engine installed on this computer, else the first one
 // listed. Claude Code is listed first.
 function defaultEngine() {
-  var installed = engines.filter(function (e) { return liveEngines && liveEngines[e.id] && liveEngines[e.id].installed; });
-  return (installed[0] || engines[0]).id;
+  var all = engineChoices();
+  var installed = all.filter(function (e) { return liveEngines && liveEngines[e.id] && liveEngines[e.id].installed; });
+  return (installed[0] || all[0]).id;
+}
+// The local shell is offered when the app runs on this machine with local
+// engines (the desktop window); a browser on a server only sees nodes and auto.
+function hasLocalEngines() { return !live || localShell; }
+function populateNodeSelect(sel) {
+  sel.textContent = '';
+  var auto = document.createElement('option'); auto.value = 'auto'; auto.textContent = L('自动（任选在线节点）', 'Auto (any online node)'); sel.appendChild(auto);
+  if (hasLocalEngines()) { var lo = document.createElement('option'); lo.value = 'local'; lo.textContent = L('本地', 'Local'); sel.appendChild(lo); }
+  liveNodes.forEach(function (n) {
+    var o = document.createElement('option'); o.value = n.nodeId;
+    var label = n.name || n.nodeId;
+    if (n.shared && !n.mine) label += L('（共享）', ' (shared)');
+    if (!n.online) {
+      label += '（' + L('离线', 'offline') + '）';
+      // An offline node cannot run the agent yet; grey the option out.
+      o.disabled = true;
+    }
+    o.textContent = label;
+    sel.appendChild(o);
+  });
+}
+function populateEngineSelect(sel, nodeVal) {
+  sel.textContent = '';
+  enginesForNode(nodeVal).forEach(function (e) { var o = document.createElement('option'); o.value = e.id; o.textContent = e.name; sel.appendChild(o); });
+}
+// Fill the model select from the chosen engine's options: the engine's own
+// default first, then every model id. A model stored on the agent but no
+// longer offered keeps an extra option, so saving never silently drops it.
+function populateModelSelect(sel, engineId, current) {
+  sel.textContent = '';
+  var rec = engineRecord(engineId);
+  var models = engineModels(rec);
+  var dm = engineDefaultModel(engineId);
+  var def = document.createElement('option'); def.value = 'default';
+  def.textContent = dm ? L('引擎默认（当前 ', 'Engine default (current ') + dm + '）' : L('引擎默认', 'Engine default');
+  sel.appendChild(def);
+  models.forEach(function (m) {
+    if (m === 'default') return;
+    var o = document.createElement('option'); o.value = m; o.textContent = m; sel.appendChild(o);
+  });
+  if (current && current !== 'default' && current !== '—' && current !== '' && models.indexOf(current) < 0) {
+    var extra = document.createElement('option'); extra.value = current; extra.textContent = current; sel.appendChild(extra);
+  }
+  sel.value = (current && current !== '—' && current !== '') ? current : 'default';
+}
+// Editor skills: one switch per library entry, checked when the agent
+// enables it.
+function renderEditorSkills(a) {
+  var box = $('eSkills'); box.textContent = '';
+  var enabled = Array.isArray(a.skills) ? a.skills : [];
+  var lib = skillLibrary();
+  if (!lib.length) {
+    var empty = h('span', null, L('工作区还没有可用技能', 'No skills available in this workspace'));
+    empty.style.color = 'var(--muted)'; box.appendChild(empty); return;
+  }
+  lib.forEach(function (sk) {
+    var row = h('div', 'skill-row');
+    var sw = document.createElement('input'); sw.type = 'checkbox'; sw.checked = enabled.indexOf(sk.name) >= 0;
+    sw.setAttribute('aria-label', sk.name);
+    var txt = h('span', 'skill-txt');
+    txt.appendChild(h('span', 'skill-name', sk.name));
+    var desc = S(sk.description); if (desc) txt.appendChild(h('span', 'skill-desc', desc));
+    var swrap = h('label', 'switch'); swrap.appendChild(sw);
+    row.appendChild(txt); row.appendChild(swrap);
+    box.appendChild(row);
+  });
 }
 var editing = false;
 function openEdit(open) {
-  if (open && !live) { setStatus(L('智能体设置只在应用里可改', 'Agent settings are editable in the app')); return; }
+  // The offline prototype opens the form from fixture data so the review
+  // build can exercise it; saving still routes through agentAction, which
+  // reports the missing Core instead of writing anywhere.
   editing = open; $('mEditForm').hidden = !open;
   if (!open) return;
-  var a = agentById(selectedAgent), sel = $('eEngine'); sel.textContent = '';
-  engines.forEach(function (e) { var o = document.createElement('option'); o.value = e.id; o.textContent = e.name; sel.appendChild(o); });
+  var a = agentById(selectedAgent);
+  var nodeSel = $('eNode'), sel = $('eEngine');
+  var split = splitEngine(a.engineId);
+  populateNodeSelect(nodeSel);
+  var nodeExists = Array.prototype.some.call(nodeSel.options, function (o) { return o.value === split.node; });
+  if (!nodeExists) split.node = hasLocalEngines() ? 'local' : 'auto';
+  nodeSel.value = split.node;
+  var warnNode = function () { var opt = nodeSel.options[nodeSel.selectedIndex]; $('eNodeWarn').hidden = !(opt && opt.disabled); };
+  warnNode();
+  populateEngineSelect(sel, split.node);
+  var engIds = Array.prototype.map.call(sel.options, function (o) { return o.value; });
+  sel.value = engIds.indexOf(split.engine) >= 0 ? split.engine : (engIds[0] || defaultEngine());
+  nodeSel.onchange = function () { warnNode(); populateEngineSelect(sel, nodeSel.value); populateModelSelect($('eModel'), sel.value, 'default'); };
+  sel.onchange = function () { populateModelSelect($('eModel'), sel.value, 'default'); };
   $('eName').value = S(a.name); $('eRole').value = S(a.description); $('eInstructions').value = S(a.instructions);
-  $('eModel').value = a.model === '—' ? '' : a.model;
-  sel.value = a.engineId || engines.map(function (e) { return e.id; }).filter(function (id) { return engineName(id) === a.engine; })[0] || defaultEngine();
+  populateModelSelect($('eModel'), sel.value, a.model);
+  renderEditorSkills(a);
 }
 $('mEdit').addEventListener('click', function () { openEdit(!editing); });
 $('eCancel').addEventListener('click', function () { openEdit(false); });
 $('eSave').addEventListener('click', function () {
   var a = agentById(selectedAgent);
+  var skillNames = Array.prototype.map.call($('eSkills').querySelectorAll('.skill-row'), function (row) {
+    var cb = row.querySelector('input[type=checkbox]'); var nm = row.querySelector('.skill-name');
+    return cb.checked && nm ? nm.textContent : null;
+  }).filter(Boolean);
   agentAction('/api/agents/update', {
     id: a.id, name: $('eName').value.trim() || a.name, description: $('eRole').value.trim(), instructions: $('eInstructions').value.trim(),
-    engine: $('eEngine').value, model: $('eModel').value.trim() || 'default'
+    engine: composeEngine($('eNode').value, $('eEngine').value), model: $('eModel').value || 'default', skills: skillNames
   }, L('已保存 ' + S(a.name) + ' 的设置', 'Saved settings for ' + S(a.name)), false);
 });
 // Calls one member operation; the answer carries the member and the
@@ -1208,8 +1778,12 @@ $('addMember').addEventListener('click', function () {
   if (!live) { setStatus(L('新建智能体：原型里不创建', 'New Agent: not created in the prototype')); return; }
   current.open = true; show('agents');
   var name = L('新智能体', 'New agent');
+  // Preselect the account's default node; the owner can change it in the
+  // edit form that opens next.
+  var defNode = nodeDefault !== 'auto' && nodeById(nodeDefault) ? nodeDefault : 'auto';
+  var defEng = (enginesForNode(defNode)[0] || {}).id || defaultEngine();
   fetch('/api/agents/create', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ fields: { name: name, engine: defaultEngine(), model: 'default' } }) })
+    body: JSON.stringify({ fields: { name: name, engine: composeEngine(defNode, defEng), model: 'default', skills: [] } }) })
     .then(function (r) { return r.json(); })
     .then(function (j) {
       if (!j.ok) throw new Error(j.message || 'failed');
@@ -1358,6 +1932,7 @@ if (live) loadSchedules(function () { if (current.view === 'schedules') renderSc
 // be restored.
 var appDraft = false, appHistoryOpen = false, appTimers = [];
 function appPill(a) {
+  if (a.state === 'waiting') return pill('needs', L('等待节点上线', 'Waiting for node'));
   if (a.state === 'building') return pill('working', L('制作中', 'Building'));
   if (a.state === 'failed') return pill('failed', L('出错', 'Failed'));
   return pill('idle', L('可用', 'Ready'));
@@ -1388,6 +1963,43 @@ function post(op, body, after) {
   fetch('/api/' + op, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
     .then(function (r) { return r.json(); }).then(after)
     .catch(function (e) { setStatus(L('操作失败：', 'Failed: ') + errorReason(e.message), 'error'); });
+}
+// "Edge on Windows" (the server reads the user agent) reads the natural way
+// round in Chinese; a missing part is left out, never printed as undefined.
+function deviceLabel(device) {
+  var d = String(device || '').trim();
+  if (!d) return '';
+  var m = /^(.+?)\s+on\s+(.+)$/.exec(d);
+  if (!m) return d;
+  return lang === 'zh' ? m[2] + ' 上的 ' + m[1] : m[1] + ' on ' + m[2];
+}
+// Set by the devices tab when it renders, so a close/reopen response can
+// refresh the list in place without collapsing the panel.
+var renderSessionsList = null;
+// Reopen a signed-out session; the response carries the refreshed `sessions`
+// list, which re-renders the rows (the restored one drops its offline flag).
+function reopenSession(row, after) {
+  if (!live) { if (after) after(); return; }
+  fetch('/api/account/sessions/reopen', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: row.id }) })
+    .then(function (r) { return r.json(); }).then(function (j) {
+      if (!j.ok) { setStatus(L('恢复失败：' + (j.error || ''), 'Could not restore: ' + (j.error || ''))); if (after) after(); return; }
+      if (Array.isArray(j.sessions) && renderSessionsList) renderSessionsList(j.sessions);
+      if (after) after();
+    })
+    .catch(function (e) { setStatus(L('恢复失败：' + errorReason(e.message), 'Could not restore: ' + errorReason(e.message))); if (after) after(); });
+}
+// Sign a device out; the toast undo calls reopenSession. The refreshed list
+// comes from the server response, not a local row re-insert.
+function closeSession(row, after) {
+  var dev = deviceLabel(row.device) || L('未知设备', 'Unknown device');
+  if (!live) { setStatusAction(L('已下线 ' + dev, 'Signed out ' + dev), L('撤销', 'Undo'), function () {}); if (after) after(); return; }
+  fetch('/api/account/sessions/close', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: row.id }) })
+    .then(function (r) { return r.json(); }).then(function (j2) {
+      if (!j2.ok) { setStatus(L('下线失败：' + (j2.error || ''), 'Could not sign out: ' + (j2.error || ''))); if (after) after(); return; }
+      if (Array.isArray(j2.sessions) && renderSessionsList) renderSessionsList(j2.sessions);
+      setStatusAction(L('已下线 ' + dev, 'Signed out ' + dev), L('撤销', 'Undo'), function () { reopenSession(row); });
+    })
+    .catch(function (e) { setStatus(L('下线失败：' + errorReason(e.message), 'Could not sign out: ' + errorReason(e.message))); if (after) after(); });
 }
 var appErrors = { 'name-taken': ['已有同名应用', 'An app with this name exists'], 'bad-source': ['目录不对', 'Bad source directory'], 'no-way': ['还没有能做应用的引擎', 'No engine can build apps'], 'no-name': ['先给应用起个名字', 'Give the app a name'], 'not-found': ['找不到这个应用', 'App not found'] };
 function appErrorText(code) { var e = appErrors[code]; return e ? L(e[0], e[1]) : code; }
@@ -1491,16 +2103,19 @@ function renderAppsList() {
     var b = h('button', 'row-item'); b.setAttribute('aria-label', S(a.name));
     b.appendChild(h('span', 'app-tile', S(a.glyph)));
     var t = h('span', 't'); var l1 = h('span', 'l1'); l1.appendChild(h('span', 'name', S(a.name)));
+    if (a.state === 'waiting') l1.appendChild(h('span', 'pill needs', L('等待节点上线', 'Waiting for node')));
     if (a.state === 'building') l1.appendChild(h('span', 'pill working', L('制作中', 'Building')));
     if (a.state === 'failed') l1.appendChild(h('span', 'pill failed', L('出错', 'Failed')));
     t.appendChild(l1);
     t.appendChild(h('span', 'l2', S(a.desc)));
+    if (a.state === 'waiting') t.appendChild(h('span', 'l2', L('节点上线后自动开始制作', 'The build starts automatically when a node comes online')));
     if (a.state === 'failed') t.appendChild(h('span', 'l2 err', S(a.error)));
     b.appendChild(t);
     var side = h('span', 'side');
     var ow = h('span', 'owner'); ow.title = L('负责的智能体', 'Owning agent');
     ow.appendChild(h('span', 'avatar' + (o.builtIn ? ' accent' : ''), o.initial)); side.appendChild(ow);
     if (a.state === 'building') side.appendChild(h('span', 'when', L('正在做第 ', 'making v') + a.v + L(' 版', '')));
+    else if (a.state === 'waiting') side.appendChild(h('span', 'when', ''));
     else side.appendChild(h('span', 'when', (a.state === 'ready' ? 'v' + a.v + ' · ' : '') + (a.when || L('昨天', 'yesterday'))));
     // Pin: the app joins the sidebar; unpin takes it back out.
     var pin = h('span', 'pin' + (a.pinned ? ' on' : '')); pin.setAttribute('role', 'button'); pin.tabIndex = 0;
@@ -1520,7 +2135,11 @@ $('draftStart').addEventListener('click', function () {
   var text = $('draftText').value.trim(); if (!text) { $('draftText').focus(); return; }
   var owner = $('draftOwner').value || 'assistant'; var o = agentById(owner);
   if (live) {
-    var name = $('draftName').value.trim() || text.slice(0, 20);
+    // Empty name defaults to 新应用; a collision renumbers 新应用 2, 3 …
+    // The brief stays the description, not the title.
+    var base = $('draftName').value.trim() || L('新应用', 'New app');
+    var name = base; var dup = 2;
+    while (apps.some(function (x) { return S(x.name) === name; })) { name = base + ' ' + dup; dup++; }
     $('draftStart').disabled = true;
     post('apps/create', { name: name, description: text, icon: '', agent: owner, conversation: '', from: '', brief: text }, function (j) {
       $('draftStart').disabled = false;
@@ -1589,8 +2208,13 @@ function renderAppOpen(a) {
     });
     head.appendChild(pop);
   }
-  var more = h('button', 'quiet icon-btn'); more.setAttribute('aria-label', L('更多操作', 'More')); more.appendChild(icon('more')); head.appendChild(more);
-  if (live) {
+  // Archive belongs to the more button's click, not to page render: running
+  // it here on open archived every app the moment its page was shown.
+  var more = h('button', 'quiet icon-btn'); more.type = 'button';
+  more.setAttribute('aria-label', L('更多操作', 'More')); more.appendChild(icon('more'));
+  more.addEventListener('click', function (e) {
+    e.stopPropagation();
+    if (!live) return;
     post('apps/archive', { id: a.id }, function (j) {
       setStatus(j.ok ? S(a.name) + L('已归档，回到列表', ' archived; back to the list') : appErrorText(j.error));
       if (j.ok) setStatusAction(S(a.name) + L('已归档', ' archived'), L('撤销', 'Undo'), function () {
@@ -1598,12 +2222,18 @@ function renderAppOpen(a) {
       });
       current.app = null; if (current.view === 'apps') renderApps();
     });
-  }
+  });
+  head.appendChild(more);
   // Stage note: says where the page runs, in one line.
   var note = $('appNote'); note.textContent = ''; note.hidden = a.state !== 'ready'; note.appendChild(icon('shield'));
   note.appendChild(document.createTextNode(L('这个页面运行在独立环境里，接触不到 Troupe 的登录信息和你的对话。', 'This page runs on its own; it cannot reach your Troupe sign-in or your conversations.')));
   var frame = $('appFrame'); frame.textContent = '';
-  if (a.state === 'building') {
+  if (a.state === 'waiting') {
+    var w = h('div', 'app-building');
+    w.appendChild(h('div', 't', L('等待节点上线', 'Waiting for a node to come online')));
+    w.appendChild(h('p', 'sub', L('节点上线后自动开始制作', 'The build starts automatically when a node comes online')));
+    frame.appendChild(w);
+  } else if (a.state === 'building') {
     var b = h('div', 'app-building');
     b.appendChild(h('div', 't', S(o.name) + L(' 正在做第 ', ' is making v') + a.v + L(' 版', '')));
     [62, 88, 74, 50, 80].forEach(function (p) { var s = h('div', 'skel'); s.style.width = p + '%'; b.appendChild(s); });
@@ -1613,8 +2243,8 @@ function renderAppOpen(a) {
   } else if (a.state === 'failed') {
     var e = h('div', 'turn-error app-fail'); var t = h('div', 't'); t.appendChild(icon('alert')); t.appendChild(document.createTextNode(S(a.error))); e.appendChild(t);
     e.appendChild(h('pre', null, a.log || ''));
-    var acts = h('div', 'actions'); var rb = h('button', 'sm', L('重试', 'Retry'));
-    rb.addEventListener('click', function () { requestAppChange(a, L('重试', 'Retry'), true); }); acts.appendChild(rb); e.appendChild(acts);
+    var acts = h('div', 'actions'); var rb = h('button', 'sm', L('制作失败 · 重试', 'Failed · Retry'));
+    rb.addEventListener('click', function () { retryApp(a); }); acts.appendChild(rb); e.appendChild(acts);
     frame.appendChild(e);
   } else {
     if (live && (a.backend || a.url)) {
@@ -1628,8 +2258,8 @@ function renderAppOpen(a) {
   var input = $('appInput'); var ph = L('告诉 ' + S(o.name) + ' 怎么改', 'Tell ' + S(o.name) + ' what to change');
   input.setAttribute('aria-label', ph); input.placeholder = ph;
   input.setAttribute('data-zh-placeholder', '告诉 ' + S(o.name) + ' 怎么改'); input.setAttribute('data-en-placeholder', 'Tell ' + S(o.name) + ' what to change');
-  input.disabled = a.state === 'building'; $('appSend').disabled = a.state === 'building';
-  $('appHint').textContent = a.state === 'building' ? L('正在制作，做完后可以继续提要求', 'Building; you can ask for changes once it is done') : a.state === 'ready' ? L('每次修改都会存成一个新版本', 'Each change is saved as a new version') : '';
+  input.disabled = a.state === 'building' || a.state === 'waiting'; $('appSend').disabled = a.state === 'building' || a.state === 'waiting';
+  $('appHint').textContent = a.state === 'building' ? L('正在制作，做完后可以继续提要求', 'Building; you can ask for changes once it is done') : a.state === 'waiting' ? L('等节点上线后自动开始制作', 'The build starts automatically when a node comes online') : a.state === 'ready' ? L('每次修改都会存成一个新版本', 'Each change is saved as a new version') : '';
 }
 function liveAppFrame(a) {
   var w = h('div', 'web'); w.style.padding = '0';
@@ -1641,7 +2271,10 @@ function liveAppFrame(a) {
     // one origin, so its own api/ fetches work; it still cannot reach
     // the shell (another origin) or anything on the network.
     fr.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups');
-    fr.src = a.url;
+    // On the web the loopback address is the server's own: the public
+    // entry serves the same page at /apps/<id>/ on this origin.
+    fr.src = /^http:\/\/127\.0\.0\.1:\d+\/apps\//.test(a.url) && !/^https?:\/\/127\.0\.0\.1/.test(location.origin)
+      ? a.url.replace(/^http:\/\/127\.0\.0\.1:\d+/, '') : a.url;
   } else {
     // No backend behind this version: the page is shown on its own.
     fr.setAttribute('sandbox', 'allow-scripts');
@@ -1662,7 +2295,8 @@ function appBackendStrip(a, b) {
   bar.setAttribute('data-log', (b.log || []).join('\n'));
   var label = { absent: L('没有后端，页面自己运行', 'No backend; the page runs on its own'), stopped: L('后端已停止，用到工具时会自动启动', 'Backend stopped; starts again when a tool is called'),
     starting: L('后端正在启动…', 'Backend starting…'), running: L('后端运行中', 'Backend running'), failed: L('后端启动失败', 'Backend failed') }[b.state] || b.state;
-  bar.appendChild(h('span', 'pill ' + (b.state === 'running' ? 'ok' : (b.state === 'failed' ? 'err' : 'idle')), S(b.state || 'absent')));
+  var pill = { absent: L('无后端', 'none'), stopped: L('已停止', 'stopped'), starting: L('启动中', 'starting'), running: L('运行中', 'running'), failed: L('失败', 'failed') }[b.state] || b.state;
+  bar.appendChild(h('span', 'pill ' + (b.state === 'running' ? 'ok' : (b.state === 'failed' ? 'err' : 'idle')), S(pill)));
   bar.appendChild(h('span', 'l', label));
   if (b.error) { var e = h('span', 'err'); e.textContent = b.error; bar.appendChild(e); }
   bar.appendChild(h('span', 'grow'));
@@ -1719,6 +2353,30 @@ function requestAppChange(a, text, silent) {
     setStatus(S(a.name) + L('：第 ', ': v') + a.v + L(' 版可以打开了', ' is ready to open'));
   }, 2400));
 }
+// Retry a failed build. The dedicated apps/retry route resubmits the stored
+// brief; an older server that answers 404 falls back to apps/change with the
+// stored description.
+function retryApp(a) {
+  if (!live) { requestAppChange(a, L('重试', 'Retry'), true); return; }
+  fetch('/api/apps/retry', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.id }) })
+    .then(function (r) {
+      if (r.status === 404) return fallbackAppChange(a);
+      return r.json().then(function (j) {
+        if (!j.ok) { setStatus(appErrorText(j.error)); return; }
+        setStatus(L('已重新提交制作', 'Resubmitted to build'));
+        loadApps(function () { renderAppsNow(); });
+      });
+    })
+    .catch(function (e) { setStatus(L('重试失败：' + errorReason(e.message), 'Retry failed: ' + errorReason(e.message))); });
+}
+function fallbackAppChange(a) {
+  var brief = S(a.desc) || '';
+  post('apps/change', { id: a.id, text: brief }, function (j) {
+    if (!j.ok) { setStatus(appErrorText(j.error)); return; }
+    setStatus(L('已重新提交制作', 'Resubmitted to build'));
+    if (current.view === 'apps') renderApps();
+  });
+}
 $('appSend').addEventListener('click', function () {
   var a = appById(current.app); if (!a || a.state === 'building') return;
   var v = $('appInput').value.trim(); if (!v) return;
@@ -1734,19 +2392,114 @@ document.addEventListener('click', function () { if (appHistoryOpen) { appHistor
 // ---- settings ---------------------------------------------------------------------------
 var settingsTab = 'engines';
 var engines = [
-  { id: 'claude-code', name: 'Claude Code', model: 'Claude', on: true, path: 'acp' },
-  { id: 'codex', name: 'Codex', model: 'GPT', on: false, path: 'codex 未安装' },
-  { id: 'antigravity', name: 'Antigravity CLI', model: 'Gemini', on: false, path: 'agy 未安装' },
-  { id: 'zcode', name: 'ZCode', model: 'GLM', on: false, path: 'ZCode 未安装' },
-  { id: 'doubao', name: 'Doubao CLI', model: 'Doubao', on: false, path: 'doubao 未安装' }
+  { id: 'claude-code', name: 'Claude Code', model: 'Claude', on: true, path: 'acp',
+    builtin: ['default', 'opus', 'sonnet', 'haiku'], models: ['default', 'opus', 'sonnet', 'haiku', 'claude-opus-4.5'] },
+  { id: 'codex', name: 'Codex', model: 'GPT', on: false, path: 'codex 未安装',
+    builtin: ['default', 'gpt-5-codex'], models: ['default', 'gpt-5-codex'] },
+  { id: 'antigravity', name: 'Antigravity CLI', model: 'Gemini', on: false, path: 'agy 未安装',
+    builtin: ['default', 'gemini-2.5-pro'], models: ['default', 'gemini-2.5-pro'] },
+  { id: 'zcode', name: 'ZCode', model: 'GLM', on: false, path: 'ZCode 未安装',
+    builtin: ['default', 'glm-4.6'], models: ['default', 'glm-4.6'] },
+  { id: 'doubao', name: 'Doubao CLI', model: 'Doubao', on: false, path: 'doubao 未安装',
+    builtin: ['default', 'doubao-seed-1.6'], models: ['default', 'doubao-seed-1.6'] }
 ];
 // Inside the shell the page shows what the Core found on this computer
-// (POST /api/engines); the fixtures above only serve the file:// preview.
+// (GET /api/engines); the fixtures above only serve the offline preview.
 var liveEngines = null;
 if (live) fetch('/api/engines', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
   liveEngines = {}; (j.engines || []).forEach(function (e) { liveEngines[e.id] = e; });
   if (current.view === 'settings' && settingsTab === 'engines') renderSettings();
 }).catch(function () {});
+// Workspace skill library: names an agent can enable. The fixtures above
+// serve the offline preview; the shell replaces them from GET /api/skills.
+var liveSkills = null;
+function refreshSkills(after) {
+  if (!live) { if (after) after(); return; }
+  fetch('/api/skills').then(function (r) { return r.json(); }).then(function (j) {
+    liveSkills = j.skills || []; if (after) after();
+  }).catch(function () { if (after) after(); });
+}
+if (live) refreshSkills(function () { if (current.view === 'settings' && settingsTab === 'account') renderSettings(); });
+// Nodes: the computers (desktop or cloud) that run engines for this
+// account. Every signed-in device sees the same data; remote operation
+// controls a node. `default` is the node a new agent starts on: "auto"
+// or a nodeId.
+var liveNodes = [];
+var nodeDefault = 'auto';
+// Offline prototype fixtures: own node, a member-shared node, an offline node.
+var fallbackNodes = [
+  { nodeId: 'n-local', name: '我的 Windows', platform: 'windows', online: true, mine: true, shared: false,
+    running: [ { title: '整理昨天的 PR 日报' } ] },
+  { nodeId: 'n-review', name: '评审机', platform: 'linux', online: true, mine: false, owner: '王必师', shared: true },
+  { nodeId: 'n-old-mac', name: '旧 Mac', platform: 'macos', online: false, mine: true, shared: false }
+];
+function loadNodes(after) {
+  if (!live) { liveNodes = fallbackNodes.map(function (n) { return Object.assign({}, n); }); nodeDefault = 'auto'; if (after) after(); return; }
+  fetch('/api/nodes', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
+    liveNodes = (j && j.ok) ? (j.nodes || []) : [];
+    nodeDefault = (j && (j.default || j.default === 0)) ? j.default : 'auto';
+    if (after) after();
+  }).catch(function () { liveNodes = []; if (after) after(); });
+}
+if (live) loadNodes(function () { if (current.view === 'settings' && settingsTab === 'devices') renderSettings(); });
+// Rename a node: bottom sheet with a 1–40 char input. Only the node's own
+// member can rename it; shared nodes from other members keep their hostname.
+function renameNode(node) {
+  var input = document.createElement('input');
+  input.type = 'text'; input.maxLength = 40; input.value = node.name || '';
+  input.setAttribute('aria-label', L('节点名字', 'Node name'));
+  openSheet({
+    title: L('改名节点', 'Rename node'),
+    body: input,
+    actions: [
+      { label: L('取消', 'Cancel'), fn: function () {} },
+      { label: L('保存', 'Save'), primary: true, fn: function () { saveNodeName(node, input.value.trim()); } }
+    ]
+  });
+}
+function saveNodeName(node, name) {
+  if (!name) { setStatus(L('名字不能空', 'Name cannot be empty')); return; }
+  fetch('/api/nodes/rename', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nodeId: node.nodeId, name: name }) })
+    .then(function (r) { return r.json(); }).then(function (j) {
+      if (!j.ok) { setStatus(L('改名失败：' + (j.error || ''), 'Could not rename: ' + (j.error || ''))); return; }
+      setStatus(L('已改名', 'Renamed')); loadNodes(renderSettings);
+    })
+    .catch(function (e) { setStatus(L('改名失败：' + errorReason(e.message), 'Could not rename: ' + errorReason(e.message))); });
+}
+// Take a node offline: confirm in a sheet, then close its session.
+function closeNode(node) {
+  openSheet({
+    title: L('下线这个节点？', 'Take this node offline?'),
+    sub: L('它上面正在跑的对话会回到等待状态；本地数据不受影响。', 'Turns running there go back to waiting; local data is untouched.'),
+    actions: [
+      { label: L('取消', 'Cancel'), fn: function () {} },
+      { label: L('下线', 'Sign out'), danger: true, fn: function () { doCloseNode(node); } }
+    ]
+  });
+}
+function doCloseNode(node) {
+  fetch('/api/nodes/close', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nodeId: node.nodeId }) })
+    .then(function (r) { return r.json(); }).then(function (j) {
+      if (!j.ok) { setStatus(L('下线失败：' + (j.error || ''), 'Could not sign out: ' + (j.error || ''))); return; }
+      loadNodes(renderSettings);
+    })
+    .catch(function (e) { setStatus(L('下线失败：' + errorReason(e.message), 'Could not sign out: ' + errorReason(e.message))); });
+}
+function nodeById(id) { return liveNodes.filter(function (n) { return n.nodeId === id; })[0]; }
+function nodeName(id) { var n = nodeById(id); return n ? (n.name || n.nodeId) : id; }
+// Engine id encodes where the engine runs: plain id = this machine,
+// `node:auto:<engineId>` = any online node, `node:<nodeId>:<engineId>`
+// = the chosen node.
+function splitEngine(engineId) {
+  var m = /^node:(auto|[^:]+):(.+)$/.exec(engineId || '');
+  if (m) return { node: m[1] === 'auto' ? 'auto' : m[1], engine: m[2] };
+  return { node: 'local', engineId: engineId, engine: engineId };
+}
+function composeEngine(nodeVal, engineId) {
+  if (nodeVal === 'local' || !nodeVal) return engineId;
+  if (nodeVal === 'auto') return 'node:auto:' + engineId;
+  return 'node:' + nodeVal + ':' + engineId;
+}
 // Owner preferences the Core keeps (notifications); the prototype has no Core.
 var liveSettings = {};
 if (live) fetch('/api/settings', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
@@ -1862,9 +2615,55 @@ function renderLark(box) {
   }
   s.appendChild(card);
 }
+// Engines page: the model ids an engine offers, with the workspace's admin
+// extensions editable in a textarea (one id per line). Built-ins come
+// first; the server merges the extensions after them on PUT.
+function engineModelRow(rec) {
+  var admin = canManageWorkspace();
+  var row = h('div', 'setting engine-model-setting');
+  var txt = h('span', 'txt');
+  txt.appendChild(h('div', 'l', L('模型选项', 'Model options')));
+  var builtin = (rec && Array.isArray(rec.builtin)) ? rec.builtin : engineModels(rec).filter(function (m) { return m !== 'default'; });
+  var builtinLabel = builtin.filter(function (m) { return m !== 'default'; }).join(', ');
+  txt.appendChild(h('div', 'd', builtinLabel || L('引擎默认', 'Engine default')));
+  row.appendChild(txt);
+  var stack = h('span', 'stack');
+  var area = document.createElement('textarea');
+  area.rows = 3; area.style.width = '100%';
+  area.placeholder = L('每行一个扩展模型 id', 'One extension model id per line');
+  area.value = engineExtensions(rec).join('\n');
+  area.readOnly = !admin;
+  stack.appendChild(area);
+  if (admin) {
+    var save = h('button', 'sm', L('保存扩展模型', 'Save extensions'));
+    save.addEventListener('click', function () { saveEngineModels(rec, area, save); });
+    stack.appendChild(save);
+  }
+  row.appendChild(stack);
+  return row;
+}
+function saveEngineModels(rec, area, btn) {
+  var list = area.value.split('\n').map(function (s) { return s.trim(); }).filter(Boolean);
+  btn.disabled = true;
+  fetch('/api/engines/' + encodeURIComponent(rec.id) + '/models', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ models: list }) })
+    .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(j.message || (j.error && j.error.message) || j.error || 'HTTP ' + r.status); return j; }); })
+    .then(function (j) {
+      if (!j.ok) throw new Error(j.message || j.error || 'failed');
+      if (liveEngines && liveEngines[rec.id]) {
+        var builtin = Array.isArray(liveEngines[rec.id].builtin) ? liveEngines[rec.id].builtin : engineModels(rec).filter(function (m) { return m !== 'default'; });
+        liveEngines[rec.id].models = j.models || builtin.concat(list);
+      }
+      setStatus(L('已保存 ' + rec.name + ' 的模型选项', 'Saved model options for ' + rec.name));
+      renderSettings();
+    })
+    .catch(function (e) { btn.disabled = false; setStatus(L('保存失败：' + errorReason(e.message), 'Could not save: ' + errorReason(e.message)), 'error'); });
+}
 function renderSettings() {
-  var TAB_TITLES = { engines: L('引擎', 'Engines'), connectors: L('连接', 'Connectors'), channels: L('渠道', 'Channels'), notify: L('通知', 'Notifications'), access: L('访问', 'Access'), devices: L('设备', 'Devices'), account: L('账户与外观', 'Account and appearance') };
+  var TAB_TITLES = { engines: L('引擎', 'Engines'), connectors: L('连接', 'Connectors'), channels: L('渠道', 'Channels'), notify: L('通知', 'Notifications'), access: L('访问', 'Access'), devices: L('设备', 'Devices'), account: L('工作区与外观', 'Workspace and appearance'), platform: L('平台管理', 'Platform') };
   $('settingsTitle').textContent = TAB_TITLES[settingsTab] || '';
+  // The platform admin tab only exists for account-level platform admins.
+  var navPlatform = $('navPlatform');
+  if (navPlatform) navPlatform.hidden = !(me && me.platformAdmin);
   // Manage tabs are chosen in the sidebar; the inner tabs only cover account-side pages.
   var manage = /^(engines|connectors|channels)$/.test(settingsTab);
   $('settingsNav').hidden = manage;
@@ -1874,7 +2673,7 @@ function renderSettings() {
   var section = settingsSection, setting = settingsRow;
   function toggle(on, onChange) { var l = h('label', 'switch'); var i = document.createElement('input'); i.type = 'checkbox'; i.checked = !!on; i.addEventListener('change', function () { onChange(i.checked); }); l.appendChild(i); return l; }
   if (settingsTab === 'engines') {
-    var s = section(L('引擎', 'Engines'), L('智能体思考用的工具。登录一次，所有智能体共用；也可以直接用这台电脑上已经登录的命令行工具。', 'The tools agents think with. Sign in once and every agent shares it, or reuse a CLI that is already signed in on this computer.'));
+    var s = section(L('引擎', 'Engines'), L('智能体思考用的工具。登录一次，所有智能体共用；也可以直接用本地已经登录的命令行工具。', 'The tools agents think with. Sign in once and every agent shares it, or reuse a CLI that is already signed in locally.'));
     var card = h('div', 'card'); card.style.padding = '0 16px';
     engines.forEach(function (e) {
       var control, desc;
@@ -1890,6 +2689,7 @@ function renderSettings() {
         desc = e.model + ' · ' + e.path;
       }
       card.appendChild(setting(e.name, desc, control));
+      card.appendChild(engineModelRow(real || e));
     });
     s.appendChild(card); body.appendChild(s);
   } else if (settingsTab === 'connectors') {
@@ -1912,11 +2712,26 @@ function renderSettings() {
     var c3 = h('div', 'card'); c3.style.padding = '0 16px';
     function setPref(key, v) {
       fetch('/api/settings/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: key, value: v }) })
-        .then(function (r) { return r.json(); }).then(function (j) { liveSettings = j.settings || {}; })
+        .then(function (r) { return r.json(); }).then(function (j) { liveSettings = j.settings || {}; renderSettings(); })
         .catch(function (e) { setStatus(L('保存失败：' + errorReason(e.message), 'Could not save: ' + errorReason(e.message))); });
     }
-    c3.appendChild(setting(L('这部设备', 'This device'), L('智能体提问或等你确认时，弹出系统通知；窗口开着时只在应用里标出来。', 'A system notification when an agent asks or waits for you; inside the app it is only marked.'), toggle(live ? liveSettings['notify.device'] !== false : true, function (v) { if (live) setPref('notify.device', v); })));
-    c3.appendChild(setting(L('免打扰', 'Quiet hours'), L('23:00 到 08:00 之间不弹出通知，等你确认的事照常等。', 'No notifications between 23:00 and 08:00; confirmations simply wait.'), toggle(live ? !!liveSettings['notify.quiet'] : false, function (v) { if (live) setPref('notify.quiet', v); })));
+    var prefs = liveSettings || {};
+    var quietOn = !!prefs['notify.quiet'];
+    var quietStart = prefs['notify.quietStart'] || '23:00';
+    var quietEnd = prefs['notify.quietEnd'] || '08:00';
+    var important = prefs['notify.important'] !== false;
+    function quietTimeInput(val) { var t = document.createElement('input'); t.type = 'time'; t.value = val; t.className = 'quiet-time'; return t; }
+    c3.appendChild(setting(L('系统通知', 'System notifications'), L('智能体提问或等你确认时弹出系统通知；窗口开着时只在应用里标出来。', 'A system notification when an agent asks or waits; inside the app it is only marked.'), toggle(live ? prefs['notify.device'] !== false : true, function (v) { if (live) setPref('notify.device', v); })));
+    c3.appendChild(setting(L('免打扰', 'Quiet hours'), L('这段时间不弹系统通知，对话里的事件照常显示。', 'No system notifications in this window; in-app events still show.'), toggle(quietOn, function (v) { if (live) setPref('notify.quiet', v); })));
+    if (quietOn) {
+      var period = h('div', 'quiet-times');
+      var start = quietTimeInput(quietStart), end = quietTimeInput(quietEnd);
+      start.addEventListener('change', function () { if (live && /^\d{1,2}:\d{2}$/.test(start.value)) setPref('notify.quietStart', start.value); });
+      end.addEventListener('change', function () { if (live && /^\d{1,2}:\d{2}$/.test(end.value)) setPref('notify.quietEnd', end.value); });
+      period.appendChild(start); period.appendChild(h('span', 'quiet-sep', '–')); period.appendChild(end);
+      c3.appendChild(settingRow(L('免打扰时段', 'Quiet period'), L('可以跨午夜，比如 23:00 到 08:00。', 'May cross midnight, e.g. 23:00 to 08:00.'), period));
+      c3.appendChild(settingRow(L('重要事件仍通知', 'Notify important events'), L('智能体提问、等你确认时，即使在免打扰时段也通知。', 'Agent questions and waiting confirmations still notify during quiet hours.'), toggle(important, function (v) { if (live) setPref('notify.important', v); })));
+    }
     if (!live) {
       c3.appendChild(setting('iPhone 与 iPad', L('原生应用，随移动端提供。通知里可以直接确认或拒绝。', 'Native app, delivered with the mobile phase. Confirm or decline right in the notification.'), toggle(false, null)));
       c3.appendChild(setting('Android', L('原生应用，随移动端提供。', 'Native app, delivered with the mobile phase.'), toggle(false, null)));
@@ -1928,7 +2743,7 @@ function renderSettings() {
     var s4 = section(L('访问', 'Access'), L('从别的设备连接到这台服务器。', 'Reach this server from other devices.'));
     if (live) {
       var c4l = h('div', 'card'); c4l.style.padding = '0 16px';
-      c4l.appendChild(setting(L('局域网地址', 'Local address'), L('Troupe 现在是这台电脑上的应用，还没有开放局域网访问；开放后这里会显示地址。', 'Troupe is an app on this computer for now; no LAN access yet. The address will show here when it opens.'), h('span', 'pill offline', L('未开放', 'Not open'))));
+      c4l.appendChild(setting(L('局域网地址', 'Local address'), L('Troupe 目前运行在本地，还没有开放局域网访问；开放后这里会显示地址。', 'Troupe runs locally for now; no LAN access yet. The address will show here when it opens.'), h('span', 'pill offline', L('未开放', 'Not open'))));
       c4l.appendChild(setting(L('公网访问', 'Public address'), L('公网地址随服务器版本提供。', 'A public address comes with the server version.'), h('span', 'pill offline', L('未开放', 'Not open'))));
       s4.appendChild(c4l);
     } else {
@@ -1940,37 +2755,193 @@ function renderSettings() {
     var s5 = section(L('手机应用', 'Phone apps'), L('iPhone、iPad 和 Android 的原生应用是手机上唯一的入口；通知只带一句「有智能体在等你」，内容回到这台服务器上取。', 'Native apps on iPhone, iPad and Android are the only phone entry. A notification carries just "an agent needs you"; the content is fetched from this server.'));
     body.appendChild(s4); body.appendChild(s5);
   } else if (settingsTab === 'devices') {
-    // The sessions this account has open, each with the device it was
-    // opened on. The desktop window has no session, so it has nothing to list.
-    var sd = section(L('设备', 'Devices'), L('登录过这个账号的浏览器和客户端。丢了设备就在这里把它下线。', 'Browsers and clients signed in to this account. Sign a lost device out from here.'));
-    var cd = h('div', 'card'); cd.style.padding = '0 16px';
-    var loadingD = h('div', 'setting', L('读取中…', 'Loading…')); cd.appendChild(loadingD);
-    sd.appendChild(cd); body.appendChild(sd);
-    fetch('/api/account/sessions', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
-      if (current.view !== 'settings' || settingsTab !== 'devices') return;
-      loadingD.remove();
-      if (!j.ok) {
-        // The desktop window: no session, nothing to list.
-        cd.appendChild(setting(L('这部设备', 'This device'), L('桌面应用是这台电脑的本机窗口，不用登录。登录过服务器的浏览器会列在这里。', 'The desktop app is this computer\'s own window and does not sign in. Browsers that signed in to the server are listed here.'), h('span', 'pill idle', L('本机', 'Local'))));
-        return;
-      }
-      var rows = j.sessions || [];
-        if (!rows.length) { cd.appendChild(setting(L('没有其他设备', 'No other devices'), null, null)); return; }
-        rows.sort(function (a, b) { return b.last - a.last; });
-        rows.forEach(function (row) {
-          var right;
-          if (row.current) right = h('span', 'pill idle', L('当前设备', 'This device'));
-          else { right = h('button', 'sm', L('下线', 'Sign out')); right.addEventListener('click', function () {
-            fetch('/api/account/sessions/close', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: row.id }) })
-              .then(function (r) { return r.json(); }).then(function (j2) { if (!j2.ok) setStatus(L('下线失败：' + (j2.error || ''), 'Could not sign out: ' + (j2.error || ''))); renderSettings(); })
-              .catch(function (e) { setStatus(L('下线失败：' + errorReason(e.message), 'Could not sign out: ' + errorReason(e.message))); });
-          }); }
-          var name = row.device || L('未知设备', 'Unknown device');
-          var platform = (name.indexOf(' on ') > 0 ? name.split(' on ')[1] : '');
-          var desc = (row.last ? L('最近使用 ', 'Last used ') + relWhen(row.last) : L('最近使用时间未知', 'Last use unknown')) + (platform ? ' · ' + platform : '');
-          cd.appendChild(setting(name, desc, right));
+    // Nodes: the computers that run engines. Remote operation controls a
+    // node; every signed-in device sees the same data, there is no
+    // "switch device".
+    var sd = section(L('节点', 'Nodes'), L('能运行引擎的电脑', 'A computer that runs engines'));
+    var nodesCard = h('div', 'card'); nodesCard.style.padding = '0 16px';
+    var nodesList = h('div', 'node-list'); nodesList.style.padding = 'var(--space-2) 0';
+    var nodesLoading = h('div', 'setting', L('读取中…', 'Loading…'));
+    nodesList.appendChild(nodesLoading);
+    nodesCard.appendChild(nodesList);
+    // The node a new agent starts on: auto or a chosen node.
+    var defRow = h('div', 'node-default');
+    var defLabel = h('label', null, L('新建智能体默认用：', 'New agents default to:'));
+    var defSel = document.createElement('select'); defSel.setAttribute('aria-label', L('默认节点', 'Default node'));
+    defRow.appendChild(defLabel); defRow.appendChild(defSel);
+    nodesCard.appendChild(defRow);
+    sd.appendChild(nodesCard); body.appendChild(sd);
+
+    function nodePlatform(p) {
+      if (p === 'macos') return 'macOS';
+      if (p === 'windows') return 'Windows';
+      if (p === 'linux') return 'Linux';
+      return p || '';
+    }
+    function nodeCardEl(node) {
+      var card = h('div', 'node-card');
+      var top = h('div', 'node-top');
+      top.appendChild(h('span', 'node-name', node.name || node.nodeId));
+      var plat = nodePlatform(node.platform);
+      if (plat) top.appendChild(h('span', 'node-plat', plat));
+      top.appendChild(h('span', 'grow'));
+      top.appendChild(h('span', node.online ? 'pill idle' : 'pill offline', node.online ? L('在线', 'Online') : L('离线', 'Offline')));
+      card.appendChild(top);
+      // Which engines this node can run, so the owner knows before picking
+      // an engine for an agent. Installed ones are on, the rest dimmed.
+      if (Array.isArray(node.engines) && node.engines.length) {
+        var eng = h('div', 'node-engines');
+        node.engines.forEach(function (e) {
+          var t = tag(e.name || e.id); t.classList.add('engine'); t.classList.add(e.installed ? 'on' : 'off');
+          t.title = e.installed ? L('这台节点能运行', 'Runs on this node') : L('这台节点没有装', 'Not installed on this node');
+          eng.appendChild(t);
         });
+        card.appendChild(eng);
+      }
+      // Runtimes the node reports: Racket/Python/Node with their versions;
+      // a missing one is dimmed with 缺. An older node sends no runtimes.
+      if (node.runtimes && typeof node.runtimes === 'object') {
+        var rt = h('div', 'node-runtimes');
+        [{ k: 'racket', label: 'Racket' }, { k: 'python', label: 'Python' }, { k: 'node', label: 'Node' }].forEach(function (r) {
+          var v = node.runtimes[r.k];
+          var t = tag(v ? r.label + ' ' + v : r.label + ' 缺');
+          t.classList.add('engine'); t.classList.add(v ? 'on' : 'off');
+          t.title = v ? L('这台节点已安装', 'Installed on this node') : L('这台节点没有装', 'Not installed on this node');
+          rt.appendChild(t);
+        });
+        card.appendChild(rt);
+      }
+      // A node owned by another workspace member shows who owns it; own
+      // nodes can be shared with the rest of the workspace.
+      if (node.owner && !node.mine) {
+        card.appendChild(h('div', 'node-owner', L('所有者：', 'Owner: ') + node.owner));
+      }
+      var running = node.running || [];
+      if (running.length) {
+        var run = h('div', 'node-run');
+        run.appendChild(document.createTextNode(L('正在跑：', 'Running: ')));
+        run.appendChild(h('b', null, running.map(function (r) { return r.title || r.conversation; }).filter(Boolean).join('、')));
+        card.appendChild(run);
+      }
+      var acts = h('div', 'node-actions');
+      if (node.mine) {
+        var rename = h('button', 'sm', L('改名', 'Rename'));
+        rename.addEventListener('click', function () { renameNode(node); });
+        acts.appendChild(rename);
+      }
+      var off = h('button', 'sm', L('下线', 'Offline')); off.style.color = 'var(--danger)';
+      off.addEventListener('click', function () { closeNode(node); });
+      acts.appendChild(off);
+      card.appendChild(acts);
+      if (node.mine) {
+        var shareRow = h('div', 'node-share');
+        shareRow.appendChild(h('span', null, L('给工作区其他成员使用', 'Share with other workspace members')));
+        shareRow.appendChild(toggle(!!node.shared, function (v) {
+          fetch('/api/nodes/share', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nodeId: node.nodeId, shared: v }) })
+            .then(function (r) { return r.json(); }).then(function (j) {
+              if (!j.ok) { setStatus(L('分享失败：' + (j.error || ''), 'Could not share: ' + (j.error || ''))); renderSettings(); return; }
+              node.shared = v;
+            })
+            .catch(function (e) { setStatus(L('分享失败：' + errorReason(e.message), 'Could not share: ' + errorReason(e.message))); renderSettings(); });
+        }));
+        card.appendChild(shareRow);
+      }
+      return card;
+    }
+    function fillNodes() {
+      nodesLoading.remove();
+      nodesList.textContent = '';
+      if (!liveNodes.length) {
+        nodesList.appendChild(settingRow(L('还没有接入节点', 'No connected nodes yet'),
+          L('在另一台电脑上登录同一个账号，那边的桌面端会出现在这里。', 'Sign in to the same account on another machine; its desktop client shows up here.'), null));
+      } else {
+        liveNodes.forEach(function (node) { nodesList.appendChild(nodeCardEl(node)); });
+      }
+      defSel.textContent = '';
+      var auto = document.createElement('option'); auto.value = 'auto'; auto.textContent = L('自动', 'Auto'); defSel.appendChild(auto);
+      liveNodes.forEach(function (n) {
+        var o = document.createElement('option'); o.value = n.nodeId;
+        o.textContent = (n.name || n.nodeId) + (n.online ? '' : '（' + L('离线', 'offline') + '）');
+        defSel.appendChild(o);
+      });
+      defSel.value = nodeDefault;
+    }
+    defSel.addEventListener('change', function () {
+      fetch('/api/nodes/default', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ default: defSel.value }) })
+        .then(function (r) { return r.json(); }).then(function (j) {
+          if (!j.ok) { setStatus(L('保存失败：' + (j.error || ''), 'Could not save: ' + (j.error || ''))); return; }
+          nodeDefault = j.default || defSel.value; setStatus(L('默认节点已保存', 'Default node saved'));
+        })
+        .catch(function (e) { setStatus(L('保存失败：' + errorReason(e.message), 'Could not save: ' + errorReason(e.message))); });
+    });
+    loadNodes(fillNodes);
+
+    // Signed-in sessions: security only, collapsed by default.
+    var fold = h('details', 'sessions-fold');
+    var summary = h('summary');
+    summary.appendChild(h('span', null, L('登录设备 · 安全', 'Signed-in devices · Security')));
+    var badge = h('span', 'count', '0'); summary.appendChild(badge);
+    summary.appendChild(icon('chevron')).classList.add('caret');
+    fold.appendChild(summary);
+    var sbody = h('div', 'sessions-body');
+    sbody.appendChild(h('p', 'section-intro', L('仅用于安全：手机丢了就在这里下线。', 'Security only: sign a lost phone out here.')));
+    var sessList = h('div'); sbody.appendChild(sessList);
+    fold.appendChild(sbody); body.appendChild(fold);
+    attachFold(fold, 'sessions');
+    var sessionsDone = function (rows) {
+      if (current.view !== 'settings' || settingsTab !== 'devices') return;
+      renderSessionsList = sessionsDone;
+      var list = rows || [];
+      badge.textContent = String(list.length);
+      sessList.textContent = '';
+      if (!list.length) { sessList.appendChild(settingRow(L('没有其他设备', 'No other devices'), null, null)); return; }
+      list.slice().sort(function (a, b) { return (b.last || 0) - (a.last || 0); }).forEach(function (row) {
+        var right;
+        // A session belonging to another account carries an `account` block;
+        // only an admin may act on that one. Members see their own sessions.
+        var otherAccount = !!row.account && (!me || me.role !== 'admin');
+        if (row.current) right = h('span', 'pill idle', L('当前设备', 'This device'));
+        else if (row.offline) {
+          var actions = h('span', 'row-actions');
+          actions.appendChild(pill('offline', L('已下线', 'Signed out')));
+          var restore = h('button', 'sm', L('恢复', 'Reopen'));
+          restore.addEventListener('click', function () {
+            restore.disabled = true;
+            reopenSession(row, function () { restore.disabled = false; });
+          });
+          actions.appendChild(restore);
+          right = actions;
+        }
+        else if (otherAccount) right = h('span', 'pill offline', L('无权限', 'No access'));
+        else {
+          right = h('button', 'sm', L('下线', 'Sign out')); right.style.color = 'var(--danger)';
+          right.addEventListener('click', function () {
+            right.disabled = true;
+            closeSession(row, function () { right.disabled = false; });
+          });
+        }
+        var who = row.name || (row.account && typeof row.account === 'object' ? row.account.name : '');
+        var dev = deviceLabel(row.device);
+        var name = [who, dev].filter(Boolean).join(' · ') || L('未知设备', 'Unknown device');
+        var desc = row.last ? L('最近使用 ', 'Last used ') + relWhen(row.last) : L('最近使用时间未知', 'Last use unknown');
+        var rowEl = h('div', 'session-row');
+        var txt = h('span', 'txt'); txt.appendChild(h('div', 'l1', name)); txt.appendChild(h('div', 'l2', desc));
+        rowEl.appendChild(txt); rowEl.appendChild(right);
+        sessList.appendChild(rowEl);
+      });
+    };
+    if (!live) {
+      var now = Math.floor(Date.now() / 1000);
+      sessionsDone([
+        { id: 's1', device: 'Safari on iPhone', last: now - 3600, current: true, account: { id: 'ji', name: '吉人' } },
+        { id: 's2', device: 'Edge on Windows', last: now - 86400, account: { id: 'wang', name: '王必师' } },
+        { id: 's3', device: 'Safari on Mac', last: now - 7200, offline: true, account: { id: 'ji', name: '吉人' } }
+      ]);
+    } else {
+      fetch('/api/account/sessions', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
+        sessionsDone((j && j.ok) ? (j.sessions || []) : []);
       }).catch(function (e) { setStatus(L('读取设备失败：' + errorReason(e.message), 'Could not read devices: ' + errorReason(e.message))); });
+    }
   } else if (settingsTab === 'channels') {
     var s7 = section(L('渠道', 'Channels'), L('你已有的聊天工具和别的客户端，可以直接找到你的智能体。', 'The chat tools you already use, and other clients, can reach your agents.'));
     if (live) { renderLark(s7); }
@@ -1985,10 +2956,27 @@ function renderSettings() {
     }
     s7.appendChild(c7);
     body.appendChild(s7);
+  } else if (settingsTab === 'platform') {
+    renderPlatformAdmin(body);
   } else {
-    var s6 = section(L('账户', 'Account'));
-    var c6 = h('div', 'card'); c6.style.padding = '0 16px'; renderAccounts(c6);
+    var s6 = section(L('工作区', 'Workspace'));
+    var c6 = h('div', 'card'); c6.style.padding = '0 16px';
+    if (workspace) {
+      var nameCtl = canManageWorkspace() ? h('button', 'sm', L('改名', 'Rename')) : null;
+      if (nameCtl) nameCtl.addEventListener('click', renameWorkspace);
+      c6.appendChild(settingRow(L('工作区名称', 'Workspace name'), workspace.name, nameCtl));
+    }
+    renderWorkspaceMembers(c6);
     s6.appendChild(c6);
+    body.appendChild(renderGlobalInstructions());
+    body.appendChild(renderSkillLibrary());
+    var hintCard = h('div', 'card'); hintCard.style.padding = '0 16px';
+    hintCard.appendChild(h('p', 'section-intro', L('节点用你自己的电脑，或另找一台 Linux 机器安装节点（见文档）；中枢服务器只存数据、不跑引擎。', 'Nodes run on your own computer, or another Linux machine with the node installed (see the docs); the hub server stores data only and runs no engines.')));
+    s6.appendChild(hintCard);
+    body.appendChild(s6);
+    var sAcc = section(L('账户', 'Account'));
+    var cAcc = h('div', 'card'); cAcc.style.padding = '0 16px'; renderAccounts(cAcc);
+    sAcc.appendChild(cAcc); body.appendChild(sAcc);
     var s7 = section(L('外观', 'Appearance'));
     var c7 = h('div', 'card'); c7.style.padding = '0 16px';
     var seg = h('div', 'seg'); [['system', L('跟随系统', 'System')], ['light', L('浅色', 'Light')], ['dark', L('深色', 'Dark')]].forEach(function (o) {
@@ -2003,7 +2991,7 @@ function renderSettings() {
       segL.appendChild(b);
     });
     c7.appendChild(setting(L('语言', 'Language'), null, segL));
-    s7.appendChild(c7); body.appendChild(s6); body.appendChild(s7);
+    s7.appendChild(c7); body.appendChild(s7);
   }
     // About: the version this shell runs and the signed update feed. The
     // check reports; the release page opens in the system browser. Shown
@@ -2038,10 +3026,494 @@ $('langToggle').addEventListener('click', function () { lang = lang === 'zh' ? '
 
 // ---- accounts -------------------------------------------------------------------------
 // An installation has accounts: the owner who claimed it (admin) and the
-// members the owner invites. A browser signs in with a session cookie; the
+// members added to workspaces. A browser signs in with a session cookie; the
 // desktop shell is the owner and never signs in. When a route answers
 // 401 account-required, the sign-in sheet comes up over the page.
-var me = null; // the signed-in account: { id, name, role }
+var me = null; // the signed-in account: { id, name, role, platformAdmin }
+var liveRegistrationMode = 'code'; // platform setting: "code" | "open"
+
+// ---- workspaces -----------------------------------------------------------------------
+// The account reaches one workspace at a time. The sidebar button names it
+// and opens the switcher; switching reloads the page so agents,
+// conversations, nodes and settings all come back for the new workspace.
+// Routes: POST /api/account/me ({account, workspace, workspaces}),
+// POST /api/workspaces ({ok, workspaces:[{id,name,role,memberCount,members?}]}),
+// POST /api/workspaces/switch {id}, POST /api/workspaces/create {name},
+// POST /api/workspaces/update {id,name},
+// POST /api/workspaces/members {id}, /members/add {id,name,role},
+// /members/remove {id,account}.
+var workspace = null; // current workspace detail
+var workspaces = [];  // every workspace the account can reach
+// Offline prototype fixtures; the shell replaces these from the routes.
+var fallbackMe = { id: 'ji', name: '吉人', role: 'admin' };
+var fallbackWorkspaces = [
+  { id: 'ws-main', name: '我的工作区', role: 'owner', memberCount: 3,
+    members: [
+      { account: 'ji', name: '吉人', role: 'owner' },
+      { account: 'wang', name: '王必师', role: 'admin' },
+      { account: 'li', name: '小李', role: 'member' }
+    ] },
+  { id: 'ws-private', name: '个人项目', role: 'member', memberCount: 1,
+    members: [ { account: 'ji', name: '吉人', role: 'member' } ] }
+];
+function wsRoleLabel(role) {
+  return { owner: L('所有者', 'owner'), admin: L('管理员', 'admin'), member: L('成员', 'member') }[role] || role;
+}
+// Owner/admin of the current workspace can rename it and manage members;
+// the installation admin counts as a workspace manager too.
+function canManageWorkspace() {
+  if (me && me.role === 'admin') return true;
+  return !!(workspace && (workspace.role === 'owner' || workspace.role === 'admin'));
+}
+function applyWorkspaceData(acc, list, currentId, instructions) {
+  if (acc) me = acc;
+  if (Array.isArray(list) && list.length) workspaces = list;
+  workspace = workspaces.filter(function (w) { return w.id === currentId; })[0] || workspaces[0] || null;
+  if (workspace) workspace.instructions = (typeof instructions === 'string') ? instructions : (workspace.instructions || '');
+  renderWorkspaceButton();
+  syncExpiredBanner();
+}
+// Show the expired notice on the chat page when the current workspace is
+// past its deadline. Read-only enforcement lives in the core; this is the
+// page's mirror of that state.
+function syncExpiredBanner() {
+  var banner = $('expiredBanner'); if (!banner) return;
+  banner.hidden = !(workspace && workspace.plan && workspace.plan.expired);
+}
+function refreshWorkspace(after) {
+  if (!live) { applyWorkspaceData(fallbackMe, fallbackWorkspaces, fallbackWorkspaces[0].id, ''); if (after) after(); return; }
+  apiPost('/api/account/me').then(function (j) {
+    var acc = j && j.account, list = j && j.workspaces, cur = j && j.workspace;
+    if (j && j.registration) liveRegistrationMode = j.registration;
+    return apiPost('/api/workspaces').then(function (w) {
+      if (w && w.ok !== false && Array.isArray(w.workspaces) && w.workspaces.length) list = w.workspaces;
+      applyWorkspaceData(acc, list, cur, w && w.instructions);
+    }).catch(function () { applyWorkspaceData(acc, list, cur); });
+  }).catch(function () {}).then(function () { if (after) after(); });
+}
+// Sidebar bottom button: current workspace name (fallback: account name)
+// with a chevron; tapping opens the switcher.
+function renderWorkspaceButton() {
+  var name = (workspace && workspace.name) || (me && me.name) || L('工作区', 'Workspace');
+  var el = $('workspaceName'); if (!el) return;
+  el.textContent = name;
+  var av = $('workspaceAvatar'); if (av) av.textContent = (name || '?').slice(0, 1);
+}
+function wsMenuItem(button, item) {
+  if (item.checked) {
+    var c = icon('check'); c.style.marginRight = '8px'; c.style.flex = 'none';
+    button.appendChild(c);
+  }
+  button.appendChild(document.createTextNode(item.label));
+}
+function openWorkspaceSwitcher() {
+  var oldSheet = $('sheet'); if (oldSheet) oldSheet.remove();
+  var items = workspaces.map(function (ws) {
+    return { label: ws.name || ws.id, checked: !!(workspace && ws.id === workspace.id),
+      fn: function () { switchWorkspace(ws.id); } };
+  });
+  if (canManageWorkspace()) items.push({ label: L('新建工作区', 'New workspace'), fn: openCreateWorkspace });
+  items.push({ label: L('工作区设置', 'Workspace settings'), fn: function () { settingsTab = 'account'; current.open = true; show('settings'); } });
+  // Phones: a bottom sheet; wide screens: a dropdown menu by the button.
+  if (window.matchMedia('(min-width: 760px)').matches) openWorkspaceMenu(items);
+  else openWorkspaceSheet(items);
+}
+function closeWorkspaceSheet() { var s = document.getElementById('sheet'); if (s) s.remove(); }
+function openWorkspaceSheet(items) {
+  var body = h('div', 'sheet-menu');
+  items.forEach(function (m) {
+    var b = h('button', 'sheet-menu-item');
+    wsMenuItem(b, m);
+    b.addEventListener('click', function () { closeWorkspaceSheet(); m.fn(); });
+    body.appendChild(b);
+  });
+  openSheet({ title: L('工作区', 'Workspace'), body: body });
+}
+function openWorkspaceMenu(items) {
+  var btn = $('workspaceBtn');
+  var menu = h('div', 'menu');
+  items.forEach(function (m) {
+    var b = h('button', 'menu-item');
+    wsMenuItem(b, m);
+    b.addEventListener('click', function () { close(); m.fn(); });
+    menu.appendChild(b);
+  });
+  document.body.appendChild(menu);
+  var r = btn.getBoundingClientRect();
+  menu.style.position = 'fixed';
+  menu.style.left = Math.max(8, Math.min(r.left, window.innerWidth - menu.offsetWidth - 8)) + 'px';
+  // The button sits in the sidebar footer: open upward so the menu stays on screen.
+  menu.style.bottom = (window.innerHeight - r.top + 8) + 'px';
+  function close() { menu.remove(); document.removeEventListener('click', onDoc, true); document.removeEventListener('keydown', onKey); }
+  function onDoc(e) { if (!menu.contains(e.target)) close(); }
+  function onKey(e) { if (e.key === 'Escape') close(); }
+  setTimeout(function () { document.addEventListener('click', onDoc, true); }, 0);
+  document.addEventListener('keydown', onKey);
+}
+function switchWorkspace(id) {
+  if (workspace && workspace.id === id) return;
+  post('workspaces/switch', { id: id }, function (j) {
+    if (j && j.ok) location.reload();
+    else setStatus(L('切换工作区失败：', 'Could not switch workspace: ') + accountError(j), 'error');
+  });
+}
+function openCreateWorkspace() {
+  var input = document.createElement('input');
+  input.type = 'text'; input.maxLength = 40;
+  input.setAttribute('aria-label', L('工作区名字', 'Workspace name'));
+  openSheet({ title: L('新建工作区', 'New workspace'), body: input, actions: [
+    { label: L('取消', 'Cancel'), fn: function () {} },
+    { label: L('创建', 'Create'), primary: true, fn: function () { createWorkspace(input.value.trim()); } }
+  ]});
+}
+function createWorkspace(name) {
+  if (!name) { setStatus(L('名字不能空', 'Name cannot be empty')); return; }
+  post('workspaces/create', { name: name }, function (j) {
+    if (j && j.ok) location.reload();
+    else setStatus(L('创建失败：', 'Could not create: ') + accountError(j), 'error');
+  });
+}
+function renameWorkspace() {
+  if (!workspace) return;
+  var input = document.createElement('input');
+  input.type = 'text'; input.maxLength = 40; input.value = workspace.name || '';
+  input.setAttribute('aria-label', L('工作区名字', 'Workspace name'));
+  openSheet({ title: L('重命名工作区', 'Rename workspace'), body: input, actions: [
+    { label: L('取消', 'Cancel'), fn: function () {} },
+    { label: L('保存', 'Save'), primary: true, fn: function () { saveWorkspaceName(input.value.trim()); } }
+  ]});
+}
+function saveWorkspaceName(name) {
+  if (!name) { setStatus(L('名字不能空', 'Name cannot be empty')); return; }
+  post('workspaces/update', { id: workspace.id, name: name }, function (j) {
+    if (j && j.ok) { workspace.name = name; renderWorkspaceButton(); renderSettings(); setStatus(L('工作区已改名', 'Workspace renamed')); }
+    else setStatus(L('改名失败：', 'Could not rename: ') + accountError(j), 'error');
+  });
+}
+function renderWorkspaceMembers(card) {
+  if (!workspace) return;
+  var members = workspace.members || [];
+  var plan = workspace.plan || {};
+  var seatUsed = plan.seatsUsed != null ? plan.seatsUsed : members.length;
+  var nodeUsed = plan.nodesUsed != null ? plan.nodesUsed : liveNodes.length;
+  if (plan.expired) {
+    card.appendChild(settingRow(L('已到期', 'Expired'), L('已到期，请联系开通方', 'Expired; contact the provider to renew'), pill('failed', L('已到期', 'Expired'))));
+  }
+  var usageWrap = h('div', 'usage-wrap');
+  usageWrap.appendChild(usageBar(seatUsed, plan.seats));
+  usageWrap.appendChild(usageBar(nodeUsed, plan.nodes));
+  card.appendChild(settingRow(L('套餐用量', 'Plan usage'), planSummary(plan), usageWrap));
+  if (!canManageWorkspace()) {
+    var count = workspace ? (workspace.memberCount || members.length) : members.length;
+    card.appendChild(settingRow(L('成员', 'Members'), L('成员 ' + count + ' 人', count + (count === 1 ? ' member' : ' members')), null));
+    return;
+  }
+  members.forEach(function (m) {
+    var ctl = h('span'); ctl.style.cssText = 'display:inline-flex;gap:8px;align-items:center';
+    ctl.appendChild(h('span', 'role', wsRoleLabel(m.role)));
+    var isSelf = me && m.account === me.id;
+    if (!isSelf && m.role !== 'owner') {
+      var rm = h('button', 'sm', L('移除', 'Remove')); rm.style.color = 'var(--danger)';
+      rm.addEventListener('click', function () { removeMember(m); });
+      ctl.appendChild(rm);
+    }
+    card.appendChild(settingRow(m.name, m.account, ctl));
+  });
+  var fName = textField(L('账户名', 'Account name'), 'wsMemberName');
+  var fRole = document.createElement('select');
+  fRole.style.minWidth = '120px';
+  [['member', L('成员', 'member')], ['admin', L('管理员', 'admin')]].forEach(function (o) {
+    var op = document.createElement('option'); op.value = o[0]; op.textContent = o[1]; fRole.appendChild(op);
+  });
+  card.appendChild(formRow([fName, fRole], L('添加成员', 'Add member'),
+    L('按已有账户的名字添加；成员只能看到这个工作区的内容。', 'Add an existing account by name; members see only this workspace.'),
+    function (done, btn) {
+      var name = fName.querySelector('input').value.trim();
+      if (!name) { done(L('先填账户名', 'Fill in the account name first')); return; }
+      btn.disabled = true;
+      post('workspaces/members/add', { id: workspace.id, name: name, role: fRole.value }, function (j) {
+        btn.disabled = false;
+        if (!j.ok) { done(accountError(j)); return; }
+        setStatus(L('已添加 ' + name, 'Added ' + name));
+        refreshWorkspace(renderSettings);
+      });
+    }));
+}
+// Workspace global instructions: standing text placed ahead of every agent's
+// own instructions. Admins edit; members see it read-only.
+function renderGlobalInstructions() {
+  var admin = canManageWorkspace();
+  var card = h('div', 'card'); card.style.padding = '0 16px';
+  var row = h('div', 'setting engine-model-setting');
+  var txt = h('span', 'txt');
+  txt.appendChild(h('div', 'l', L('全局指令', 'Global instructions')));
+  txt.appendChild(h('div', 'd', L('对所有智能体生效，写在每个智能体的指令之前。', 'Applies to every agent; placed ahead of each agent\'s own instructions.')));
+  row.appendChild(txt);
+  var stack = h('span', 'stack');
+  var area = document.createElement('textarea');
+  area.rows = 6;
+  area.style.width = '100%';
+  area.style.fontFamily = 'var(--mono)';
+  area.placeholder = L('对所有智能体生效，写在每个智能体的指令之前', 'Applies to every agent; written ahead of each agent\'s instructions');
+  area.value = (workspace && workspace.instructions) || '';
+  area.readOnly = !admin;
+  stack.appendChild(area);
+  if (admin) {
+    var save = h('button', 'sm', L('保存', 'Save'));
+    save.addEventListener('click', function () { saveGlobalInstructions(area, save); });
+    stack.appendChild(save);
+  }
+  row.appendChild(stack);
+  card.appendChild(row);
+  return card;
+}
+function saveGlobalInstructions(area, btn) {
+  btn.disabled = true;
+  post('workspaces/instructions', { text: area.value }, function (j) {
+    btn.disabled = false;
+    if (j && j.ok) {
+      if (workspace) workspace.instructions = j.instructions || '';
+      setStatus(L('全局指令已保存', 'Global instructions saved'));
+      renderSettings();
+    } else setStatus(L('保存失败：', 'Could not save: ') + accountError(j), 'error');
+  });
+}
+// Skill library: workspace admins add whole skill directories; members see
+// the list read-only. The editor enables a subset per agent.
+var skillErrors = {
+  'bad-skill-name': ['名字要用小写字母、数字与连字符', 'Use lowercase letters, digits and hyphens in the name'],
+  'skill-exists': ['这个技能已经存在', 'That skill already exists'],
+  'no-such-skill': ['找不到这个技能，可能已经被删除', 'That skill is gone; it may have been removed'],
+  'too-large': ['技能超过大小上限（单个文件 1 MB，整个技能 8 MB）', 'The skill exceeds the size limit (1 MB per file, 8 MB per skill)'],
+  'too-many-files': ['文件数量超过上限 200', 'Too many files; the limit is 200'],
+  'invalid-skill-payload': ['技能包内容不对，根目录需要有 SKILL.md', 'The archive is missing a SKILL.md at its root']
+};
+function skillErrorText(j) {
+  var code = j && (j.code || (j.error && j.error.code));
+  var e = skillErrors[code];
+  return e ? L(e[0], e[1]) : (j && (j.message || (j.error && j.error.message) || j.error)) || '';
+}
+
+// Text extensions read straight as UTF-8; everything else goes up as base64.
+var SKILL_TEXT_EXT = ['md', 'markdown', 'txt', 'rkt', 'rktd', 'json', 'js', 'jsx', 'ts', 'tsx',
+  'css', 'html', 'yml', 'yaml', 'toml', 'sh', 'ps1', 'csv', 'xml', 'svg', 'ini', 'conf'];
+function skillTextFile(name) {
+  var i = name.lastIndexOf('.');
+  return i >= 0 && SKILL_TEXT_EXT.indexOf(name.slice(i + 1).toLowerCase()) >= 0;
+}
+// One picked file as an upload entry: text under `content`, binary under
+// `base64` with `binary` set.
+function readSkillFileEntry(file) {
+  var rel = file.webkitRelativePath || file.name;
+  return new Promise(function (resolve, reject) {
+    if (skillTextFile(file.name)) {
+      var r = new FileReader();
+      r.onload = function () { resolve({ path: rel, content: r.result }); };
+      r.onerror = function () { reject(r.error); };
+      r.readAsText(file, 'utf-8');
+    } else {
+      var r2 = new FileReader();
+      r2.onload = function () {
+        var url = r2.result;
+        var comma = url.indexOf(',');
+        resolve({ path: rel, base64: comma >= 0 ? url.slice(comma + 1) : url, binary: true });
+      };
+      r2.onerror = function () { reject(r2.error); };
+      r2.readAsDataURL(file);
+    }
+  });
+}
+// Post a list of entries to the multi-file endpoint; `done` gets an error
+// message or null on success.
+function postSkillEntries(entries, done) {
+  if (!entries.length) { done(L('文件夹里没有文件', 'No files to upload')); return; }
+  fetch('/api/skills/files', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ files: entries }) })
+    .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(skillErrorText(j) || 'HTTP ' + r.status); return j; }); })
+    .then(function (j) {
+      if (!j.ok) { done(skillErrorText(j)); return; }
+      setStatus(L('已添加技能', 'Skill added'));
+      refreshSkills(renderSettings);
+    })
+    .catch(function (e) { done(errorReason(e.message)); });
+}
+// Post one picked .zip as base64 to the archive endpoint.
+function postSkillZip(file, done) {
+  var r = new FileReader();
+  r.onload = function () {
+    var url = r.result;
+    var comma = url.indexOf(',');
+    var base64 = comma >= 0 ? url.slice(comma + 1) : url;
+    fetch('/api/skills/upload', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ zip: base64 }) })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(skillErrorText(j) || 'HTTP ' + r.status); return j; }); })
+      .then(function (j) {
+        if (!j.ok) { done(skillErrorText(j)); return; }
+        setStatus(L('已添加技能', 'Skill added'));
+        refreshSkills(renderSettings);
+      })
+      .catch(function (e) { done(errorReason(e.message)); });
+  };
+  r.onerror = function () { done(errorReason(String(r.error))); };
+  r.readAsDataURL(file);
+}
+
+function renderSkillLibrary() {
+  var s = settingsSection(L('技能库', 'Skill library'), L('工作区可用的技能；在智能体编辑里勾选启用。', 'Skills available in this workspace; enable them on each agent.'));
+  var card = h('div', 'card'); card.style.padding = '0 16px';
+  var lib = skillLibrary();
+  var admin = canManageWorkspace();
+  if (!lib.length) card.appendChild(settingRow(L('还没有技能', 'No skills yet'), L('添加后可以在智能体编辑里启用。', 'Add one, then enable it on an agent.'), null));
+  lib.forEach(function (sk) {
+    var meta = h('div', 'd');
+    if (sk.scripts) meta.appendChild(h('span', 'tag', L('脚本', 'scripts')));
+    var parts = [];
+    if (typeof sk.files === 'number') parts.push(L(sk.files + ' 个文件', sk.files === 1 ? '1 file' : sk.files + ' files'));
+    if (sk.bytes) parts.push(fmtSize(sk.bytes));
+    if (parts.length) meta.appendChild(h('span', null, parts.join(' · ')));
+    var ctl = null;
+    if (admin) {
+      ctl = h('span', 'skill-actions');
+      var rename = h('button', 'sm', L('改名', 'Rename'));
+      rename.addEventListener('click', function () { renameSkill(sk); });
+      var edit = h('button', 'sm', L('编辑', 'Edit'));
+      edit.addEventListener('click', function () { editSkill(sk); });
+      var del = h('button', 'sm', L('删除', 'Delete')); del.style.color = 'var(--danger)';
+      del.addEventListener('click', function () { deleteSkill(sk); });
+      ctl.appendChild(rename); ctl.appendChild(edit); ctl.appendChild(del);
+    }
+    var row = settingRow(sk.name, S(sk.description), ctl);
+    row.querySelector('.txt').appendChild(meta);
+    card.appendChild(row);
+  });
+  if (admin) {
+    var fName = textField(L('技能名', 'Skill name'), 'skillName');
+    var fMd = document.createElement('textarea'); fMd.rows = 6; fMd.style.width = '100%';
+    fMd.setAttribute('aria-label', 'SKILL.md');
+    var form = formRow([fName, fMd], L('添加技能', 'Add skill'),
+      L('粘贴 SKILL.md 内容；名字用小写字母与连字符。', 'Paste the SKILL.md; use lowercase letters and hyphens in the name.'),
+      function (done, btn) {
+        var name = fName.querySelector('input').value.trim();
+        var markdown = fMd.value;
+        if (!name) { done(L('先填技能名', 'Give the skill a name first')); return; }
+        btn.disabled = true;
+        fetch('/api/skills', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name, markdown: markdown }) })
+          .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(skillErrorText(j) || 'HTTP ' + r.status); return j; }); })
+          .then(function (j) {
+            btn.disabled = false;
+            if (!j.ok) { done(skillErrorText(j)); return; }
+            setStatus(L('已添加技能 ' + name, 'Added skill ' + name));
+            refreshSkills(renderSettings);
+          })
+          .catch(function (e) { btn.disabled = false; done(errorReason(e.message)); });
+      });
+    form.classList.add('skill-library-form');
+    card.appendChild(form);
+
+    var dirInput = document.createElement('input');
+    dirInput.type = 'file'; dirInput.setAttribute('webkitdirectory', ''); dirInput.style.display = 'none';
+    var dirMsg = h('div', 'd'); dirMsg.style.color = 'var(--error)';
+    var dirBtn = h('button', 'sm', L('从文件夹上传', 'Upload folder'));
+    dirBtn.addEventListener('click', function () { dirInput.click(); });
+    dirInput.addEventListener('change', function () {
+      var files = Array.prototype.slice.call(dirInput.files || []);
+      if (!files.length) return;
+      Promise.all(files.map(readSkillFileEntry))
+        .then(function (entries) { postSkillEntries(entries, function (err) { if (err) dirMsg.textContent = err; }); })
+        .catch(function (e) { dirMsg.textContent = errorReason(e.message); });
+    });
+    var dirRow = settingRow(L('整个技能文件夹', 'Whole skill folder'),
+      L('选择包含 SKILL.md 的文件夹；脚本与参考资料一并上传。', 'Pick the folder holding SKILL.md; scripts and references go with it.'), dirBtn);
+    dirRow.querySelector('.txt').appendChild(dirMsg);
+    card.appendChild(dirRow);
+
+    var zipInput = document.createElement('input');
+    zipInput.type = 'file'; zipInput.accept = '.zip,application/zip'; zipInput.style.display = 'none';
+    var zipMsg = h('div', 'd'); zipMsg.style.color = 'var(--error)';
+    var zipBtn = h('button', 'sm', L('上传 .zip', 'Upload .zip'));
+    zipBtn.addEventListener('click', function () { zipInput.click(); });
+    zipInput.addEventListener('change', function () {
+      var file = zipInput.files && zipInput.files[0];
+      if (!file) return;
+      postSkillZip(file, function (err) { if (err) zipMsg.textContent = err; });
+    });
+    var zipRow = settingRow(L('技能压缩包', 'Skill archive'),
+      L('一个 .zip，根目录带 SKILL.md。', 'A .zip with SKILL.md at its root.'), zipBtn);
+    zipRow.querySelector('.txt').appendChild(zipMsg);
+    card.appendChild(zipRow);
+  }
+  s.appendChild(card);
+  return s;
+}
+function renameSkill(sk) {
+  var input = document.createElement('input');
+  input.type = 'text'; input.value = sk.name;
+  input.setAttribute('aria-label', L('技能新名字', 'New skill name'));
+  openSheet({ title: L('改名技能', 'Rename skill'), body: input, actions: [
+    { label: L('取消', 'Cancel'), fn: function () {} },
+    { label: L('保存', 'Save'), primary: true, fn: function () { saveSkillRename(sk, input.value.trim()); } }
+  ]});
+}
+function saveSkillRename(sk, to) {
+  if (!to) { setStatus(L('先填新名字', 'Give a new name first'), 'error'); return; }
+  post('skills/rename', { name: sk.name, to: to }, function (j) {
+    if (j && j.ok) { setStatus(L('已改名', 'Skill renamed')); refreshSkills(renderSettings); }
+    else setStatus(skillErrorText(j) || errorReason('HTTP 400'), 'error');
+  });
+}
+function editSkill(sk) {
+  fetch('/api/skills/' + encodeURIComponent(sk.name))
+    .then(function (r) { return r.json(); })
+    .then(function (j) {
+      if (!j.ok) { setStatus(skillErrorText(j) || errorReason('HTTP 400'), 'error'); return; }
+      openSkillMarkdown(sk, (j.skill && j.skill.markdown) || '');
+    })
+    .catch(function (e) { setStatus(errorReason(e.message), 'error'); });
+}
+function openSkillMarkdown(sk, markdown) {
+  var ta = document.createElement('textarea');
+  ta.rows = 14; ta.style.width = '100%'; ta.value = markdown;
+  ta.setAttribute('aria-label', 'SKILL.md');
+  openSheet({ title: L('编辑 SKILL.md', 'Edit SKILL.md'), sub: sk.name, body: ta, actions: [
+    { label: L('取消', 'Cancel'), fn: function () {} },
+    { label: L('保存', 'Save'), primary: true, fn: function () { saveSkillMarkdown(sk, ta.value); } }
+  ]});
+}
+function saveSkillMarkdown(sk, markdown) {
+  fetch('/api/skills/' + encodeURIComponent(sk.name) + '/markdown', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ markdown: markdown }) })
+    .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(skillErrorText(j) || 'HTTP ' + r.status); return j; }); })
+    .then(function (j) {
+      if (!j.ok) { setStatus(skillErrorText(j), 'error'); return; }
+      setStatus(L('已保存 SKILL.md', 'SKILL.md saved'));
+      refreshSkills(renderSettings);
+    })
+    .catch(function (e) { setStatus(errorReason(e.message), 'error'); });
+}
+function deleteSkill(sk) {
+  confirmDialog({ title: L('删除技能 ' + sk.name + '？', 'Delete skill ' + sk.name + '?'),
+    body: L('启用了它的智能体将不再带上这个技能。', 'Agents that enabled it stop carrying this skill.'),
+    ok: L('删除', 'Delete'), danger: true }).then(function (yes) {
+    if (!yes) return;
+    fetch('/api/skills/' + encodeURIComponent(sk.name), { method: 'DELETE' })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(skillErrorText(j) || 'HTTP ' + r.status); return j; }); })
+      .then(function (j) {
+        if (!j.ok) { setStatus(skillErrorText(j) || errorReason('HTTP 400'), 'error'); return; }
+        setStatus(L('已删除 ' + sk.name, 'Deleted ' + sk.name));
+        refreshSkills(renderSettings);
+      })
+      .catch(function (e) { setStatus(L('删除失败：' + errorReason(e.message), 'Could not delete: ' + errorReason(e.message)), 'error'); });
+  });
+}
+function removeMember(m) {
+  confirmDialog({ title: L('移除 ' + m.name + '？', 'Remove ' + m.name + '?'),
+    body: L('他将不能再访问这个工作区。', 'They lose access to this workspace.'),
+    ok: L('移除', 'Remove'), danger: true }).then(function (yes) {
+    if (!yes) return;
+    post('workspaces/members/remove', { id: workspace.id, account: m.account }, function (j) {
+      if (!j.ok) setStatus(accountError(j));
+      else { setStatus(L('已移除 ' + m.name, 'Removed ' + m.name)); refreshWorkspace(renderSettings); }
+    });
+  });
+}
 var rawFetch = window.fetch.bind(window);
 var localShell = false; // true once the backend says this page runs in the desktop window
 var localShellKnown = rawFetch('api/app/meta', { method: 'POST' }).then(function (r) { return r.json(); })
@@ -2065,7 +3537,18 @@ function accountError(j) {
     'bad-credentials': ['名字或密码不对', 'Wrong name or password'],
     'already-claimed': ['这台安装已经有管理员了', 'This installation already has an owner'],
     'forbidden': ['只有管理员能做这件事', 'Only the admin can do that'],
-    'protected': ['管理员账户不能移除', 'The admin account cannot be removed']
+    'protected': ['管理员账户不能移除', 'The admin account cannot be removed'],
+    'name-taken': ['这个名字已经被占用', 'That name is taken'],
+    'code-required': ['请填写开通码', 'An activation code is required'],
+    'invalid-code': ['开通码不存在', 'This activation code is unknown'],
+    'code-revoked': ['开通码已作废', 'This activation code was revoked'],
+    'code-used': ['开通码已被使用', 'This activation code has already been used'],
+    'seat-limit': ['工作区成员数已达上限', 'The workspace is at its member seat limit'],
+    'node-limit': ['节点数已达上限', 'The workspace is at its node limit'],
+    'workspace-expired': ['已到期，请联系开通方', 'Expired; contact the provider to renew'],
+    'invalid-count': ['批量数量要在 1 到 50 之间', 'Batch count must be between 1 and 50'],
+    'invalid-args': ['填写的内容不对，检查后再试', 'Check what you filled in and try again'],
+    'too-long': ['全局指令不能超过 64 KB', 'Global instructions are limited to 64 KB']
   };
   if (!j || !j.error) return '';
   var c = codes[j.code];
@@ -2074,7 +3557,13 @@ function accountError(j) {
 // One row of a settings card, outside renderSettings: label and note on the
 // left, the control on the right.
 function settingRow(label, desc, control) {
-  var r = h('div', 'setting'); var t = h('span', 'txt'); t.appendChild(h('div', 'l', label)); if (desc) t.appendChild(h('div', null, desc)); r.appendChild(t); if (control) r.appendChild(control); return r;
+  var r = h('div', 'setting'); var t = h('span', 'txt');
+  var l = h('div', 'l');
+  if (label instanceof Node) l.appendChild(label); else l.textContent = label;
+  t.appendChild(l);
+  if (desc) { var d = h('div', null); if (desc instanceof Node) d.appendChild(desc); else d.textContent = desc; t.appendChild(d); }
+  r.appendChild(t); if (control) r.appendChild(control);
+  return r;
 }
 function passwordField(labelText, id) {
   var f = h('div', 'field'); var lab = h('label', null, labelText); lab.setAttribute('for', id);
@@ -2103,12 +3592,195 @@ function apiPost(path, body) {
   return rawFetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
     .then(function (r) { return r.text().then(function (t) { var j; try { j = JSON.parse(t); } catch (e) { throw new Error(path + ' -> ' + r.status + ' ' + t.slice(0, 60)); } j._status = r.status; return j; }); });
 }
+// ---------- platform admin ------------------------------------------------
+// Plan expiry as a short label: an epoch second count, or "never".
+function planExpiryText(expiresAt) {
+  if (!expiresAt) return L('永不过期', 'Never');
+  var t = new Date(expiresAt * 1000);
+  var mm = String(t.getMonth() + 1).padStart(2, '0'), dd = String(t.getDate()).padStart(2, '0');
+  return t.getFullYear() + '-' + mm + '-' + dd;
+}
+// Seats / nodes / expiry summary for a plan object.
+function planSummary(plan) {
+  if (!plan) return '';
+  var seats = (plan.seats == null || plan.seats === 0) ? L('不限', 'unlimited') : plan.seats;
+  var nodes = (plan.nodes == null || plan.nodes === 0) ? L('不限', 'unlimited') : plan.nodes;
+  var parts = [L('席位 ', 'Seats ') + seats, L('节点 ', 'Nodes ') + nodes];
+  if (plan.expiresAt != null) parts.push(planExpiryText(plan.expiresAt));
+  return parts.join(' · ');
+}
+// A usage bar shown once a limit is at least 80% used. `limit` 0 is
+// unlimited and never shows a bar.
+function usageBar(used, limit) {
+  var box = h('div', 'usage');
+  if (!limit) return box;
+  var ratio = used / limit;
+  if (ratio < 0.8) return box;
+  if (ratio >= 1) box.classList.add('hot');
+  var row = h('div', 'u-row');
+  row.appendChild(h('span', null, L('已用 ', 'Used ') + used + ' / ' + limit));
+  var bar = h('div', 'bar');
+  var fill = h('i'); fill.style.width = Math.min(100, Math.round(ratio * 100)) + '%';
+  bar.appendChild(fill);
+  box.appendChild(row); box.appendChild(bar);
+  return box;
+}
+function numField(labelText, id, value, min) {
+  var f = h('div', 'field'); var lab = h('label', null, labelText); lab.setAttribute('for', id);
+  var i = document.createElement('input'); i.type = 'number'; i.id = id; i.min = String(min == null ? 0 : min);
+  i.value = String(value == null ? 0 : value); i.style.minWidth = '120px';
+  f.appendChild(lab); f.appendChild(i); return f;
+}
+// The platform admin tab: registration mode, code generation, the code list,
+// and per-workspace plan adjustment.
+function renderPlatformAdmin(body) {
+  if (!(me && me.platformAdmin)) { body.appendChild(settingRow(L('仅平台管理员可见', 'Visible to platform admins only'), null, null)); return; }
+
+  // Registration mode: code (default) requires an activation code to
+  // sign up; open lets anyone register.
+  var sMode = settingsSection(L('注册方式', 'Registration'), L('新成员开通账号时是否需要开通码。', 'Whether a new sign-up needs an activation code.'));
+  var cMode = h('div', 'card'); cMode.style.padding = '0 16px';
+  var modeSeg = h('div', 'seg');
+  [['code', L('凭开通码', 'With code')], ['open', L('开放注册', 'Open')]].forEach(function (o) {
+    var b = h('button', '', o[1]);
+    b.setAttribute('aria-selected', (liveRegistrationMode === 'code' || (!liveRegistrationMode && o[0] === 'code')) ? 'true' : 'false');
+    b.addEventListener('click', function () {
+      post('platform/registration-mode', { mode: o[0] }, function (j) {
+        if (j && j.ok) { liveRegistrationMode = j.registration; setStatus(L('注册方式已保存', 'Registration mode saved')); renderPlatformAdmin(body); }
+        else setStatus(L('保存失败：', 'Could not save: ') + accountError(j), 'error');
+      });
+    });
+    modeSeg.appendChild(b);
+  });
+  cMode.appendChild(settingRow(L('开通码要求', 'Activation code'), L('默认凭开通码注册。', 'Code registration is the default.'), modeSeg));
+  sMode.appendChild(cMode); body.appendChild(sMode);
+
+  // Codes: generate one or a batch, then list with status and usage.
+  var sCodes = settingsSection(L('开通码', 'Activation codes'), L('生成开通码发给新成员；码开通后绑定到该成员的工作区。', 'Mint codes to hand out; a code binds to the member\'s workspace on redemption.'));
+  var cCodes = h('div', 'card'); cCodes.style.padding = '0 16px';
+  var fName = textField(L('套餐名', 'Plan name'), 'plnName'); fName.querySelector('input').value = '团队';
+  var fSeats = numField(L('席位（0 不限）', 'Seats (0 = unlimited)'), 'plnSeats', 5);
+  var fNodes = numField(L('节点（0 不限）', 'Nodes (0 = unlimited)'), 'plnNodes', 2);
+  var fDays = numField(L('有效期天数（0 不过期）', 'Days (0 = never)'), 'plnDays', 30);
+  var fNote = textField(L('备注', 'Note'), 'plnNote');
+  var fCount = numField(L('批量数量', 'Batch count'), 'plnCount', 1, 1);
+  cCodes.appendChild(formRow([fName, fSeats, fNodes, fDays, fNote, fCount], L('生成', 'Generate'),
+    L('席位、节点为上限；有效期从开通时算起。批量一次最多 50 个。', 'Seats and nodes are limits; validity starts at redemption. Up to 50 per batch.'),
+    function (done, btn) {
+      var seats = Math.max(0, parseInt(fSeats.querySelector('input').value, 10) || 0);
+      var nodes = Math.max(0, parseInt(fNodes.querySelector('input').value, 10) || 0);
+      var days = Math.max(0, parseInt(fDays.querySelector('input').value, 10) || 0);
+      var count = parseInt(fCount.querySelector('input').value, 10) || 1;
+      if (count < 1 || count > 50) { done(L('批量数量在 1 到 50 之间', 'Batch count must be between 1 and 50')); return; }
+      var payload = { name: fName.querySelector('input').value.trim(), seats: seats, nodes: nodes,
+        days: days, note: fNote.querySelector('input').value.trim() };
+      btn.disabled = true;
+      var route = count > 1 ? 'platform/codes/batch' : 'platform/codes';
+      if (count > 1) payload.count = count;
+      post(route, payload, function (j) {
+        btn.disabled = false;
+        if (!j.ok) { done(accountError(j)); return; }
+        setStatus(count > 1 ? L('已生成 ' + count + ' 个开通码', 'Generated ' + count + ' codes') : L('已生成开通码', 'Code generated'));
+        loadCodes(cCodes);
+      });
+    }));
+  var codeList = h('div', 'platform-codes'); cCodes.appendChild(codeList);
+  sCodes.appendChild(cCodes); body.appendChild(sCodes);
+  loadCodes(cCodes);
+
+  // Workspaces: every workspace with its plan and current usage; the admin
+  // can adjust limits and extend the expiry here.
+  var sWs = settingsSection(L('工作区套餐', 'Workspace plans'), L('调整成员席位、节点上限，或顺延到期时间；延期后立即恢复可用。', 'Adjust seat and node limits, or extend the expiry; an extension restores the workspace at once.'));
+  var cWs = h('div', 'card'); cWs.style.padding = '0 16px';
+  var wsList = h('div', 'platform-workspaces'); cWs.appendChild(wsList);
+  sWs.appendChild(cWs); body.appendChild(sWs);
+  loadWorkspaces(wsList);
+}
+function loadCodes(card) {
+  var box = card.querySelector('.platform-codes'); if (!box) return;
+  box.textContent = '';
+  apiPost('/api/platform/codes/list').then(function (j) {
+    if (!j.ok) { box.appendChild(settingRow(L('读取开通码失败', 'Could not read codes'), accountError(j), null)); return; }
+    var codes = j.codes || [];
+    if (!codes.length) { box.appendChild(settingRow(L('还没有开通码', 'No codes yet'), null, null)); return; }
+    codes.forEach(function (c) {
+      var right = h('span'); right.style.cssText = 'display:inline-flex;gap:8px;align-items:center';
+      var copy = h('button', 'sm', L('复制', 'Copy'));
+      copy.addEventListener('click', function () {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(c.code).then(function () { setStatus(L('已复制开通码', 'Code copied')); }).catch(function () { setStatus(c.code); });
+        } else { setStatus(c.code); }
+      });
+      var state;
+      if (c.status === 'revoked') state = pill('offline', L('已作废', 'Revoked'));
+      else if (c.status === 'used') state = pill('idle', L('已开通', 'Redeemed'));
+      else state = pill('idle', L('未使用', 'Open'));
+      var desc = planSummary(c.plan);
+      if (c.status === 'used') desc += ' · ' + L('开通给 ', 'by ') + (c.usedBy || '') + (c.workspace ? ' / ' + c.workspace : '');
+      if (c.note) desc += ' · ' + c.note;
+      if (c.status === 'unused') {
+        var revoke = h('button', 'sm', L('作废', 'Revoke')); revoke.style.color = 'var(--danger)';
+        revoke.addEventListener('click', function () {
+          if (!window.confirm(L('作废开通码 ' + c.code + '？', 'Revoke code ' + c.code + '?'))) return;
+          post('platform/codes/revoke', { code: c.code }, function (r) {
+            if (!r.ok) { setStatus(accountError(r), 'error'); return; }
+            setStatus(L('开通码已作废', 'Code revoked')); loadCodes(card);
+          });
+        });
+        right.appendChild(revoke);
+      }
+      right.appendChild(state); right.appendChild(copy);
+      box.appendChild(settingRow(tag(c.code, true), desc, right));
+    });
+  }).catch(function (e) { box.appendChild(settingRow(L('读取开通码失败：', 'Could not read codes: ') + errorReason(e.message), null, null)); });
+}
+function loadWorkspaces(box) {
+  box.textContent = '';
+  apiPost('/api/platform/workspaces').then(function (j) {
+    if (!j.ok) { box.appendChild(settingRow(L('读取工作区失败', 'Could not read workspaces'), accountError(j), null)); return; }
+    var rows = j.workspaces || [];
+    if (!rows.length) { box.appendChild(settingRow(L('还没有工作区', 'No workspaces yet'), null, null)); return; }
+    rows.forEach(function (ws) {
+      var plan = ws.plan || {};
+      var right = h('span'); right.style.cssText = 'display:inline-flex;gap:8px;align-items:center';
+      var adjust = h('button', 'sm', L('调整套餐', 'Adjust'));
+      adjust.addEventListener('click', function () { openPlanAdjust(ws); });
+      right.appendChild(adjust);
+      var desc = (ws.ownerName || ws.owner || '') + ' · ' + planSummary(plan);
+      if (plan.expired) { var ex = pill('failed', L('已到期', 'Expired')); right.appendChild(ex); }
+      box.appendChild(settingRow(ws.name, desc, right));
+    });
+  }).catch(function (e) { box.appendChild(settingRow(L('读取工作区失败：', 'Could not read workspaces: ') + errorReason(e.message), null, null)); });
+}
+// Sheet to adjust one workspace's plan: limits and an optional extension.
+function openPlanAdjust(ws) {
+  var plan = ws.plan || {};
+  var body = h('div');
+  var fName = textField(L('套餐名（可留空保留）', 'Plan name (blank to keep)'), 'adjName');
+  fName.querySelector('input').value = plan.name || '';
+  var fSeats = numField(L('席位（0 不限）', 'Seats (0 = unlimited)'), 'adjSeats', plan.seats || 0);
+  var fNodes = numField(L('节点（0 不限）', 'Nodes (0 = unlimited)'), 'adjNodes', plan.nodes || 0);
+  var fDays = numField(L('顺延天数', 'Extend days'), 'adjDays', 0);
+  body.appendChild(fName); body.appendChild(fSeats); body.appendChild(fNodes); body.appendChild(fDays);
+  var msg = h('div'); msg.style.color = 'var(--error)'; msg.style.fontSize = '13px'; body.appendChild(msg);
+  openSheet({ title: L('调整套餐 · ', 'Adjust plan · ') + ws.name, body: body, actions: [
+    { label: L('取消', 'Cancel'), fn: function () {} },
+    { label: L('保存', 'Save'), primary: true, fn: function () {
+      var payload = { id: ws.id, name: fName.querySelector('input').value.trim(),
+        seats: Math.max(0, parseInt(fSeats.querySelector('input').value, 10) || 0),
+        nodes: Math.max(0, parseInt(fNodes.querySelector('input').value, 10) || 0),
+        extendDays: Math.max(0, parseInt(fDays.querySelector('input').value, 10) || 0) };
+      post('platform/workspaces/plan', payload, function (j) {
+        if (j && j.ok) { setStatus(L('套餐已保存', 'Plan saved')); renderSettings(); }
+        else { msg.textContent = accountError(j); }
+      });
+    } }
+  ]});
+}
 function renderAccounts(card) {
-  var loading = h('div', 'setting', L('读取中…', 'Loading…')); card.appendChild(loading);
-  apiPost('/api/account/me').then(function (j) {
-    loading.remove();
-    if (!j.ok) { requireLogin(); return; }
-    me = j.account; var claimed = !!j.claimed;
+  var fill = function (acc, claimed) {
+    me = acc || me;
+    if (me) renderWorkspaceButton();
     var who = h('span'); who.style.cssText = 'display:inline-flex;align-items:center;gap:8px';
     who.appendChild(h('span', 'pill idle', me.role === 'admin' ? L('管理员', 'admin') : L('成员', 'member')));
     who.appendChild(h('span', 'mono', me.id));
@@ -2142,65 +3814,89 @@ function renderAccounts(card) {
       });
     }));
     if (!inWebView) {
-      var out = h('button', 'sm', L('退出登录', 'Sign out'));
+      var out = h('button', 'sm', L('退出登录', 'Sign out')); out.style.color = 'var(--danger)';
       out.addEventListener('click', function () { post('account/logout', {}, function () { location.reload(); }); });
       card.appendChild(settingRow(L('这台设备', 'This device'), L('退出后要重新登录。', 'You sign in again to come back.'), out));
     }
-    if (me.role !== 'admin') return;
-    apiPost('/api/accounts').then(function (j) {
-      if (!j.ok) return;
-      j.accounts.filter(function (a) { return a.id !== me.id; }).forEach(function (a) {
-        var ctl = h('span'); ctl.style.cssText = 'display:inline-flex;gap:8px';
-        var reset = h('button', 'sm', L('重置密码', 'Reset password'));
-        reset.addEventListener('click', function () {
-          var p = window.prompt(L('给 ' + a.name + ' 设一个新密码（至少 8 个字符）', 'A new password for ' + a.name + ' (8 characters at least)'));
-          if (!p) return;
-          post('accounts/password', { id: a.id, password: p }, function (r) { setStatus(r.ok ? L('密码已重置，' + a.name + ' 需要重新登录', 'Password reset; ' + a.name + ' signs in again') : accountError(r)); });
-        });
-        var del = h('button', 'sm', L('移除', 'Remove'));
-        del.addEventListener('click', function () {
-          if (!window.confirm(L('移除 ' + a.name + '？', 'Remove ' + a.name + '?'))) return;
-          post('accounts/remove', { id: a.id }, function (r) { if (!r.ok) setStatus(accountError(r)); renderSettings(); });
-        });
-        ctl.appendChild(reset); ctl.appendChild(del);
-        card.appendChild(settingRow(a.name, L('成员', 'member'), ctl));
-      });
-      var n = textField(L('名字', 'Name'), 'inviteName');
-      var pw = passwordField(L('初始密码', 'First password'), 'invitePw');
-      card.appendChild(formRow([n, pw], L('邀请', 'Invite'), L('新成员用名字和初始密码登录，之后可以自己改密码。', 'A new member signs in with the name and first password, then changes it.'), function (done, btn) {
-        if (pw.querySelector('input').value.length < 8) { done(L('密码至少 8 个字符', 'The password needs 8 characters at least')); return; }
-        btn.disabled = true;
-        post('accounts/create', { name: n.querySelector('input').value, password: pw.querySelector('input').value }, function (j) {
-          btn.disabled = false;
-          if (!j.ok) { done(accountError(j)); return; }
-          setStatus(L('已邀请 ' + j.account.name, 'Invited ' + j.account.name)); renderSettings();
-        });
-      }));
-    });
+  };
+  if (!live) { fill(fallbackMe, true); return; }
+  var loading = h('div', 'setting', L('读取中…', 'Loading…')); card.appendChild(loading);
+  apiPost('/api/account/me').then(function (j) {
+    loading.remove();
+    if (!j.ok) { requireLogin('login'); return; }
+    fill(j.account, !!j.claimed);
   }).catch(function (e) { loading.remove(); setStatus(L('账户信息读不到：', 'Could not read the account: ') + (e && errorReason(e.message) ? errorReason(e.message) : e)); });
 }
 // The sign-in sheet: shown over the page until the session is back.
-function requireLogin() {
-  if ($('login')) return;
+// mode: 'login' (name + password) or 'redeem' (register a new account).
+function requireLogin(mode) {
+  var existing = $('login');
+  if (existing) existing.remove();
   var o = h('div', 'login'); o.id = 'login';
   var card = h('div', 'login-card');
-  card.appendChild(h('h2', null, L('登录', 'Sign in')));
-  card.appendChild(h('p', 'sub', L('这台 Troupe 有账户了，用你的名字和密码登录。', 'This Troupe has accounts. Sign in with your name and password.')));
-  var n = textField(L('名字', 'Name'), 'loginName');
-  var pw = passwordField(L('密码', 'Password'), 'loginPw');
-  pw.querySelector('input').autocomplete = 'current-password';
+  var title = h('h2', null, '');
+  var sub = h('p', 'sub', '');
+  var fields = h('div');
   var err = h('div', 'login-error');
-  var b = h('button', 'primary', L('登录', 'Sign in'));
-  function submit() {
-    b.disabled = true; err.textContent = '';
-    rawFetch('/api/account/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: n.querySelector('input').value, password: pw.querySelector('input').value }) })
-      .then(function (r) { return r.json(); }).then(function (j) { b.disabled = false; if (j.ok) location.reload(); else err.textContent = accountError(j); })
-      .catch(function () { b.disabled = false; err.textContent = L('连不上服务器', 'The server did not answer'); });
-  }
-  b.addEventListener('click', submit);
-  pw.querySelector('input').addEventListener('keydown', function (e) { if (e.key === 'Enter') submit(); });
-  card.appendChild(n); card.appendChild(pw); card.appendChild(err); card.appendChild(b);
+  var action = h('button', 'primary', '');
+  var link = h('button', 'quiet sm', '');
+  link.style.marginTop = '8px';
+  card.appendChild(title); card.appendChild(sub); card.appendChild(fields);
+  card.appendChild(err); card.appendChild(action); card.appendChild(link);
   o.appendChild(card); document.body.appendChild(o);
+
+  function field(type, labelText, id, autocomplete) {
+    var f = h('div', 'field'); var lab = h('label', null, labelText); lab.setAttribute('for', id);
+    var i = document.createElement('input'); i.type = type; i.id = id; i.autocomplete = autocomplete || '';
+    f.appendChild(lab); f.appendChild(i); return f;
+  }
+  function answer(url, body, btn, onOk, onFail) {
+    btn.disabled = true; err.textContent = '';
+    rawFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json(); }).then(function (j) {
+        btn.disabled = false;
+        if (j.ok) onOk(j); else if (onFail) onFail(j); else err.textContent = accountError(j);
+      }).catch(function () { btn.disabled = false; err.textContent = L('连不上服务器', 'The server did not answer'); });
+  }
+
+  var views = {
+    login: function () {
+      title.textContent = L('登录', 'Sign in');
+      sub.textContent = L('这台 Troupe 有账户了，用你的名字和密码登录。', 'This Troupe has accounts. Sign in with your name and password.');
+      var n = field('text', L('名字', 'Name'), 'loginName');
+      var pw = field('password', L('密码', 'Password'), 'loginPw', 'current-password');
+      fields.textContent = ''; fields.appendChild(n); fields.appendChild(pw);
+      action.textContent = L('登录', 'Sign in');
+      link.textContent = liveRegistrationMode === 'open'
+        ? L('注册新账号', 'Create an account')
+        : L('有开通码？注册账号', 'Have a code? Create an account');
+      link.onclick = function () { views.redeem(); };
+      action.onclick = function () {
+        answer('/api/account/login', { name: n.querySelector('input').value, password: pw.querySelector('input').value }, action,
+          function () { location.reload(); });
+      };
+    },
+    redeem: function () {
+      title.textContent = L('注册账号', 'Create an account');
+      sub.textContent = liveRegistrationMode === 'open'
+        ? L('填写名字和密码注册；开放注册不需要开通码。', 'Fill in a name and password; open registration needs no code.')
+        : L('凭开通码注册；注册后进入你自己的工作区。', 'Register with a code; you get your own workspace.');
+      var c = field('text', L('开通码', 'Activation code'), 'redeemCode');
+      if (liveRegistrationMode === 'open') c.style.display = 'none';
+      var n = field('text', L('名字', 'Name'), 'redeemName');
+      var pw = field('password', L('密码（至少 8 个字符）', 'Password (8 characters at least)'), 'redeemPw', 'new-password');
+      fields.textContent = ''; fields.appendChild(c); fields.appendChild(n); fields.appendChild(pw);
+      action.textContent = L('注册', 'Register');
+      link.textContent = L('返回登录', 'Back to sign in');
+      link.onclick = function () { views.login(); };
+      action.onclick = function () {
+        answer('/api/account/register',
+          { code: c.querySelector('input').value.trim(), name: n.querySelector('input').value, password: pw.querySelector('input').value },
+          action, function () { location.reload(); });
+      };
+    }
+  };
+  (views[mode] || views.login)();
 }
 
 // ---- boot --------------------------------------------------------------------------------
@@ -2226,18 +3922,28 @@ document.addEventListener('contextmenu', function (e) {
   if (app === 'new') appDraft = true; else if (app && appById(app)) current.app = app;
   if (q && q.get('history') === '1') appHistoryOpen = true;
   var demo = q && q.get('demo');
-  if (demo === 'working') { convState[current.chat] = 'working'; convById(current.chat).state = 'working'; threads[current.chat].push({ type: 'tool', cmd: 'troupe run --conversation ' + current.chat, state: 'running', ms: '' }); }
-  if (demo === 'offline') { $('offline').hidden = false; convState[current.chat] = 'offline'; }
-  if (demo === 'error') current.chat = 'build';
-  applyLang();
-  show((q && q.get('view')) || 'chat', { chat: current.chat });
+  try {
+    if (demo === 'working') { convState[current.chat] = 'working'; convById(current.chat).state = 'working'; threads[current.chat].push({ type: 'tool', cmd: 'troupe run --conversation ' + current.chat, state: 'running', ms: '' }); }
+    if (demo === 'offline') { $('offline').hidden = false; convState[current.chat] = 'offline'; }
+    if (demo === 'error') current.chat = 'build';
+  } catch (e) { console.error('boot: demo fixture failed', e); }
+  try { applyLang(); } catch (e) { console.error('boot: applyLang failed', e); }
+  try { show((q && q.get('view')) || 'chat', { chat: current.chat }); } catch (e) { console.error('boot: show failed', e); }
   // The roster comes from the Core before anything is edited: the
   // fixture agents never stand in for the owner's own.
-  if (live) refreshAgents(function () { if (current.view === 'chat') renderThread(); });
+  try { if (live) refreshAgents(function () { if (current.view === 'chat') renderThread(); }); }
+  catch (e) { console.error('boot: refreshAgents failed', e); }
+  // Workspace list and current workspace for the sidebar switcher and the
+  // workspace settings tab; fixtures stand in when the Core is offline.
+  try { refreshWorkspace(function () { if (current.view === 'settings') renderSettings(); }); }
+  catch (e) { console.error('boot: refreshWorkspace failed', e); }
   // Phone: without an explicit page the sidebar is the landing screen.
-  if (current.narrow && !(q && (q.get('view') || q.get('chat')))) { current.open = false; syncLayout(); }
-  if (q && q.get('panel') === '1') { var art = threads[current.chat].filter(function (i) { return i.type === 'artifact'; })[0]; if (art) openDetail(art.name); }
-  if (q && q.get('lang') === 'en' && $('input').getAttribute('data-en-placeholder')) $('input').placeholder = $('input').getAttribute('data-en-placeholder');
+  try { if (current.narrow && !(q && (q.get('view') || q.get('chat')))) { current.open = false; syncLayout(); } }
+  catch (e) { console.error('boot: layout failed', e); }
+  try {
+    if (q && q.get('panel') === '1') { var art = threads[current.chat].filter(function (i) { return i.type === 'artifact'; })[0]; if (art) openDetail(art.name); }
+    if (q && q.get('lang') === 'en' && $('input').getAttribute('data-en-placeholder')) $('input').placeholder = $('input').getAttribute('data-en-placeholder');
+  } catch (e) { console.error('boot: panel/lang failed', e); }
   // Layout probe for review: lists what is wider than the viewport.
   if (q && q.get('probe') === '1') setTimeout(function () {
     var vw = document.documentElement.clientWidth, wide = [];

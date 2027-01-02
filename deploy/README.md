@@ -105,6 +105,15 @@ it), which is what makes the sign-in cookie `Secure`.
 
 ## Upgrade
 
+Before packing, on a development machine: `raco make` every entry
+module (`main.rkt server.rkt verify.rkt node.rkt mcp.rkt`) must exit 0
+and `raco test` of `server-test.rkt`, `troupe/core/node-server-test.rkt`
+and `troupe/core/node-test.rkt` must pass. A release that fails to start
+makes systemd restart it in a loop, so nothing is packed or deployed
+before these pass. Only a commit merged to `main` is deployed; a branch
+is deployed for a rehearsal only and `main` follows before the work is
+reported as done.
+
 `sh deploy/pack.sh` at the new commit, unpack under
 `/opt/troupe/releases/`, move the `current` symlink, `systemctl
 restart troupe`. Data stays in the state directory. Rolling back is
@@ -115,6 +124,15 @@ next tarball the same way.
 
 The machine has no desktop, so the engines it can use are the CLIs
 installed and signed in on it. The Engines page of the installation
-shows which ones are available. A desktop app that connects to this
-server and offers its own local engine as a compute node is planned,
-not implemented.
+shows which ones are available.
+
+A desktop client can also act as an engine node for this server: signed
+in to the same account, it reports its local engines over the node
+routes and long-polls for turns. The server adds those engines to the
+engine list, so an agent bound to one of them runs on that desktop
+machine rather than on the server. The node connects out to whatever
+server address the desktop client is configured against; this README
+names no address. On the server side there is nothing extra to
+configure: connected nodes appear under Settings › Devices › Engine
+nodes, where a node can be signed out. The protocol is documented in
+`docs/NODE-PROTOCOL.md`.

@@ -91,6 +91,19 @@
 (define flat (post "/api/agents/create" (hash 'name "平铺" 'engine "doubao")))
 (check-false (hash-ref flat 'ok #f))
 
+;; Preferences: load and round-trip over HTTP. The settings map must be a
+;; valid GValue — the jsexpr? schema rejects a string-keyed hash, which made
+;; both /api/settings and /api/settings/save answer "internal error".
+(define (pref s k) (or (hash-ref s k #f) (hash-ref s (symbol->string k) #f)))
+(define settings-before (post "/api/settings" (hash)))
+(check-true (hash-ref settings-before 'ok #f) (format "~s" settings-before))
+(define saved (post "/api/settings/save" (hash 'key "notify.quiet" 'value #t)))
+(check-true (hash-ref saved 'ok #f) (format "~s" saved))
+(check-equal? (pref (hash-ref saved 'settings) 'notify.quiet) #t)
+(define settings-after (post "/api/settings" (hash)))
+(check-true (hash-ref settings-after 'ok #f) (format "~s" settings-after))
+(check-equal? (pref (hash-ref settings-after 'settings) 'notify.quiet) #t)
+
 ;; The LAN entry: a proxy on another port forwards to the loopback
 ;; server with the headers that name the phone rewritten, so the page,
 ;; the token gate and the cookie behave exactly as on loopback.
@@ -145,10 +158,54 @@
 (check-equal? (public-status signed-in) "200")
 (check-true (string-contains? signed-in "; Secure"))
 (define session (cadr (regexp-match #px"troupe_session=([a-f0-9]+)" signed-in)))
+
+;; An application page is served through the public entry for a signed-in
+;; member only; the app server behind it answers for the app itself.
+(check-equal? (public-status (via-public "GET" "/apps/30/")) "401")
+(check-equal? (public-status (via-public "GET" "/apps/nobody/" #f (list (cons "Cookie" (string-append "troupe_session=" session))))) "404")
 (define no-session (public-json (via-public "POST" "/api/agents")))
 (check-equal? (hash-ref no-session 'code) "account-required")
 (define with-session (public-json (via-public "POST" "/api/agents" #f (list (cons "X-Troupe-Session" session)))))
 (check-true (hash-ref with-session 'ok #f))
+
+;; Regression: a POST whose body arrives in several writes after the head
+;; must be relayed to the upstream output port. Before the fix the up-pump
+;; wrote to the upstream input port, the body never arrived, and the
+;; request hung to the body timeout. Send a body larger than one read,
+;; split with a delay between chunks, and require a fast answer.
+(define big-payload
+  (string->bytes/utf-8
+   (jsexpr->string
+    (hash 'name "主人" 'password "x"
+          'padding (make-string 12000 #\a)))))
+(define (post-split path payload headers)
+  (define-values (in out) (tcp-connect "127.0.0.1" public-port))
+  (define head
+    (string->bytes/utf-8
+     (format "POST ~a HTTP/1.1\r\nHost: troupe.example\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: ~a\r\n~a\r\n"
+             path (bytes-length payload)
+             (apply string-append (map (lambda (h) (format "~a: ~a\r\n" (car h) (cdr h))) headers)))))
+  (write-bytes head out)
+  (flush-output out)
+  ;; First chunk in one write, a gap, then the rest in small pieces.
+  (write-bytes (subbytes payload 0 1024) out)
+  (flush-output out)
+  (sleep 0.3)
+  (let loop ([start 1024])
+    (when (< start (bytes-length payload))
+      (define end (min (+ start 1500) (bytes-length payload)))
+      (write-bytes (subbytes payload start end) out)
+      (flush-output out)
+      (loop end)))
+  (close-output-port out)
+  (define text (port->string in))
+  (close-input-port in)
+  text)
+(define t0 (current-inexact-monotonic-milliseconds))
+(define split-text (post-split "/api/account/login" big-payload '()))
+(define split-ms (- (current-inexact-monotonic-milliseconds) t0))
+(check-true (< split-ms 5000) (format "split-body request took ~a ms" (round split-ms)))
+(check-equal? (public-status split-text) "401")
 (stop-public)
 
 (delete-directory/files root)
