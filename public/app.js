@@ -683,7 +683,9 @@ function openSheet(opts) {
       var menu = h('div', 'sheet-menu');
       opts.menu.forEach(function (m) {
         var b = h('button', 'sheet-menu-item' + (m.danger ? ' danger' : ''), m.label);
-        b.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); if (Date.now() - opened < 250) return; close(); m.fn(); });
+        // The item is its own target: the tap that opened the sheet ended on
+        // the caller's button, so no opening gesture can reach this handler.
+        b.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); close(); m.fn(); });
         menu.appendChild(b);
       });
       body.appendChild(menu);
@@ -2829,11 +2831,13 @@ function renderSettings() {
             post('client/open', {}, function () { post('client/status', {}, cloudRender); });
           }).catch(function (e2) { go.disabled = false; setStatus(L('连接失败：', 'Could not connect: ') + errorReason(e2.message), 'error'); });
       });
-      csList.appendChild(settingRow(L('连接服务器', 'Connect a server'), L('服务器地址、该服务器上的账号，这台电脑的引擎同时提供给服务器作为节点。', 'The server address and an account on it; this computer\'s engines are offered to the server as a node.'), form));
+      csList.appendChild(settingRow(L('连接服务器', 'Connect a server'), L('连接后这个窗口打开服务器上的工作区，数据都在服务器上。', 'Once connected this window opens the server\'s workspace; the data stays on the server.'), form));
     }
-    // Only the desktop application connects to a server; a browser is
-    // already on one.
-    if (!live) cs.remove(); else post('client/status', {}, cloudRender);
+    // Only the desktop application has the client routes (a browser is
+    // already on a server): without them the section goes away.
+    fetch('/api/client/status', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
+      if (j && j.ok) cloudRender(j); else if (!live) cloudRender(null); else cs.remove();
+    }).catch(function () { cs.remove(); });
     // Nodes: the computers that run engines. Remote operation controls a
     // node; every signed-in device sees the same data, there is no
     // "switch device".
@@ -3288,7 +3292,7 @@ function renderWorkspaceMembers(card) {
     return;
   }
   members.forEach(function (m) {
-    var ctl = h('span'); ctl.style.cssText = 'display:inline-flex;gap:8px;align-items:center';
+    var ctl = h('span', 'row-actions'); ctl.style.cssText = 'display:inline-flex;gap:8px;align-items:center';
     ctl.appendChild(h('span', 'role', wsRoleLabel(m.role)));
     var isSelf = me && m.account === me.id;
     if (!isSelf && m.role !== 'owner') {
@@ -3442,15 +3446,17 @@ function renderSkillLibrary() {
   var admin = canManageWorkspace();
   if (!lib.length) card.appendChild(settingRow(L('还没有技能', 'No skills yet'), L('添加后可以在智能体编辑里启用。', 'Add one, then enable it on an agent.'), null));
   lib.forEach(function (sk) {
-    var meta = h('div', 'd');
+    // Meta on one line: the badge, then the count and the size, never split
+    // between a number and its unit.
+    var meta = h('div', 'd skill-meta');
     if (sk.scripts) meta.appendChild(h('span', 'tag', L('脚本', 'scripts')));
     var parts = [];
     if (typeof sk.files === 'number') parts.push(L(sk.files + ' 个文件', sk.files === 1 ? '1 file' : sk.files + ' files'));
     if (sk.bytes) parts.push(fmtSize(sk.bytes));
-    if (parts.length) meta.appendChild(h('span', null, parts.join(' · ')));
+    if (parts.length) meta.appendChild(h('span', 'skill-meta-num', parts.join(' · ')));
     var ctl = null;
     if (admin) {
-      ctl = h('span', 'skill-actions');
+      ctl = h('span', 'skill-actions row-actions');
       var rename = h('button', 'sm', L('改名', 'Rename'));
       rename.addEventListener('click', function () { renameSkill(sk); });
       var edit = h('button', 'sm', L('编辑', 'Edit'));
@@ -3459,9 +3465,21 @@ function renderSkillLibrary() {
       del.addEventListener('click', function () { deleteSkill(sk); });
       ctl.appendChild(rename); ctl.appendChild(edit); ctl.appendChild(del);
     }
-    var row = settingRow(sk.name, S(sk.description), ctl);
+    // The description shows three lines; a longer one gets an expander.
+    var desc = h('div', 'skill-desc'); desc.textContent = S(sk.description || '');
+    var row = settingRow(sk.name, desc, ctl);
+    row.classList.add('skill-row');
     row.querySelector('.txt').appendChild(meta);
     card.appendChild(row);
+    requestAnimationFrame(function () {
+      if (!desc.parentNode || desc.scrollHeight <= desc.clientHeight + 1) return;
+      var more = h('button', 'skill-more', L('展开', 'More'));
+      more.addEventListener('click', function () {
+        var open = desc.classList.toggle('open');
+        more.textContent = open ? L('收起', 'Less') : L('展开', 'More');
+      });
+      desc.parentNode.appendChild(more);
+    });
   });
   if (admin) {
     var fName = textField(L('技能名', 'Skill name'), 'skillName');
