@@ -689,7 +689,9 @@
      (define q (hash-ref body 'question (hasheq)))
      (define options
        (for/list ([o (in-list (hash-ref q 'options '()))])
-         (hasheq 'optionId (hash-ref o 'id "")
+         ;; An option without an id is named by its kind (a permission
+         ;; request offers allow_once / reject_once that way).
+         (hasheq 'optionId (let ([id (hash-ref o 'id "")]) (if (non-empty-string? id) id (hash-ref o 'kind "")))
                  'name (hash-ref o 'label (hash-ref o 'name ""))
                  'kind (hash-ref o 'kind "other"))))
      (define question

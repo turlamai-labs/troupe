@@ -453,7 +453,9 @@
                        'title (hash-ref tool 'title (hash-ref tool 'toolCallId ""))
                        'kind (hash-ref tool 'kind "other")
                        'options (for/list ([o (in-list options)])
-                                  (hasheq 'optionId (hash-ref o 'optionId "")
+                                  ;; An option without an id is named by its kind.
+                                  (hasheq 'optionId (let ([id (hash-ref o 'optionId "")])
+                                                      (if (non-empty-string? id) id (hash-ref o 'kind "other")))
                                           'name (hash-ref o 'name "")
                                           'kind (hash-ref o 'kind "other")))))
   (define answer (sync/timeout (current-question-timeout) ch))
