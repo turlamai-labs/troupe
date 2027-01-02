@@ -465,6 +465,10 @@ function renderRecent() {
   });
   var list = $('sideConvs'); list.textContent = '';
   var openId = current.view === 'chat' ? current.chat : null;
+  // A row removed from the list moves the next one up under the finger that
+  // confirmed the removal; for a moment the list ignores taps so a stray
+  // second event cannot open the next row or its menu.
+  function listJustChanged() { return Date.now() - listChangedAt < 400; }
   // Archived conversations are listed under "Archived" below, with the
   // agents' archived ones. A draft (`new-`) has no message yet: it is not a
   // record until the first send, so it never takes a sidebar row.
@@ -486,9 +490,9 @@ function renderRecent() {
     more.title = L('重命名、归档或删除', 'Rename, archive or delete');
     more.setAttribute('aria-label', L('重命名、归档或删除', 'Rename, archive or delete'));
     more.appendChild(icon('more'));
-    more.addEventListener('click', function (e) { e.stopPropagation(); openChatMenu(c, more); });
+    more.addEventListener('click', function (e) { e.stopPropagation(); if (listJustChanged()) return; openChatMenu(c, more); });
     b.appendChild(more);
-    b.addEventListener('click', function () { show('chat', { chat: c.id }); });
+    b.addEventListener('click', function () { if (listJustChanged()) return; show('chat', { chat: c.id }); });
     b.addEventListener('keydown', function (e) {
       if (e.target !== b) return;
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); show('chat', { chat: c.id }); }
@@ -573,6 +577,8 @@ function openAgentSettings(a) {
 // row, and from a right-click on that row. Keyboard: Escape closes,
 // items are buttons in order.
 var chatMenu = null;
+// When the sidebar list last lost or gained a row (see listJustChanged).
+var listChangedAt = 0;
 function closeChatMenu() { if (chatMenu) { chatMenu.remove(); chatMenu = null; } }
 // The row's "more" opens a bottom sheet with the conversation actions;
 // the row itself opens the conversation. No hover-only or right-click
@@ -625,7 +631,7 @@ function deleteConversation(c, back) {
         .then(function (r) { return r.json(); })
         .then(function (j) {
           if (j.ok === false) throw new Error(j.error || 'failed');
-          convs = convs.filter(function (x) { return x.id !== c.id; }); delete threads[c.id];
+          convs = convs.filter(function (x) { return x.id !== c.id; }); delete threads[c.id]; listChangedAt = Date.now();
           if (current.view === 'chat' && current.chat === c.id) newChat(c.agent); else renderRecent();
           setStatus(L('已删除对话', 'Conversation deleted'));
         })
@@ -636,7 +642,7 @@ function archiveConversation(c, archived) {
   fetch('/api/conversations/archive', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversation: c.id, archived: archived }) })
     .then(function (r) { return r.json(); })
     .then(function (j) {
-      c.archived = !!j.archived;
+      c.archived = !!j.archived; listChangedAt = Date.now();
       if (archived && current.view === 'chat' && current.chat === c.id) newChat(c.agent); else renderRecent();
       var title = S(c.title || '空白对话');
       if (archived) setStatusAction(L('已归档「' + title + '」', 'Archived "' + title + '"'), L('撤销', 'Undo'), function () { archiveConversation(c, false); });
